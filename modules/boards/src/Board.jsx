@@ -14,6 +14,7 @@ import { todoCard, linkCard, cardWords, isCardUrl, makeRenderCard, hostOf, isRic
 import { parasFromText, allHave, setAll, plainOf } from './rich.js';
 import { flattenCards } from './export.js';
 import { useTouchCanvas } from './touch.js';
+import { useTapToType, useKeyboardRoom, keyboardForNextNote } from './keyboard.js';
 import { SlidesPanel, Presenter, printDeck, allSlides } from './present.jsx';
 import { newColumn, isColumn, restack } from './columns.js';
 import { useLive } from './live.js';
@@ -26,6 +27,24 @@ import { useProductLink, ProductPicker } from './product.jsx';
 import { SharePanel } from './share.jsx';
 
 const BG = '#F7F6F2';
+
+// Drawing on a photo (Build 749). Pen lines drawn on a photo share a group
+// with it, named in the photo's customData.drawGroup, so they move, copy and
+// go to another board with it. The photo itself is never changed.
+const DRAW_INKS = [
+  { hex: '#d6362b', name: 'Red' }, { hex: '#161616', name: 'Black' }, { hex: '#ffffff', name: 'White' },
+  { hex: '#2f5fd0', name: 'Blue' }, { hex: '#e3b23c', name: 'Yellow' },
+];
+const DRAW_SIZES = [{ w: 1, name: 'Fine' }, { w: 2, name: 'Medium' }, { w: 4, name: 'Bold' }];
+const drawGroupOf = (img) => (img && img.customData && img.customData.drawGroup && (img.groupIds || []).includes(img.customData.drawGroup)) ? img.customData.drawGroup : null;
+const drawnOn = (e, img) => { const g = drawGroupOf(img); return !!(g && e && img && e.id !== img.id && e.type === 'freedraw' && (e.groupIds || []).includes(g)); };
+// One photo selected, maybe with its own drawing: that photo.
+function photoWithDrawing(picked) {
+  const tops = picked.filter(e => !e.containerId);
+  const imgs = tops.filter(e => e.type === 'image');
+  if (imgs.length !== 1) return null;
+  return tops.every(e => e === imgs[0] || drawnOn(e, imgs[0])) ? imgs[0] : null;
+}
 
 // A board card's picture. Boards inside it show as light cards, the way they
 // look in the app. Used for every card picture so they all look the same.
@@ -125,9 +144,11 @@ export default function Board({ boardId, commentId, find }) {
   const [moving, setMoving] = useState(false);     // the Move to… list is open
   const [fmt, setFmt] = useState(null);            // a note open for typing: { id, mode: 'plain' | 'rich' }
   const [fmtOn, setFmtOn] = useState({});          // which styles the cursor is in (styled notes)
+  const [photoDraw, setPhotoDraw] = useState(null); // drawing on a photo: { id, colour, width }
   const backRef = useRef(null);
   const doDeleteRef = useRef(() => {});
   const copyCardsRef = useRef(() => {});
+  const finishPhotoDrawRef = useRef(() => {});
   const selbarRef = useRef(null);
   // keep the selection bar whole on screen, however near the edge the selection is
   useLayoutEffect(() => {
@@ -158,7 +179,11 @@ export default function Board({ boardId, commentId, find }) {
   }, [drawing, api]);
   const wrapRef = useRef(null);
   // fingers: one drags the board, two pinch, hold and drag selects (Build 656)
-  useTouchCanvas(api, wrapRef);
+  const noteAtRef = useRef(null);
+  useTouchCanvas(api, wrapRef, { onDoubleTapEmpty: (p) => store.canEdit && noteAtRef.current && noteAtRef.current(p) });
+  // the phone keyboard comes up in the tap, and what you type in stays above it (Build 749)
+  useTapToType(api, wrapRef);
+  useKeyboardRoom(api, wrapRef);
   const fileInput = useRef(null);
 
   // ── load ─────────────────────────────────────────────────────────────────
@@ -840,7 +865,7 @@ export default function Board({ boardId, commentId, find }) {
     const ck = cardIds.join(',');
     if (ck !== R.current.cardKey) { R.current.cardKey = ck; const fresh = cardIds.filter(id => !R.current.cardSeen || !R.current.cardSeen.has(id));
       R.current.cardSeen = new Set(cardIds); if (fresh.length) loadCardInfo(fresh); }
-    const oneImage = picked.length === 1 && picked[0].type === 'image' ? picked[0] : null;
+    const oneImage = photoWithDrawing(picked);
     const busy = !!(appState.selectedElementsAreBeingDragged || appState.resizingElement || appState.newElement || appState.editingTextElement || appState.isRotating);
     // typing in a plain note shows the B I U S bar over it
     const et = appState.editingTextElement;
@@ -855,13 +880,17 @@ export default function Board({ boardId, commentId, find }) {
     const style = units === 1 && styleIds.length === 1 ? styleIds[0] : null;
     // One photo, maybe with notes: it can become a material or a style in Product.
     const imgs = tops.filter(e => e.type === 'image');
-    const pushOk = imgs.length === 1 && tops.every(e => e.type === 'image' || e.type === 'text' || (e.customData && e.customData.kind === 'note'));
+    const pushOk = imgs.length === 1 && tops.every(e => e.type === 'image' || e.type === 'text' || (e.customData && e.customData.kind === 'note') || drawnOn(e, imgs[0]));
     const cd0 = pushOk ? (imgs[0].customData || {}) : {};
     const push = pushOk ? imgs[0].id + '|' + (cd0.styleId ? 's' : '') + (cd0.materialId ? 'm' : '') : '';
     setSel(s => (s.count === picked.length && s.oneImage === oneImage && s.busy === busy && s.notes === notes && s.units === units && s.card === card && s.style === style && s.push === push) ? s : { count: picked.length, oneImage, busy, notes, units, card, style, push });
     // picking a drawing tool by its key shows the drawing tools, so it's never a hidden mode
     const tool = appState.activeTool && appState.activeTool.type;
-    if (tool && !['selection', 'hand', 'laser'].includes(tool) && !R.current.drawingOn) { R.current.drawingOn = true; setDrawing(true); }
+    if (tool && !['selection', 'hand', 'laser'].includes(tool) && !R.current.drawingOn && !R.current.photoDraw) { R.current.drawingOn = true; setDrawing(true); }
+    // drawing on a photo ends when another tool is picked (Esc, a key, a button)
+    const pd = R.current.photoDraw;
+    if (pd && tool === 'freedraw') pd.started = true;
+    else if (pd && pd.started && tool && !appState.newElement) setTimeout(() => finishPhotoDrawRef.current(), 0);
     // pins follow the canvas and the items they're on
     const vk = [appState.scrollX, appState.scrollY, appState.zoom.value, appState.width, appState.height, getSceneVersion(elements)].join('|');
     if (vk !== R.current.viewKey) { R.current.viewKey = vk; if (!R.current.viewRaf) R.current.viewRaf = requestAnimationFrame(() => { R.current.viewRaf = 0; setView(x => x + 1); }); }
@@ -1324,12 +1353,28 @@ export default function Board({ boardId, commentId, find }) {
   };
 
   function addNote(colour = NOTE_COLOURS[0].hex) {
+    keyboardForNextNote(wrapRef.current, true);   // phones: the keyboard comes up in this tap
     const els = placeEls(note(0, 0, 'New note', colour));
     addEls(els);
     setPanel(null);
     const rect = els.find(e => !e.containerId);
     if (rect) editNote(rect);
   }
+
+  // A double tap on an empty spot (phones, Build 749): a note right there,
+  // open for typing, with the keyboard brought up inside the tap.
+  function addNoteAt(p) {
+    if (!api) return;
+    keyboardForNextNote(wrapRef.current, true);
+    const w = 240, h = 170;
+    const fr = api.getSceneElements().filter(e => e.type === 'frame' && !e.isDeleted && p.x >= e.x && p.x <= e.x + e.width && p.y >= e.y && p.y <= e.y + e.height).pop();
+    const els = note(p.x - w / 2, p.y - h / 2, 'New note', NOTE_COLOURS[0].hex, w, h).map(e => fr ? { ...e, frameId: fr.id } : e);
+    addEls(els);
+    setPanel(null);
+    const rect = els.find(e => !e.containerId);
+    if (rect) editNote(rect);
+  }
+  noteAtRef.current = addNoteAt;
 
   // Photos: any number at once, laid out as a moodboard where they land.
   async function addImages(blobs, at, sources = []) {
@@ -1532,7 +1577,7 @@ export default function Board({ boardId, commentId, find }) {
     const st = api.getAppState();
     const n = api.getSceneElements().find(e => st.selectedElementIds && st.selectedElementIds[e.id] && e.customData && e.customData.kind === 'note');
     if (!n) return;
-    if (isRich(n)) { if (!focusRichNow(n.id)) openRich(n.id); } else editNote(n);
+    if (isRich(n)) { if (!focusRichNow(n.id)) openRich(n.id); } else { keyboardForNextNote(wrapRef.current, true); editNote(n); }
   }
 
   // A button on the bar over an open note
@@ -1668,6 +1713,77 @@ export default function Board({ boardId, commentId, find }) {
     // A frame sits beneath what it holds.
     api.updateScene({ elements: [f, ...others], appState: { selectedElementIds: { [f.id]: true } }, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
   }
+
+  // ── Draw on a photo (Build 749) ──────────────────────────────────────
+  function startPhotoDraw(img) {
+    if (!api || !img) return;
+    const colour = R.current.lastInk || DRAW_INKS[0].hex, width = R.current.lastWidth || 2;
+    setPanel(null);
+    api.updateScene({ appState: { selectedElementIds: {}, selectedGroupIds: {}, currentItemStrokeColor: colour, currentItemStrokeWidth: width, currentItemOpacity: 100, currentItemStrokeStyle: 'solid' } });
+    api.setActiveTool({ type: 'freedraw' });
+    R.current.photoDraw = { id: img.id, known: new Set(api.getSceneElementsIncludingDeleted().map(e => e.id)), started: false };
+    setPhotoDraw({ id: img.id, colour, width });
+    try { api.scrollToContent([img], { fitToViewport: true, viewportZoomFactor: 0.8, animate: true }); } catch (e) {}
+  }
+  const newStrokes = () => {
+    const pd = R.current.photoDraw; if (!pd || !api) return [];
+    return api.getSceneElements().filter(e => e.type === 'freedraw' && !e.isDeleted && !pd.known.has(e.id));
+  };
+  function drawInk(hex) {
+    R.current.lastInk = hex;
+    api.updateScene({ appState: { currentItemStrokeColor: hex } });
+    setPhotoDraw(d => d && { ...d, colour: hex });
+  }
+  function drawSize(w) {
+    R.current.lastWidth = w;
+    api.updateScene({ appState: { currentItemStrokeWidth: w } });
+    setPhotoDraw(d => d && { ...d, width: w });
+  }
+  // take back the last line drawn this time (the board's Undo works too)
+  function undoStroke() {
+    const last = newStrokes().pop(); if (!last) return;
+    api.updateScene({ elements: api.getSceneElementsIncludingDeleted().map(e => e.id === last.id ? newElementWith(e, { isDeleted: true }) : e), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  }
+  // everything drawn on this photo, now and before
+  function clearDrawing() {
+    const pd = R.current.photoDraw; if (!pd) return;
+    const all = api.getSceneElementsIncludingDeleted();
+    const img = all.find(e => e.id === pd.id);
+    const gone = new Set([...newStrokes().map(e => e.id), ...all.filter(e => !e.isDeleted && drawnOn(e, img)).map(e => e.id)]);
+    if (!gone.size) return;
+    api.updateScene({ elements: all.map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true }) : e), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  }
+  // Done: the new lines join the photo's group, and the photo is selected
+  function finishPhotoDraw() {
+    const pd = R.current.photoDraw; if (!pd || !api) return;
+    R.current.photoDraw = null; setPhotoDraw(null);
+    const all = api.getSceneElementsIncludingDeleted();
+    const img = all.find(e => e.id === pd.id && !e.isDeleted);
+    const fresh = new Set(all.filter(e => e.type === 'freedraw' && !e.isDeleted && !pd.known.has(e.id)).map(e => e.id));
+    if (img && fresh.size) {
+      const g = drawGroupOf(img) || uid('dg');
+      const outer = (img.groupIds || []).filter(x => x !== g);
+      const next = all.map(e => {
+        if (e.id === img.id) return drawGroupOf(img) ? e : newElementWith(e, { groupIds: [g, ...outer], customData: { ...(e.customData || {}), drawGroup: g } });
+        if (fresh.has(e.id)) return newElementWith(e, { groupIds: [g, ...outer], frameId: img.frameId || null });
+        return e;
+      });
+      const ids = { [img.id]: true }; next.forEach(e => { if (!e.isDeleted && e.groupIds && e.groupIds.includes(g)) ids[e.id] = true; });
+      api.updateScene({ elements: next, appState: { selectedElementIds: ids, selectedGroupIds: { [outer.length ? outer[outer.length - 1] : g]: true } }, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+    } else if (img) {
+      api.updateScene({ appState: { selectedElementIds: { [img.id]: true }, selectedGroupIds: {} } });
+    }
+    const t = api.getAppState().activeTool;
+    if (t && t.type === 'freedraw') api.setActiveTool({ type: 'selection' });
+  }
+  finishPhotoDrawRef.current = finishPhotoDraw;
+  // Esc ends drawing on the photo, wherever the cursor is
+  useEffect(() => {
+    if (!photoDraw) return;
+    const k = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishPhotoDrawRef.current(); } };
+    window.addEventListener('keydown', k, true);
+    return () => window.removeEventListener('keydown', k, true);
+  }, [!!photoDraw]);
 
   async function doPalette() {
     const el = sel.oneImage; if (!el) return;
@@ -2114,8 +2230,20 @@ export default function Board({ boardId, commentId, find }) {
             </WelcomeScreen>
           </Excalidraw>
         )}
+        {photoDraw && api && (
+          <div className="draw-bar" onPointerDown={e => e.stopPropagation()}>
+            <span className="draw-bar-k">Drawing on the photo</span>
+            <span className="draw-inks">{DRAW_INKS.map(c => <button key={c.hex} aria-label={c.name} title={c.name}
+              className={photoDraw.colour === c.hex ? 'on' : ''} style={{ background: c.hex }} onClick={() => drawInk(c.hex)} />)}</span>
+            <span className="draw-sizes">{DRAW_SIZES.map(s => <button key={s.w} aria-label={s.name} title={s.name}
+              className={photoDraw.width === s.w ? 'on' : ''} onClick={() => drawSize(s.w)}><i style={{ width: 4 + s.w * 3, height: 4 + s.w * 3 }} /></button>)}</span>
+            <button className="draw-txt" onClick={undoStroke} title="Take back the last line">Undo</button>
+            <button className="draw-txt" onClick={clearDrawing} title="Clear everything drawn on this photo">Clear</button>
+            <button className="solid sm" onClick={finishPhotoDraw}>Done</button>
+          </div>
+        )}
         {dropping && <div className="drop-hint"><span>Drop to add to this board</span></div>}
-        {api && !fmt && (
+        {api && !fmt && !photoDraw && (
           // phones: the things you reach for most, at the bottom where a thumb is
           <div className="phone-fab" onPointerDown={e => e.stopPropagation()}>
             <button aria-label="Show the whole board" title="Show the whole board" onClick={() => {
@@ -2158,7 +2286,7 @@ export default function Board({ boardId, commentId, find }) {
             </div>
           );
         })()}
-        {store.canEdit && api && sel.count > 0 && !sel.busy && !fmt && !moving && !stackOn && !backHot && (() => {
+        {store.canEdit && api && sel.count > 0 && !sel.busy && !fmt && !photoDraw && !moving && !stackOn && !backHot && (() => {
           const st = api.getAppState();
           const picked = api.getSceneElements().filter(e => st.selectedElementIds && st.selectedElementIds[e.id] && !e.containerId);
           if (!picked.length) return null;
@@ -2207,6 +2335,7 @@ export default function Board({ boardId, commentId, find }) {
                 )}
               </span>}
               <button onClick={doFrame} title="Group the selection in a named section"><Ico d="M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4" />Group</button>
+              {sel.oneImage && <button onClick={() => startPhotoDraw(sel.oneImage)} title="Draw or write on this photo with a pen"><Ico d="M4.6 19.4v-3.5L15.5 5a2 2 0 0 1 2.83 2.83L7.4 19.4H4.6Z M13.9 6.6l3.5 3.5" />Draw on it</button>}
               {sel.oneImage && <button onClick={doPalette} title="Pull a colour palette from this picture"><Ico d="M12 3a9 9 0 1 0 0 18c1.1 0 1.5-.8 1.5-1.6 0-1.3-1-1.4-1-2.6 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.5 17 3 12 3z M7.5 11.5h.01 M10 7.5h.01 M14.5 7.5h.01" />Palette</button>}
               <button className={drawing ? 'on' : ''} onClick={() => setDrawing(d => !d)} title={drawing ? 'Hide the style tools' : 'Stroke, fill, text size and layers'}><Ico d="M4 20h16 M7 16l9-9 3 3-9 9H7z" />{drawing ? 'Hide style' : 'Style'}</button>
               <button onClick={doDelete} title="Delete (you can undo)"><Ico d="M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13" /></button>
