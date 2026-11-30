@@ -1777,6 +1777,13 @@ export default function Board({ boardId, commentId, find }) {
     if (t && t.type === 'freedraw') api.setActiveTool({ type: 'selection' });
   }
   finishPhotoDrawRef.current = finishPhotoDraw;
+  // Esc ends drawing on the photo, wherever the cursor is
+  useEffect(() => {
+    if (!photoDraw) return;
+    const k = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishPhotoDrawRef.current(); } };
+    window.addEventListener('keydown', k, true);
+    return () => window.removeEventListener('keydown', k, true);
+  }, [!!photoDraw]);
 
   async function doPalette() {
     const el = sel.oneImage; if (!el) return;
