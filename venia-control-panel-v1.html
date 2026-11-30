@@ -12570,6 +12570,13 @@ window.stEnumSet = function(val){
     try { buildSkus(); } catch(e){}
     try { populateStyleSelects(); } catch(e){}
     if (moved) toast(moved.from + ' → ' + moved.to);
+    // Build 746: open runs on the old factory, open quotes and orders on the
+    // old code: offered, one after the other, never changed without the tap.
+    const sid = st.id, vend = field === 'vendor';
+    if (vend || moved) setTimeout(async () => {
+      try { if (vend) await rsOfferFactoryMove([sid]); } catch(e){}
+      try { if (moved) await slOfferCodeUpdate([sid]); } catch(e){}
+    }, 60);
   }
   stEnumClose();
   renderStyles();
@@ -13882,13 +13889,19 @@ window.bulkSetEnum = function(field) {
   if (!val) { toast('“' + raw + '” is not a ' + spec.label.toLowerCase()); return; }
   let n = 0;
   let renum = 0;
+  const touched = [], renumIds = []; // Build 746
   BULK_SELECTED.forEach(id => {
     const st = STATE.styles.find(x => x.id === id);
     if (!st) return;
     st[field] = val; st.updatedAt = new Date().toISOString(); n++;
+    touched.push(st.id);
     if (field === 'vendor') stEnumLinkVendor(st, val);
-    if (styleResyncCode(st)) renum++;
+    if (styleResyncCode(st)) { renum++; renumIds.push(st.id); }
   });
+  if (field === 'vendor' || renumIds.length) setTimeout(async () => {
+    try { if (field === 'vendor') await rsOfferFactoryMove(touched); } catch(e){}
+    try { if (renumIds.length) await slOfferCodeUpdate(renumIds); } catch(e){}
+  }, 60);
   save();
   try { buildSkus(); } catch(e){}
   try { populateStyleSelects(); } catch(e){}
@@ -17733,6 +17746,7 @@ function saveStyle() {
     if (idx!==-1) {
       const prevSample = STATE.styles[idx].sample;
       const prevFabric = String(STATE.styles[idx].fabric || '').trim();
+      const prevVendor = String(STATE.styles[idx].vendor || '').trim(); // Build 746
       STATE.styles[idx] = {...STATE.styles[idx],...data};
       delete STATE.styles[idx].carryover;   // Build 726: carryOver is the one key
       // Build 726: a new fabric typed here links to that material, or to none.
@@ -17749,6 +17763,8 @@ function saveStyle() {
       // old factory's id, so its country, its renames and Production's picker
       // still pointed at the factory this style had left.
       try { if ((STATE.styles[idx].vendor || '') !== (STATE.styles[idx].vendorId ? ((STATE.vendors||[]).find(v => v.id === STATE.styles[idx].vendorId) || {}).name || '' : '')) stEnumLinkVendor(STATE.styles[idx], STATE.styles[idx].vendor); } catch(e){}
+      // Build 746: a new factory offers to move the style's open runs.
+      try { if (String(STATE.styles[idx].vendor || '').trim().toLowerCase() !== prevVendor.toLowerCase()) { const sid = STATE.styles[idx].id; setTimeout(() => { try { rsOfferFactoryMove([sid]); } catch(e){} }, 300); } } catch(e){}
       pxReadMargins(STATE.styles[idx]);   // one rule, whichever door you came in by
       // The badge is derived from the round log everywhere else — a manual
       // change here must land IN the log, or the badge shows a round that
@@ -21056,7 +21072,7 @@ function rsDeliveryCheck(po){
   if (!late.length && end && target && end > target && rsStepOn(po, 'instock') && !rsMsDone(po, 'instock')){
     const over = rsDaysBetween(target, end);
     return { tone: 'bad', late, blockers, lands: end, short: 'Can\'t make ' + veniaDate(target),
-      text: 'Can\'t make ' + what + ' on usual lead times. Planned from today it lands ' + veniaDate(end) + ', ' + over + ' day' + (over > 1 ? 's' : '') + ' late. Ask for a shorter lead or move the delivery.' };
+      text: 'Can\'t make ' + what + ' on this calendar. It lands ' + veniaDate(end) + ', ' + over + ' day' + (over > 1 ? 's' : '') + ' late. Plan it from today, ask for a shorter lead, or move the delivery.' };
   }
   if (!late.length && end && po.deliverBy && po.inStockBy && end > po.inStockBy && rsStepOn(po, 'instock') && !rsMsDone(po, 'instock')){
     const nx = rsNextMs(po);
@@ -21143,7 +21159,7 @@ function poDemandHTML(season, seasons){
     const forLine = ppFor(r.ord.src);
     const dc = r.run ? rsDeliveryCheck(r.run) : null;
     const runCell = r.run
-      ? `<button type="button" class="btn btn-ghost btn-sm" style="padding:3px 8px" onclick="rsOpen('${r.run.id}')">Open run</button><div style="font-size:10px;margin-top:3px;color:${ppTone(dc.tone)}">${slEsc(dc.short)}</div>${(() => { if (!r.gap) return ''; const has = ppRunUnits(r.run), want = ppRunTarget(r); if (want === has) return ''; return `<div style="font-size:10px;margin-top:4px;color:var(--amber)">Run has ${has}, plan says ${want}</div><button type="button" class="btn btn-ghost btn-sm" style="padding:3px 8px;margin-top:3px" onclick="ppUpdateRun('${s.id}','${slEsc(season)}')">Update run to ${want}</button>`; })()}`
+      ? `<button type="button" class="btn btn-ghost btn-sm" style="padding:3px 8px" onclick="rsOpen('${r.run.id}')">Open run</button><div style="font-size:10px;margin-top:3px;color:${ppTone(dc.tone)}">${slEsc(dc.short)}</div>${(() => { const fmv = rsFactoryMoved(r.run); return fmv ? `<div style="font-size:10px;margin-top:4px;color:var(--amber)">Still with ${slEsc(fmv.from)}</div><button type="button" class="btn btn-ghost btn-sm" style="padding:3px 8px;margin-top:3px" onclick="rsMoveFactory('${slEsc(r.run.id)}')">Move to ${slEsc(fmv.label)}</button>` : ''; })()}${(() => { if (!r.gap) return ''; const has = ppRunUnits(r.run), want = ppRunTarget(r); if (want === has) return ''; return `<div style="font-size:10px;margin-top:4px;color:var(--amber)">Run has ${has}, plan says ${want}</div><button type="button" class="btn btn-ghost btn-sm" style="padding:3px 8px;margin-top:3px" onclick="ppUpdateRun('${s.id}','${slEsc(season)}')">Update run to ${want}</button>`; })()}`
       : r.toPlan > 0 ? '<span style="font-size:10px;color:var(--muted)">Not planned</span>' : '<span style="font-size:10px;color:var(--muted)">—</span>';
     return `<tr>
       <td data-label=""><div class="t-name">${slEsc(s.name||'')}</div>${styleVersionText(s) ? `<div style="font-size:10px;margin-top:3px">${styleVersionHTML(s)}</div>` : ''}<div class="t-id">${slEsc(s.styleId||'')}</div></td>
@@ -21316,6 +21332,9 @@ function renderProduction(){
     const msLine = po.kind === 'restock' ? (() => {
       const nx = rsNextMs(po), miss = rsMissing(po);
       const dck = po.deliverBy ? rsDeliveryCheck(po) : null;
+      // Build 746: the style's factory moved and this run didn't.
+      const fmv = rsFactoryMoved(po);
+      if (fmv) return `<div style="font-size:10px;margin-top:3px;color:var(--amber)">Still with ${slEsc(fmv.from)}; the style is now with ${slEsc(fmv.to.name)} <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 7px;font-size:9.5px;min-height:0;margin-left:4px" onclick="event.stopPropagation();rsMoveFactory('${slEsc(po.id)}')">Move to ${slEsc(fmv.label)}</button></div>`;
       if (dck && dck.tone === 'bad') return `<div style="font-size:10px;margin-top:3px;color:var(--red)">${slEsc(dck.short)}${miss.length ? ' · to settle: ' + slEsc(miss.join(' · ')) : ''}</div>`;
       if (miss.length) return `<div style="font-size:10px;margin-top:3px;color:var(--amber)">To settle: ${slEsc(miss.join(' · '))}</div>`;
       if (!nx) return '';
@@ -21593,10 +21612,17 @@ window.poSave = function(existingId){
   if (document.getElementById('po-ms-cut')) {
     // (dates may have been seeded by poSeedMilestones — read like any other)
     data.ms = {};
-    PO_MILESTONES.forEach(([k]) => {
+    const msWas = (existingId ? ((poList().find(p => p.id === existingId) || {}).ms) : null) || {};
+    const msNow = []; // Build 746: a step ticked done is done today, not on a day ahead
+    PO_MILESTONES.forEach(([k, l]) => {
       const d = document.getElementById('po-ms-'+k), c = document.getElementById('po-ms-'+k+'-done');
-      if (d && (d.value || (c && c.checked))) data.ms[k] = { date: d.value||'', done: !!(c && c.checked) };
+      if (d && (d.value || (c && c.checked))){
+        const dated = msDoneDate(msWas[k], d.value||'', !!(c && c.checked));
+        if (dated !== (d.value||'')) msNow.push(l);
+        data.ms[k] = { date: dated, done: !!(c && c.checked) };
+      }
     });
+    if (msNow.length) showToast(msNow.join(', ') + ' dated today, the day ' + (msNow.length === 1 ? 'it was' : 'they were') + ' ticked done');
     if (!Object.keys(data.ms).length) delete data.ms;
   }
   if (!data.vendor){ showToast('Name the factory'); return; }
@@ -22056,6 +22082,287 @@ function rsDupPairs(){
   });
   return out;
 }
+// ── Build 746: three checks from the Nov 28 review ──────────────────────
+// 1. A step is done on the day it's done. Ticking a step done, or moving a
+//    done step's date, to a day still ahead dates it today instead. Steps
+//    ticked done earlier with a date still ahead (Dinah's Proto and Fit) are
+//    named on the run, with a tap to date them today or untick them. A run
+//    whose calendar lands after its delivery (Dinah, Ada: in stock Apr 27 for
+//    a Feb 15 delivery) gets Plan from today, and Fit to the in-stock date
+//    when planning from today still lands late.
+// 2. A style's factory changed (Obsidian MO08 to MGM Quality) while an open
+//    run still sits with the old one. Named on the run and in Production,
+//    moved on a tap. Changing a style's factory offers to move its runs.
+// 3. A style's code changed (Ada Corset WT03 to WA02) while an open quote or
+//    order line still prints the old code. Named on the order and the quote,
+//    updated on a tap. Line sheets are never touched: one already public
+//    keeps what it printed (Keeter, Nov 21).
+// Nothing here changes data by itself.
+
+// 1 · Done dates. was = the step as stored before this read. A date that
+// was already there and already done is left as it is (the run names it).
+function msDoneDate(was, date, done){
+  const today = rsIso(new Date());
+  if (!done || !date || date <= today) return date;
+  if (was && was.done && was.date === date) return date;
+  return today;
+}
+// Steps on this run ticked done with a date still ahead.
+function rsFutureDone(d){
+  const today = rsIso(new Date());
+  return rsSteps(d || {}).filter(k => { const m = ((d && d.ms) || {})[k]; return m && m.done && m.date && m.date > today; });
+}
+function rsFutureDoneHtml(d){
+  const ks = rsFutureDone(d); if (!ks.length) return '';
+  const names = ks.map(k => slEsc(rsStepLabel(d, k)) + ' (' + slEsc(veniaDate(d.ms[k].date)) + ')');
+  const list = names.length < 2 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  const one = ks.length === 1;
+  return `<div id="rs-futdone" style="padding:10px 12px;background:var(--bg-off);border:1px solid var(--amber);font-size:11px;color:var(--ink);display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span style="flex:1 1 100%"><strong style="color:var(--amber)">Check:</strong> ${list} ${one ? 'is' : 'are'} ticked done, but ${one ? 'its date is' : 'their dates are'} still ahead. A step is done on the day it's done, so the calendar can't plan from ${one ? 'it' : 'them'}.</span>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="rsFutureDoneFix(true)">Done, date ${one ? 'it' : 'them'} today</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="rsFutureDoneFix(false)">Not done yet</button>
+    </div>`;
+}
+window.rsFutureDoneFix = function(done){
+  rsReadForm(); const d = RS_DRAFT; if (!d) return;
+  const ks = rsFutureDone(d); if (!ks.length) return;
+  const today = rsIso(new Date());
+  ks.forEach(k => { d.ms[k] = Object.assign({}, d.ms[k], done ? { date: today } : { done: false }); });
+  rsRender(d.id || null);
+  showToast((done ? 'Dated today' : 'Unticked') + '. Save the run to keep it');
+};
+// Squeeze the open steps between today and the in-stock date, keeping their
+// order and their share of the time. Run after planning from today, when
+// that still lands after the in-stock date. Returns the share of the usual
+// time the steps now get (0.8 = 80%), or 0 when nothing needed it.
+function rsFitToInStock(d){
+  const today = rsIso(new Date());
+  if (!d || !d.inStockBy || d.inStockBy <= today) return 0;
+  const end = ((d.ms || {}).instock || {}).date || '';
+  if (!end || end <= d.inStockBy) return 0;
+  const span = rsDaysBetween(today, end), fit = rsDaysBetween(today, d.inStockBy);
+  if (span <= 0 || fit <= 0) return 0;
+  rsSteps(d).filter(k => ((d.ms || {})[k] || {}).date && !rsMsDone(d, k)).forEach(k => {
+    const off = Math.max(0, rsDaysBetween(today, d.ms[k].date));
+    d.ms[k] = Object.assign({}, d.ms[k], { date: rsBack(today, -Math.round(off * fit / span)) });
+  });
+  return fit / span;
+}
+window.rsFitTo = function(){
+  rsReadForm(); const d = RS_DRAFT; if (!d) return;
+  if (!d.inStockBy){ showToast('Set the in-stock date first'); return; }
+  if (d.inStockBy <= rsIso(new Date())){ showToast('The in-stock date has passed. Set a new one first'); return; }
+  rsDateSteps(d, true);
+  const share = rsFitToInStock(d);
+  rsRender(d.id || null);
+  showToast(share ? 'Fitted to in stock ' + veniaDate(d.inStockBy) + ': the open steps get about ' + Math.round(share * 100) + '% of their usual time. Save to keep it'
+    : 'Planned from today, in stock ' + veniaDate(((d.ms || {}).instock || {}).date || d.inStockBy) + '. Save to keep it');
+};
+
+// 2 · Factory moves. Where the style says it's made: an in-house atelier
+// means an LA run (we run it); any other factory is a one-factory run.
+function rsStyleFactory(s){
+  if (!s) return null;
+  const vs = STATE.vendors || [];
+  const v = vs.find(x => s.vendorId && x.id === s.vendorId)
+    || vs.find(x => s.vendor && String(x.name || '').trim().toLowerCase() === String(s.vendor).trim().toLowerCase()) || null;
+  const name = v ? String(v.name || '').trim() : String(s.vendor || '').trim();
+  if (!name) return null;
+  return { name, vendor: v, cmt: /in[\s-]?house|atelier/i.test(name) };
+}
+function rsUsVendor(v){ return !!(v && /^(us|usa|u\.s\.a?\.?|united states)/i.test(String(v.country || '').trim())); }
+// An open run (not received, nothing received) that sits with another maker
+// than its style now names. A run with no factory picked yet has nothing to
+// move from. "Keep it here" (factoryKeep) quiets it until the style moves again.
+function rsFactoryMoved(po){
+  if (!po || !rsIsRun(po) || ['received', 'partial', 'cancelled'].includes(po.status) || rsRecv(po)) return null;
+  const f = rsStyleFactory(rsStyle(po)); if (!f) return null;
+  if (po.factoryKeep && po.factoryKeep === f.name) return null;
+  if (rsMaker(po) === 'cmt'){
+    // An LA run is right for the atelier and for an LA factory sewing for us.
+    if (f.cmt || !f.vendor || rsUsVendor(f.vendor)) return null;
+    return { from: 'VENIA (LA)', to: f, label: f.name };
+  }
+  const rv = rsVendor(po);
+  const from = rv ? String(rv.name || '').trim() : String(po.vendor || '').trim();
+  if (!from) return null;
+  if (f.cmt) return { from, to: f, label: 'VENIA (LA)' };
+  if ((rv && f.vendor && rv.id === f.vendor.id) || from.toLowerCase() === f.name.toLowerCase()) return null;
+  return { from, to: f, label: f.name };
+}
+function rsFactoryMovedRuns(styleIds){
+  const ids = styleIds ? new Set(styleIds) : null;
+  return poList().filter(p => rsFactoryMoved(p) && (!ids || ids.has((rsStyle(p) || {}).id)));
+}
+// Move one run (stored, or the one open on the run page) to its style's maker.
+function rsApplyFactoryMove(po){
+  const mv = rsFactoryMoved(po); if (!mv) return false;
+  po.factoryWas = { vendor: po.vendor || '', vendorId: po.vendorId || '', maker: rsMaker(po), at: new Date().toISOString() };
+  if (mv.to.cmt){
+    po.maker = 'cmt'; po.vendor = 'VENIA (LA)'; po.vendorId = '';
+    if (!po.qty) po.qty = po.units || 0;
+    rsSeedWork(po);
+  } else {
+    po.maker = 'factory'; po.vendor = mv.to.name; po.vendorId = mv.to.vendor ? mv.to.vendor.id : '';
+  }
+  delete po.factoryKeep;
+  return mv;
+}
+function rsFactoryMoveText(po, mv){
+  const placed = rsPlaced(po);
+  return (mv.to.cmt ? 'It becomes an LA run; pick the cutter and sewing on its work orders.\n' : '')
+    + (placed ? mv.from + ' already has this order. VENIA OS changes its own record only, so tell ' + mv.from + ' too.\n' : '')
+    + (Object.keys(po.ms || {}).some(k => (po.ms[k] || {}).date) ? 'Its dates stay as they are. Plan from today on the run re-dates them for the new maker.' : '');
+}
+window.rsMoveFactory = async function(poId){
+  const card = RS_DRAFT && RS_DRAFT.id === poId && document.getElementById('rs-modal');
+  if (card) rsReadForm();
+  const po = card ? RS_DRAFT : poList().find(p => p.id === poId); if (!po) return;
+  const mv = rsFactoryMoved(po); if (!mv) return;
+  // A draft moves on the tap. A placed run asks first: the factory has it.
+  if (rsPlaced(po) && !(await veniaConfirm('Move ' + rsTitle(po) + ' (' + po.id + ') from ' + mv.from + ' to ' + mv.label + '?\n' + rsFactoryMoveText(po, mv), { ok: 'Move to ' + mv.label, cancel: 'Keep ' + mv.from }))) return;
+  rsApplyFactoryMove(po);
+  if (card){ rsRender(po.id); showToast('Moved to ' + mv.label + '. Save the run to keep it'); return; }
+  po.updatedAt = new Date().toISOString();
+  save();
+  try { logActivity('Run ' + po.id + ' (' + rsTitle(po) + ') moved from ' + mv.from + ' to ' + mv.label + ', the style\'s factory'); } catch(e){}
+  try { renderProduction(); } catch(e){}
+  try { buildTodayFocus(); } catch(e){}
+  showToast(rsTitle(po) + ' moved to ' + mv.label, 'success');
+};
+window.rsKeepFactory = function(poId){
+  const card = RS_DRAFT && RS_DRAFT.id === poId && document.getElementById('rs-modal');
+  if (card) rsReadForm();
+  const po = card ? RS_DRAFT : poList().find(p => p.id === poId); if (!po) return;
+  const mv = rsFactoryMoved(po); if (!mv) return;
+  po.factoryKeep = mv.to.name;
+  if (card){ rsRender(po.id); return; }
+  po.updatedAt = new Date().toISOString(); save();
+  try { renderProduction(); } catch(e){}
+};
+function rsFactoryMovedHtml(d){
+  const mv = rsFactoryMoved(d); if (!mv) return '';
+  const id = slEsc(d.id || '');
+  return `<div id="rs-facmove" style="padding:10px 12px;background:var(--bg-off);border:1px solid var(--amber);font-size:11px;color:var(--ink);display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span style="flex:1 1 100%"><strong style="color:var(--amber)">Factory moved:</strong> ${slEsc(rsTitle(d))} is now made by ${slEsc(mv.to.name)}${mv.to.vendor && mv.to.vendor.country ? ' (' + slEsc(mv.to.vendor.country) + ')' : ''}, but this run is still with ${slEsc(mv.from)}${rsPlaced(d) ? ', and placed there' : ''}.</span>
+      ${d.id ? `<button type="button" class="btn btn-gold btn-sm" onclick="rsMoveFactory('${id}')">Move to ${slEsc(mv.label)}</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="rsKeepFactory('${id}')">Keep it with ${slEsc(mv.from)}</button>` : ''}
+    </div>`;
+}
+// After a style's factory changes: offer to move its open runs in one go.
+async function rsOfferFactoryMove(styleIds){
+  const runs = rsFactoryMovedRuns(styleIds); if (!runs.length) return;
+  const lines = runs.map(p => { const mv = rsFactoryMoved(p); return rsTitle(p) + ' ' + p.id + ': ' + mv.from + ' → ' + mv.label + (rsPlaced(p) ? ' (placed)' : ''); });
+  const n = runs.length;
+  if (!(await veniaConfirm('Move ' + (n === 1 ? 'its open run' : 'the ' + n + ' open runs') + ' to the new factory too?\n' + lines.join('\n')
+      + (runs.some(rsPlaced) ? '\nA placed run\'s factory already has the order, so tell them too.' : '') + '\nDates stay as they are.', { ok: n === 1 ? 'Move the run' : 'Move ' + n + ' runs', cancel: 'Not now' }))) return;
+  runs.forEach(p => { const mv = rsApplyFactoryMove(p); if (mv) { p.updatedAt = new Date().toISOString(); try { logActivity('Run ' + p.id + ' (' + rsTitle(p) + ') moved from ' + mv.from + ' to ' + mv.label + ', the style\'s factory'); } catch(e){} } });
+  save();
+  try { renderProduction(); } catch(e){}
+  showToast(n === 1 ? 'Run moved' : n + ' runs moved', 'success');
+}
+window.rsOfferFactoryMove = rsOfferFactoryMove;
+
+// 3 · Style codes on quote and order lines. A line names its style as
+// "CODE NAME"; the code is read off the front and checked against the
+// style the line links to.
+const SL_LINE_CODE_RE = /^(VN-[A-Z0-9]+-[A-Z]+\d+)(?=\s|$)/i;
+function slLineCodeDrift(it){
+  if (!it || !it.styleId) return null;
+  const s = (VeniaOS.get('core.catalog') || []).find(x => x && x.id === it.styleId);
+  const code = s && String(s.styleId || '').trim(); if (!code) return null;
+  const m = String(it.name || '').match(SL_LINE_CODE_RE); if (!m) return null;
+  return m[1].toUpperCase() === code.toUpperCase() ? null : { from: m[1], to: code };
+}
+// Open = still to be made or shipped. A quote taken as an order follows its
+// order. Line sheets are never read here.
+function slOrderStillOpen(o){ return !!o && !['shipped', 'delivered', 'cancelled'].includes(o.status); }
+function slQuoteStillOpen(q){
+  if (!q || ['declined', 'expired'].includes(q.status)) return false;
+  const o = q.orderId ? (STATE.slOrders || []).find(x => x.id === q.orderId) : null;
+  return o ? slOrderStillOpen(o) : true;
+}
+function slDocCodeDrift(doc){
+  return (doc && doc.items || []).map((it, i) => { const c = slLineCodeDrift(it); return c ? Object.assign({ i, name: it.name }, c) : null; }).filter(Boolean);
+}
+// Every open order and quote with a line on an old code. styleIds narrows it.
+function slCodeDriftDocs(styleIds){
+  const ids = styleIds ? new Set(styleIds) : null;
+  const pick = (doc) => slDocCodeDrift(doc).filter(c => !ids || ids.has(doc.items[c.i].styleId));
+  const out = [];
+  (STATE.slOrders || []).filter(slOrderStillOpen).forEach(o => { const l = pick(o); if (l.length) out.push({ kind: 'order', doc: o, lines: l }); });
+  (STATE.slQuotes || []).filter(slQuoteStillOpen).forEach(q => { const l = pick(q); if (l.length) out.push({ kind: 'quote', doc: q, lines: l }); });
+  return out;
+}
+function slDocWord(x){ return (x.kind === 'order' ? (x.doc.account || 'Order') + '\'s order ' : (x.doc.buyerName || 'Quote') + ' quote ') + x.doc.id; }
+// The tap. The code at the front of each line becomes the style's code; the
+// rest of the line stays, and the old code is kept on the line (codeWas).
+function slApplyCodeUpdate(list){
+  const stamp = new Date().toISOString();
+  let n = 0, quotes = false;
+  list.forEach(x => {
+    const items = (x.doc.items || []).map(it => Object.assign({}, it));
+    x.lines.forEach(c => {
+      const it = items[c.i]; if (!it) return;
+      const now = slLineCodeDrift(it); if (!now) return;
+      it.name = now.to + String(it.name || '').slice(now.from.length);
+      it.codeWas = now.from; it.codeAt = stamp; n++;
+    });
+    if (x.kind === 'order') slOrderCommit(x.doc.id, { items, updatedAt: stamp });
+    else { x.doc.items = items; x.doc.updatedAt = stamp; quotes = true; }
+  });
+  if (quotes){ try { dbSet('slQuotes', STATE.slQuotes); } catch(e){} }
+  save();
+  return n;
+}
+async function slOfferCodeUpdate(styleIds){
+  try { if (window.VeniaOS && VeniaOS.enabled && !VeniaOS.enabled('sales')) return 0; } catch(e){}
+  const list = slCodeDriftDocs(styleIds); if (!list.length) return 0;
+  const moves = {}; list.forEach(x => x.lines.forEach(c => { moves[c.from + ' → ' + c.to] = 1; }));
+  const n = list.length;
+  const ok = await veniaConfirm('Update the style code on ' + (n === 1 ? slDocWord(list[0]) : n + ' open quotes and orders') + '?\n'
+    + Object.keys(moves).join('\n') + '\n'
+    + (n > 1 ? 'On: ' + list.map(slDocWord).join(', ') + '.\n' : '')
+    + 'Names, sizes and prices stay, and the old code is kept on each line. Line sheets don\'t change. Nothing is sent to the buyer, and a copy they already have shows the old code.',
+    { ok: 'Update ' + (n === 1 ? 'it' : 'all ' + n), cancel: 'Not now' });
+  if (!ok) return 0;
+  const lines = slApplyCodeUpdate(list);
+  try { logActivity('Style code updated on ' + list.map(slDocWord).join(', ') + ': ' + Object.keys(moves).join(', ')); } catch(e){}
+  showToast(lines + ' line' + (lines === 1 ? '' : 's') + ' updated', 'success');
+  return lines;
+}
+window.slOfferCodeUpdate = slOfferCodeUpdate;
+// On an order or quote: the lines on an old code, and the tap. The quote
+// behind an order (and the order behind a quote) is updated with it.
+function slCodeDriftHtml(kind, doc){
+  const lines = slDocCodeDrift(doc);
+  const open = kind === 'order' ? slOrderStillOpen(doc) : slQuoteStillOpen(doc);
+  if (!lines.length || !open) return '';
+  const lbl = lines.map(c => slEsc(c.from) + ' → ' + slEsc(c.to)).join(', ');
+  return `<div id="sl-codedrift" style="padding:10px 12px;background:var(--bg-off);border:1px solid var(--amber);font-size:11px;color:var(--ink);display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span style="flex:1 1 100%"><strong style="color:var(--amber)">Code changed:</strong> ${lines.length === 1 ? 'A line here still prints' : lines.length + ' lines here still print'} the style's old code (${lbl}).</span>
+      <button type="button" class="btn btn-gold btn-sm" onclick="slCodeDriftFix('${kind}','${slEsc(doc.id)}')">Update the code${lines.length === 1 ? '' : 's'}</button>
+    </div>`;
+}
+async function slCodeDriftFix(kind, id){
+  const doc = kind === 'order' ? (STATE.slOrders || []).find(x => x.id === id) : (STATE.slQuotes || []).find(x => x.id === id);
+  if (!doc) return;
+  const pair = kind === 'order'
+    ? (STATE.slQuotes || []).find(q => q && (q.orderId === doc.id || (doc.quoteId && q.id === doc.quoteId)))
+    : (doc.orderId ? (STATE.slOrders || []).find(o => o.id === doc.orderId) : null);
+  const list = [{ kind, doc, lines: slDocCodeDrift(doc) }];
+  if (pair){ const pk = kind === 'order' ? 'quote' : 'order'; const pl = slDocCodeDrift(pair); if (pl.length) list.push({ kind: pk, doc: pair, lines: pl }); }
+  const moves = {}; list.forEach(x => x.lines.forEach(c => { moves[c.from + ' → ' + c.to] = 1; }));
+  const ok = await veniaConfirm('Update the style code on ' + list.map(slDocWord).join(' and ') + '?\n' + Object.keys(moves).join('\n')
+    + '\nNames, sizes and prices stay, and the old code is kept on each line. Line sheets don\'t change. Nothing is sent to the buyer, and a copy they already have shows the old code.',
+    { ok: 'Update', cancel: 'Not now' });
+  if (!ok) return;
+  const n = slApplyCodeUpdate(list);
+  try { logActivity('Style code updated on ' + list.map(slDocWord).join(' and ') + ': ' + Object.keys(moves).join(', ')); } catch(e){}
+  showToast(n + ' line' + (n === 1 ? '' : 's') + ' updated', 'success');
+  if (kind === 'order') slOpenOrderDetail(id); else slOpenQuoteDetail(id);
+}
+window.slCodeDriftFix = slCodeDriftFix;
 // Materials to pick instead: linings first, then other fabrics, then a new one.
 function bomCutMatOpts(curId){
   const mats = (STATE.materials || []).filter(m => m && !m.archived && m.id !== curId && String(m.name || '').trim());
@@ -22446,6 +22753,7 @@ function rsReadForm(){
     }
     const n = v('rs-bn-'+i); if (n !== undefined && !l.matId) l.matName = n.trim();
   });
+  const clamped = []; // Build 746: done today, not on a day still ahead
   RS_MS.forEach(([k]) => {
     // Only a tick the person changed counts: a rule that flipped since the
     // card was drawn (dye set to "Not dyed") must not be pinned by the old box.
@@ -22462,12 +22770,16 @@ function rsReadForm(){
     const note = nEl ? nEl.value.trim() : (((d.ms||{})[k]||{}).note || '');
     if (dEl.value || (cEl && cEl.checked) || owner || note){
       const was = (d.ms||{})[k] || {};
-      (d.ms = d.ms || {})[k] = Object.assign({}, was, { date: dEl.value||'', done: !!(cEl && cEl.checked) });
+      const doneNow = !!(cEl && cEl.checked);
+      const dated = msDoneDate(was, dEl.value||'', doneNow);
+      if (dated !== (dEl.value||'')) clamped.push(rsStepLabel(d, k));
+      (d.ms = d.ms || {})[k] = Object.assign({}, was, { date: dated, done: doneNow });
       if (owner) d.ms[k].owner = owner; else delete d.ms[k].owner;
       if (note) d.ms[k].note = note; else delete d.ms[k].note;
     }
     else if (d.ms) delete d.ms[k];
   });
+  if (clamped.length) showToast(clamped.join(', ') + (clamped.length === 1 ? ' is' : ' are') + ' done today, so ' + (clamped.length === 1 ? 'its date is' : 'their dates are') + ' today. A step can\'t be done on a day still ahead');
   d.units = d.qty || 0;
 }
 window.rsRefresh = function(){
@@ -23302,7 +23614,7 @@ function rsRender(id){
       <div style="min-width:0;flex:1 1 180px"><div style="font-size:12px;color:${late?'var(--red)':'var(--ink)'}">${slEsc(rsStepLabel(d,k))}${late?' · late':''}</div>${why?`<div style="font-size:10px;color:${derived?'var(--green)':blk?'var(--amber)':'var(--muted)'}">${slEsc(why)}</div>`:''}</div>
       ${on ? `<input id="rs-mso-${k}" type="text" value="${slEsc(m.owner||'')}" list="rs-owner-list" placeholder="Owner" aria-label="Owner of ${slEsc(rsStepLabel(d,k))}" style="${fld};width:120px;flex:0 1 120px;padding:4px;min-height:32px;margin-left:auto">` : ''}
       <input id="rs-ms-${k}" type="date" value="${slEsc(m.date||'')}" style="${fld};width:150px;flex:0 0 150px;padding:4px;min-height:32px;${on?'':'margin-left:auto;'}${late?'border-color:var(--red)':''}" ${on?'':'disabled'}>
-      <label style="font-size:10px;color:var(--muted);display:flex;gap:4px;align-items:center;cursor:pointer;flex:0 0 58px"><input id="rs-msd-${k}" type="checkbox" style="width:14px;height:14px;min-height:0;margin:0" ${done?'checked':''} ${on && !derived?'':'disabled'}> done</label>
+      <label style="font-size:10px;color:var(--muted);display:flex;gap:4px;align-items:center;cursor:pointer;flex:0 0 58px"><input id="rs-msd-${k}" type="checkbox" style="width:14px;height:14px;min-height:0;margin:0" ${done?'checked':''} ${on && !derived?'':'disabled'} onchange="rsRefresh()"> done</label>
       ${on ? `<input id="rs-msn-${k}" type="text" value="${slEsc(m.note||'')}" placeholder="Note" aria-label="Note on ${slEsc(rsStepLabel(d,k))}" style="${fld};flex:1 1 100%;padding:4px;min-height:30px;margin-left:26px;font-size:11px">${(d.msBase||{})[k] && m.date && (d.msBase||{})[k] !== m.date ? `<div style="flex:1 1 100%;margin-left:26px;font-size:10px;color:${m.date > d.msBase[k] ? 'var(--amber)' : 'var(--muted)'}">Planned ${slEsc(veniaDate(d.msBase[k]))} · ${m.date > d.msBase[k] ? 'moved ' + rsDaysBetween(d.msBase[k], m.date) + ' days later' : 'moved earlier'}</div>` : ''}` : ''}
     </div>`;
   };
@@ -23500,7 +23812,12 @@ function rsRender(id){
       ${forBits.length || d.deliverBy ? `<div style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:4px">${d.deliverBy ? 'Delivery ' + slEsc(veniaDate(d.deliverBy)) : 'Delivery'}${forBits.length ? ' · for ' + slEsc(forBits.join(', ')) : ''}</div>` : ''}
       <div style="color:${dc.tone === 'mute' ? 'var(--muted)' : col};font-size:12px;line-height:1.45">${slEsc(dc.text)}</div>
       ${dc.blockers.length ? `<div style="margin-top:4px;color:var(--amber)">Holding it up: ${slEsc(dc.blockers.join(' · '))}</div>` : ''}
-      ${dc.late.length && !rsRecv(d) ? `<div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" onclick="rsReplan()">Plan from today</button> <span style="font-size:10px;color:var(--muted);margin-left:6px">Moves the open steps on from today at their usual gaps, so the calendar shows where the run really lands.</span></div>` : ''}
+      ${(dc.late.length || dc.tone === 'bad') && !rsRecv(d) ? (() => {
+        // Build 746: a calendar that lands after the delivery gets the re-plan
+        // too, not only one with late steps; and a fit to the in-stock date.
+        const fitOk = dc.tone === 'bad' && d.inStockBy && d.inStockBy > rsIso(new Date());
+        return `<div style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" onclick="rsReplan()">Plan from today</button>${fitOk ? `<button type="button" class="btn btn-ghost btn-sm" onclick="rsFitTo()">Fit to ${slEsc(veniaDate(d.inStockBy))}</button>` : ''}<span style="font-size:10px;color:var(--muted);flex:1 1 220px">Plan from today moves the open steps on from today at their usual gaps, so the calendar shows where the run really lands.${fitOk ? ' Fit to ' + slEsc(veniaDate(d.inStockBy)) + ' then shortens every open gap by the same share so it\'s in stock that day.' : ''} Save to keep either.</span></div>`;
+      })() : ''}
     </div>`;
   })();
   const titles = ['Style and tech pack','BOM and materials','Sourcing and suppliers','Cost','Quantity and dates','Time and action calendar','Samples and approvals','Orders and money','Ship and receive'];
@@ -23553,6 +23870,8 @@ function rsRender(id){
       <nav class="rs-rail" aria-label="Stages">${rail}</nav>
       <div class="rs-main modal-body">
         ${deliveryBlock}
+        ${rsFactoryMovedHtml(d)}
+        ${rsFutureDoneHtml(d)}
         ${nextBlock}
         ${sec(1, 'Style and tech pack', stage1, 'From the style')}
         ${sec(2, 'BOM and materials', stage2, d.bomShared ? 'The style\'s BOM. A change here changes the style when you save' : 'This run\'s own BOM. The style\'s BOM is separate')}
@@ -53874,6 +54193,7 @@ function slOpenQuoteDetail(id) {
         ${q.notes ? '<br>' + slEsc(q.notes) : ''}
       </div>
       ${lostHtml}
+      ${slCodeDriftHtml('quote', q)}
       ${itemsHtml}
       ${termsHtml}
       <div class="sheet-foot" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:12px">
@@ -55532,6 +55852,7 @@ function slOpenOrderDetail(id) {
         ${o.notes?'<br>'+slEsc(o.notes):''}
       </div>
       ${slOrderSteps(o)}
+      ${slCodeDriftHtml('order', o)}
       ${itemsHtml}
       ${termsHtml}
       ${schedHtml}
