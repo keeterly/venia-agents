@@ -4,20 +4,25 @@
 //   two fingers pinch to zoom, wherever they land
 //   press and hold an empty spot, then drag, to select everything in a box
 //   a tap on an empty spot clears the selection
+//   a double tap on an empty spot makes a note there, ready to type (Build 749)
 // A finger that lands on something (a note, a photo, a handle) is left to the
 // board as before: tap to select, drag to move, double tap to type.
 // Nothing here changes what is on the board; it only moves the view and
 // changes what is selected.
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { getCommonBounds, viewportCoordsToSceneCoords } from '@excalidraw/excalidraw';
 
 const HOLD_MS = 450;
 const MOVE_PX = 8;
 
-export function useTouchCanvas(api, wrapRef) {
+const TWICE_MS = 350;
+const TWICE_PX = 30;
+
+export function useTouchCanvas(api, wrapRef, { onDoubleTapEmpty } = {}) {
+  const dbl = useRef(onDoubleTapEmpty); dbl.current = onDoubleTapEmpty;
   useEffect(() => {
     const root = wrapRef.current; if (!root || !api) return;
-    const g = { pts: new Map(), mode: null, start: null, base: null, timer: 0, box: null };
+    const g = { pts: new Map(), mode: null, start: null, base: null, timer: 0, box: null, lastTap: null };
 
     const st = () => api.getAppState();
     const scene = (x, y) => viewportCoordsToSceneCoords({ clientX: x, clientY: y }, st());
@@ -128,8 +133,22 @@ export function useTouchCanvas(api, wrapRef) {
         if (g.pts.size >= 2) { startPinch(); return; }
       }
       if (g.pts.size) return;
-      if (mode === 'tap' && e.type === 'pointerup') api.updateScene({ appState: { selectedElementIds: {}, selectedGroupIds: {} } });
-      else if (mode === 'box' && e.type === 'pointerup') selectBox(e.clientX, e.clientY);
+      if (mode === 'tap' && e.type === 'pointerup') {
+        const now = Date.now(), last = g.lastTap;
+        if (last && now - last.t < TWICE_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < TWICE_PX && dbl.current) {
+          // second tap on the same empty spot: a note, made inside this tap so the keyboard comes up
+          g.lastTap = null;
+          const p = scene(e.clientX, e.clientY);
+          end();
+          dbl.current(p);
+          return;
+        }
+        g.lastTap = { t: now, x: e.clientX, y: e.clientY };
+        api.updateScene({ appState: { selectedElementIds: {}, selectedGroupIds: {} } });
+      } else {
+        g.lastTap = null;
+        if (mode === 'box' && e.type === 'pointerup') selectBox(e.clientX, e.clientY);
+      }
       end();
     };
     // The board's own touch handling (double tap makes a text box, a held
