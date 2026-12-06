@@ -1,0 +1,486 @@
+/* VENIA OS, next design (Build 756): Today ('cp').
+   One list of what needs you, one count everywhere.
+
+   Reads only. The rows are the ones the classic Today already worked out
+   (window.__todayItems from buildTodayFocus: done, dropped and snoozed rows
+   left out). Nothing here writes STATE, calls save() or keeps storage; every
+   button calls the exact handler the classic Today row calls for the same
+   button (todayDone, todaySnoozePick, todayDrop, todayAssign, todaySheetOpen,
+   todayTaskSubmit, rsOpen, ppGo, the row's own act...), so each write is the
+   classic one.
+
+   The one count: a row "needs you" when the classic list marks it urgent
+   (pri 'high'). The headline, the list's first section and the module tiles'
+   red badges all count those same rows, so they always agree. Production runs
+   are one row per run: the classic per-run "what's missing" rows and the
+   season plan's summary row become rows for the runs themselves, with their
+   gaps inside the run's sheet; a plan run that can't make its delivery is
+   urgent, as the summary row was. Setup rows stay off the list (the Settings
+   tile says "to set up"), as in the classic Today.
+
+   The classic Today stays in the page (hidden under html.vn-on), still
+   rendered by the app; its tiles are clicked for navigation. */
+(function(){
+  'use strict';
+  const VN = window.VN;
+  if (!VN || VN.mods.cp) return;
+  const esc = VN.esc, $ = VN.$, $$ = VN.$$;
+
+  /* ── styles (scoped under html.vn-on; injected so no loader change is needed) */
+  const CSS = `
+html.vn-on #cp-screen-cp .cpl{ padding:0 !important; max-width:none !important; }
+html.vn-on #cp-screen-cp .cpl > :not(.vn-today){ display:none !important; }
+html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
+.vn-today{ box-sizing:border-box; width:100%; min-width:0; flex:1 1 auto; align-self:stretch; max-width:1040px; margin:0 auto; padding:22px 32px 140px; color:var(--ink,#000); font-family:inherit; }
+.vn-td-bar{ display:flex; align-items:center; gap:10px; }
+.vn-td-bar .vn-title{ flex:1 1 auto; }
+.vn-td-bar .vn-pri{ white-space:nowrap; }
+.vn-td-sub{ font-size:13px; color:#6b6b6b; margin-top:4px; letter-spacing:0; text-transform:none; }
+.vn-td-head{ font-size:17px; font-weight:600; margin:22px 0 10px; letter-spacing:-.01em; line-height:1.35; }
+.vn-td-head span{ color:#6b6b6b; font-weight:400; }
+.vn-td-list{ background:#f5f5f3; border-radius:14px; overflow:hidden; }
+.vn-td-row{ display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; border:0; border-bottom:1px solid #e6e6e3;
+  background:none; font:inherit; color:inherit; text-align:left; cursor:pointer; letter-spacing:0; text-transform:none; min-height:56px; }
+.vn-td-row:last-child{ border-bottom:0; }
+.vn-td-row:hover{ background:#efefec; }
+.vn-td-row:focus-visible{ outline:2px solid #000; outline-offset:-2px; }
+.vn-td-ic{ flex:none; width:30px; height:30px; border-radius:8px; background:#fff; display:inline-flex; align-items:center; justify-content:center; color:#111; }
+.vn-td-ic svg{ width:18px; height:18px; }
+.vn-td-ic.vn-claude{ background:#000; color:#fff; font-size:15px; }
+.vn-td-b{ flex:1 1 auto; min-width:0; display:block; }
+.vn-td-t{ display:block; font-size:15px; font-weight:500; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vn-td-m{ display:block; font-size:12.5px; color:#6b6b6b; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vn-td-w{ flex:none; font-size:12.5px; color:#6b6b6b; white-space:nowrap; max-width:40%; overflow:hidden; text-overflow:ellipsis; }
+.vn-td-w.hot, .vn-td-wm.hot{ color:#c8102e; }
+.vn-td-wm{ display:none; }
+.vn-td-chev{ flex:none; color:#b5b5b5; font-size:18px; line-height:1; }
+.vn-td-more{ display:block; margin:12px 0 0; border:0; background:none; padding:6px 0; font:500 14px/1.3 inherit; font-family:inherit; color:#000;
+  cursor:pointer; text-decoration:underline; text-underline-offset:3px; text-transform:none; letter-spacing:0; text-align:left; }
+.vn-td-gh{ display:flex; justify-content:space-between; font-size:12px; font-weight:600; color:#6b6b6b; margin:18px 2px 6px; }
+.vn-td-gh span{ font-weight:400; }
+.vn-td-gmore{ display:block; width:100%; border:0; border-top:1px solid #e6e6e3; background:none; padding:10px 14px; text-align:left; font:13px inherit;
+  font-family:inherit; color:#444; cursor:pointer; text-transform:none; letter-spacing:0; }
+.vn-td-pulse{ display:flex; gap:6px; flex-wrap:wrap; margin-top:22px; }
+.vn-td-pulse span{ background:#f2f2f0; border-radius:9px; padding:6px 10px; font-size:13px; }
+.vn-td-pulse b{ font-weight:700; }
+.vn-td-mods{ margin-top:30px; }
+.vn-td-mh{ font-size:12px; font-weight:600; color:#6b6b6b; margin:16px 2px 8px; }
+.vn-td-grid{ display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:10px; }
+.vn-td-tile{ position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:14px; min-height:96px; border:0; border-radius:14px;
+  background:#f5f5f3; font:inherit; color:inherit; text-align:left; cursor:pointer; letter-spacing:0; text-transform:none; }
+.vn-td-tile:hover{ background:#efefec; }
+.vn-td-tile:focus-visible{ outline:2px solid #000; outline-offset:2px; }
+.vn-td-tile svg{ width:20px; height:20px; flex:none; }
+.vn-td-tn{ display:block; font-size:14px; font-weight:600; }
+.vn-td-ts{ display:block; font-size:12px; color:#6b6b6b; margin-top:2px; }
+.vn-td-bdg{ position:absolute; top:10px; right:10px; min-width:20px; height:20px; border-radius:10px; background:#c8102e; color:#fff; font-size:11px;
+  font-weight:700; display:inline-flex; align-items:center; justify-content:center; padding:0 6px; box-sizing:border-box; }
+/* sheets */
+.vn-td-sh p{ margin:0 0 12px; font-size:14px; line-height:1.45; color:#222; }
+.vn-td-sh .vn-td-k{ font-size:12px; color:#6b6b6b; margin:0 0 6px; }
+.vn-td-sh ul{ margin:0 0 14px; padding:0; list-style:none; background:#f5f5f3; border-radius:12px; }
+.vn-td-sh li{ padding:10px 14px; border-bottom:1px solid #e6e6e3; font-size:14px; }
+.vn-td-sh li:last-child{ border-bottom:0; }
+.vn-td-acts{ display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
+.vn-td-acts:empty{ display:none; }
+.vn-td-btn{ border:1px solid #d6d6d6; background:#fff; color:#000; border-radius:999px; padding:8px 14px; font:500 13px/1.2 inherit; font-family:inherit;
+  cursor:pointer; text-transform:none; letter-spacing:0; }
+.vn-td-btn:hover{ background:#f2f2f2; }
+.vn-td-btn.danger{ color:#c8102e; }
+.vn-td-note{ font-size:12px; color:#6b6b6b; margin:14px 0 2px; }
+.vn-td-tds{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 20px; border-top:1px solid var(--border,#e6e6e6); }
+.vn-td-tds > span{ font-size:12px; color:var(--muted,#6b6b6b); margin-right:2px; }
+.vn-td-form input{ width:100%; box-sizing:border-box; border:1px solid #d6d6d6; border-radius:10px; padding:12px; font:15px inherit; font-family:inherit; }
+@media (max-width:1100px){ .vn-td-grid{ grid-template-columns:repeat(4, minmax(0,1fr)); } }
+@media (max-width:680px){
+  .vn-today{ padding:14px 14px 150px; }
+  .vn-td-head{ font-size:16px; margin-top:16px; }
+  .vn-td-grid{ grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+  .vn-td-tile{ flex-direction:row; align-items:center; min-height:0; padding:12px 30px 12px 12px; gap:10px; }
+  .vn-td-tile > span:not(.vn-td-bdg){ min-width:0; }
+  .vn-td-tn, .vn-td-ts{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .vn-td-bdg{ top:50%; transform:translateY(-50%); right:8px; }
+  .vn-td-w{ display:none; }
+  .vn-td-wm{ display:inline; }
+  .vn-td-ts{ white-space:normal !important; }
+}
+`;
+  function css(){
+    if (document.getElementById('vn-today-css')) return;
+    const st = document.createElement('style'); st.id = 'vn-today-css'; st.textContent = CSS;
+    document.head.appendChild(st);
+  }
+
+  /* ── reading the classic Today ────────────────────────────────────────── */
+  const fn = (n) => (typeof window[n] === 'function' ? window[n] : null);
+  const plain = (t) => { const f = fn('todayPlain'); return (f ? f(t) : String(t == null ? '' : t).replace(/<[^>]*>/g, '')).trim(); };
+  const icon = (k) => { try { return window.veniaModIcon ? window.veniaModIcon(k || 'today') : ''; } catch(e){ return ''; } };
+  const MODS = () => (window.VENIA_MODS || []).filter(m => m && m.id !== 'today');
+  const modOn = (id) => { try { return typeof window.veniaModOn === 'function' ? window.veniaModOn(id) : true; } catch(e){ return true; } };
+  const LABEL = (id) => { const m = (window.VENIA_MODS || []).find(x => x.id === id); return m ? m.label : id === 'mine' ? 'Your items' : 'More'; };
+  const who = () => { try { return fn('veniaWho') ? window.veniaWho() : ''; } catch(e){ return ''; } };
+  const txt = (id) => { const el = document.getElementById(id); return el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : ''; };
+  function modOfRow(i){
+    let m = null; try { m = window.veniaTodayListMod ? window.veniaTodayListMod(i) : null; } catch(e){}
+    if (m) return m;
+    const k = String(i && i.key || '').split('|')[0];
+    return (k === 'task' || k === 'btask') ? 'mine' : 'other';
+  }
+  function runName(po){
+    let s = null; try { s = fn('rsStyle') ? window.rsStyle(po) : null; } catch(e){}
+    if (s && s.name) return s.name;
+    const it = (po.items || [])[0] || {};
+    const n = String(it.name || it.styleName || '').replace(/^[A-Z]{2,}-\S+\s+/, '').trim();
+    return n || 'Untitled style';
+  }
+  function runKind(po){ try { return (fn('rsKindWord') && window.rsKindWord(po)) || 'run'; } catch(e){ return 'run'; } }
+  function findPo(id){ try { return (fn('poList') ? window.poList() : []).find(p => p && p.id === id) || null; } catch(e){ return null; } }
+  function row(i){
+    const mod = modOfRow(i), detail = plain(i.detail || '');
+    return { key: i.key, item: i, mod, hot: i.pri === 'high', title: plain(i.title || i.text),
+      sub: LABEL(mod) + (detail ? ' · ' + detail : ''), when: plain(i.meta || '') };
+  }
+
+  /* The rows, as this design lists them. The classic items are not changed. */
+  function model(){
+    const items = (window.__todayItems || []).filter(Boolean);
+    const out = [], runs = Object.create(null);
+    const runRow = (po) => runs[po.id] || (runs[po.id] = { run: po, mod: 'product', keys: {} });
+    items.forEach(i => {
+      const p = String(i.key || '').split('|');
+      if (p[0] === 'rs' && p[1] === 'plan') {
+        const season = p.slice(2).join('|');
+        let list = [];
+        try { list = (fn('rsOpenRuns') ? window.rsOpenRuns() : []).filter(po => po && po.plan && po.plan.season === season); } catch(e){}
+        let added = 0;
+        list.forEach(po => {
+          let ch = null; try { ch = window.rsDeliveryCheck(po); } catch(e){}
+          // The same test the summary row counts a run by.
+          if (!ch || !(ch.tone === 'bad' || (ch.tone === 'warn' && ch.late.length) || ch.blockers.length)) return;
+          added++;
+          const r = runRow(po);
+          r.keys.plan = i.key; r.plan = season; r.check = ch;
+          if (ch.tone === 'bad') r.hot = true;
+          if (!r.placed) { r.placed = true; out.push(r); }
+        });
+        if (!added) out.push(row(i));
+        return;
+      }
+      if (p[0] === 'rs' && p[1] && (p[2] === 'miss' || p[2] === 'next')) {
+        const po = findPo(p[1]);
+        if (!po) { out.push(row(i)); return; }
+        const r = runRow(po);
+        r.keys[p[2]] = i.key; r[p[2] + 'Item'] = i;
+        if (i.pri === 'high') r.hot = true;
+        if (!r.placed) { r.placed = true; out.push(r); }
+        return;
+      }
+      out.push(row(i));
+    });
+    out.forEach(r => {
+      if (!r.run) return;
+      const po = r.run;
+      if (!r.check) { try { r.check = window.rsDeliveryCheck(po); } catch(e){} }
+      try { r.miss = window.rsMissing(po) || []; } catch(e){ r.miss = []; }
+      r.key = r.keys.miss || r.keys.next || r.keys.plan;
+      r.title = runName(po) + ' · ' + runKind(po);
+      const gaps = r.miss.length ? r.miss.length + ' gap' + (r.miss.length === 1 ? '' : 's') : '';
+      r.sub = 'Production' + (gaps ? ' · ' + gaps : '') + (r.nextItem && !gaps ? ' · a step due soon' : '');
+      r.when = r.check && r.check.tone === 'bad' ? r.check.short : '';
+    });
+    const rows = out.filter(r => r.mod !== 'settings');
+    return { rows, setup: out.filter(r => r.mod === 'settings'), needs: rows.filter(r => r.hot), later: rows.filter(r => !r.hot) };
+  }
+
+  /* ── drawing ──────────────────────────────────────────────────────────── */
+  let root = null, lastHtml = '', lastSig = null, laterOpen = false, rowsById = Object.create(null);
+  const groupOpen = Object.create(null);
+  function ensure(){
+    const sc = document.getElementById('cp-screen-cp'); if (!sc) return null;
+    const cpl = $('.cpl', sc) || sc;
+    root = $(':scope > .vn-today', cpl);
+    if (!root) {
+      css();
+      root = document.createElement('div'); root.className = 'vn-today';
+      cpl.insertBefore(root, cpl.firstChild);
+      root.addEventListener('click', onClick);
+    }
+    return root;
+  }
+  // From Claude: the connector's inbox draws a pill ("Claude · N") only when
+  // something is waiting; its count is read from there.
+  function claude(){
+    const p = document.getElementById('vci-pill'); if (!p) return 0;
+    const m = (p.textContent || '').match(/(\d+)/); return m ? +m[1] : 1;
+  }
+  function rowHtml(r, id){
+    const icn = icon(r.run ? 'product' : r.mod === 'mine' ? 'brainstorm' : r.mod === 'other' ? 'today' : r.mod);
+    return '<button type="button" class="vn-td-row" data-r="' + esc(id) + '">'
+      + '<span class="vn-td-ic" aria-hidden="true">' + icn + '</span>'
+      + '<span class="vn-td-b"><span class="vn-td-t">' + esc(r.title) + '</span><span class="vn-td-m">'
+      + (r.when ? '<span class="vn-td-wm' + (r.hot ? ' hot' : '') + '">' + esc(r.when) + ' · </span>' : '') + esc(r.sub) + '</span></span>'
+      + (r.when ? '<span class="vn-td-w' + (r.hot ? ' hot' : '') + '">' + esc(r.when) + '</span>' : '')
+      + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
+  }
+  function tiles(M){
+    const hot = Object.create(null), wait = Object.create(null);
+    M.rows.forEach(r => { const t = r.hot ? hot : wait; t[r.mod] = (t[r.mod] || 0) + 1; });
+    const setupN = M.setup.length;
+    return (window.VENIA_MOD_GROUPS || ['Run', 'Make', 'Core']).map(g => {
+      const ms = MODS().filter(m => m.grp === g && modOn(m.id));
+      if (!ms.length) return '';
+      return '<div class="vn-td-mh">' + esc(g) + '</div><div class="vn-td-grid">' + ms.map(m => {
+        const h = hot[m.id] || 0, w = wait[m.id] || 0;
+        const ct = $$('#hm-mods .hm-mod').find(b => b.getAttribute('onclick') === m.go);
+        let st = ct ? (($('.hm-mod-s', ct) || {}).textContent || '').trim() : (m.idle || '');
+        if (h) st = h + ' need' + (h === 1 ? 's' : '') + ' you' + (w ? ', ' + w + ' more' : '');
+        else if (m.id === 'settings' && setupN) st = setupN + ' to set up';
+        else if (w) st = w + ' on your list';
+        else st = st.replace(/(\d+)\s+needs?\s+you/i, '$1 waiting');   // a module's own count, not a Today row
+        return '<button type="button" class="vn-td-tile" data-mod="' + esc(m.id) + '" aria-label="' + esc(m.label + ': ' + st) + '">'
+          + icon(m.id) + '<span><span class="vn-td-tn">' + esc(m.label) + '</span><span class="vn-td-ts">' + esc(st) + '</span></span>'
+          + (h ? '<span class="vn-td-bdg" aria-hidden="true">' + (h > 9 ? '9+' : h) + '</span>' : '') + '</button>';
+      }).join('') + '</div>';
+    }).join('');
+  }
+  function render(force){
+    if (!ensure()) return;
+    const sig = [window.__todayItems, claude(), txt('cpl-season'), txt('cpl-stat-orders'), txt('cpl-stat-quotes'), txt('cpl-stat-leads'),
+      (document.getElementById('hm-mods') || {}).__html, laterOpen, JSON.stringify(groupOpen)];
+    if (!force && lastSig && root.firstChild && sig.every((v, n) => v === lastSig[n])) return;
+    lastSig = sig;
+    const M = model();
+    rowsById = Object.create(null);
+    let n = 0;
+    const put = (r) => { const id = 'r' + (n++); rowsById[id] = r; return rowHtml(r, id); };
+    const cN = claude(), count = M.needs.length;
+    let head;
+    if (!count && !M.later.length) head = 'All clear: nothing on your list today.';
+    else if (!count) head = 'Nothing urgent. <span>' + M.later.length + ' on your list when you have a minute.</span>';
+    else head = count + (count === 1 ? ' thing needs you.' : ' things need you.');
+    if (cN) head += ' <span>And ' + cN + ' change' + (cN === 1 ? '' : 's') + ' from Claude to look at.</span>';
+    // Needs you, in the tiles' order, so a row sits with its tile's badge.
+    const order = MODS().map(m => m.id);
+    const pos = (r) => { const k = order.indexOf(r.mod); return k < 0 ? 99 : k; };
+    const needs = M.needs.map((r, k) => [r, k]).sort((a, b) => pos(a[0]) - pos(b[0]) || a[1] - b[1]).map(x => x[0]);
+    let list = '';
+    if (cN) list += '<button type="button" class="vn-td-row" data-claude="1"><span class="vn-td-ic vn-claude" aria-hidden="true">✦</span>'
+      + '<span class="vn-td-b"><span class="vn-td-t">From Claude</span><span class="vn-td-m">' + cN + ' proposed change' + (cN === 1 ? '' : 's') + ', nothing applied until you say yes</span></span>'
+      + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
+    list += needs.map(put).join('');
+    const season = txt('cpl-season');
+    let html = '<div class="vn-td-bar"><div class="vn-title">Today</div>'
+      + '<button type="button" class="vn-pri" data-add="1">+ Add</button>'
+      + '<button type="button" class="vn-dots" aria-label="More" aria-haspopup="menu">…</button></div>'
+      + (season ? '<div class="vn-td-sub">' + esc(season) + '</div>' : '')
+      + '<div class="vn-td-head" role="status">' + head + '</div>'
+      + (list ? '<div class="vn-td-list">' + list + '</div>' : '');
+    // The rest of the list, one tap away, grouped under the tiles' names.
+    if (M.later.length) {
+      const open = laterOpen || !count;
+      if (count) html += '<button type="button" class="vn-td-more" data-later="1" aria-expanded="' + open + '">'
+        + (open ? 'Hide the rest of your list' : M.later.length + ' more on your list, when you have a minute') + '</button>';
+      if (open) order.concat(['mine', 'other']).forEach(g => {
+        const rs = M.later.filter(r => r.mod === g);
+        if (!rs.length) return;
+        const PER = 3, go = groupOpen[g] === true;
+        html += '<div class="vn-td-gh">' + esc(LABEL(g)) + '<span>' + rs.length + '</span></div><div class="vn-td-list">'
+          + (go ? rs : rs.slice(0, PER)).map(put).join('')
+          + (rs.length > PER ? '<button type="button" class="vn-td-gmore" data-group="' + esc(g) + '">' + (go ? 'Show fewer' : 'Show ' + (rs.length - PER) + ' more') + '</button>' : '')
+          + '</div>';
+      });
+    }
+    // The pulse: only the numbers that have a value.
+    const stats = [['cpl-stat-orders', txt('cpl-stat-orders-l') || '30-day revenue'], ['cpl-stat-quotes', 'Quotes out'], ['cpl-stat-leads', 'Active leads']]
+      .map(s => [txt(s[0]), s[1]]).filter(s => s[0] && !/^[—–-]$/.test(s[0]));
+    if (stats.length) html += '<div class="vn-td-pulse">' + stats.map(s => '<span><b>' + esc(s[0]) + '</b> ' + esc(String(s[1]).toLowerCase()) + '</span>').join('') + '</div>';
+    html += '<section class="vn-td-mods" aria-label="Modules">' + tiles(M) + '</section>';
+    if (html !== lastHtml) { root.innerHTML = html; lastHtml = html; }
+  }
+  let queued = false;
+  function soon(){ if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; if (VN.current() === 'cp') render(); }); } }
+
+  /* ── what a tap does ──────────────────────────────────────────────────── */
+  function run(code){ try { (new Function(code))(); } catch(e){ console.warn('[VN today]', e); } }
+  // Close our sheet (and the classic one) first: the classic handlers open
+  // their own choosers, which must not sit under a sheet.
+  function then(f){
+    return () => {
+      VN.closeSheet();
+      try { if (fn('todaySheetClose') && document.getElementById('today-sheet')) window.todaySheetClose(true); } catch(e){}
+      setTimeout(() => { try { f(); } catch(e){ console.warn('[VN today]', e); } VN.schedule(); }, 30);
+    };
+  }
+  /* A row's own buttons, as the classic row has them (rowHtml in buildTodayFocus). */
+  function rowActs(i){
+    const a = [];
+    if (!i || !i.key) return a;
+    const k = i.key, me = who();
+    if (i.nag) { a.push({ label: 'Dismiss', run: () => window.todayDrop(k) }); return a; }
+    if ((i.btns || []).length) i.btns.forEach(x => a.push({ label: x.label, run: () => run(x.on) }));
+    else a.push({ label: i.buyer ? 'Done, I followed up' : 'Done', run: () => window.todayDone(k) });
+    a.push({ label: 'Snooze', run: () => window.todaySnoozePick(k) });
+    a.push({ label: i.task ? 'Delete' : i.buyer ? 'Stop this follow-up' : 'Drop', danger: true, run: () => window.todayDrop(k) });
+    if (me) {
+      const as = (window.STATE && STATE.todayAssign && STATE.todayAssign[k]) || null;
+      a.push({ label: as ? 'On it: ' + ({ keeter: 'Keeter', christine: 'Christine' }[as.to] || as.to) : 'Assign', run: () => window.todayAssign(k) });
+    }
+    return a;
+  }
+  function actsNode(acts, cls){
+    const d = document.createElement('div'); d.className = cls || 'vn-td-acts';
+    acts.forEach(x => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-td-btn' + (x.danger ? ' danger' : '');
+      b.textContent = x.label; b.addEventListener('click', then(x.run)); d.appendChild(b);
+    });
+    return d;
+  }
+  function modName(r){
+    const g = String(r.item && (r.item.go || r.item.act) || '');
+    const M = [[/cpGoto\('sl'\)|agInboxOpen|slDesk/, 'Sales'], [/cpGoto\('pr'\)/, 'Press'], [/cmdGoMoney|cpGoto\('cmd'\)/, 'Money'],
+      [/cpGoto\('mk'\)/, 'Social'], [/dumpOpen/, 'Brainstorm'], [/cpGoto\('set'\)/, 'Settings'], [/cpGoto\('plm'\)|ppGo|rsOpen|openDp|openSampleCard/, 'Product']];
+    const hit = M.find(x => x[0].test(g));
+    return hit ? hit[1] : LABEL(r.mod);
+  }
+  function openRow(r){
+    const i = r.item;
+    if (r.run) return openRun(r);
+    // A row the classic Today handles in its own sheet (Build 701/716): open
+    // that sheet, the classic row's tap, with the row's Done / Snooze / Drop
+    // added at its foot so the row itself needs no buttons.
+    if (i && i.sheet && fn('todaySheetOpen')) {
+      VN.closeSheet();
+      window.todaySheetOpen(i.key);
+      const ov = document.getElementById('today-sheet'), modal = ov && $('.modal', ov);
+      if (modal && !$('.vn-td-tds', modal)) {
+        const bar = actsNode(rowActs(i), 'vn-td-tds');
+        const l = document.createElement('span'); l.textContent = 'Or'; bar.insertBefore(l, bar.firstChild);
+        const foot = $('.modal-foot', modal);
+        if (foot) modal.insertBefore(bar, foot); else modal.appendChild(bar);
+      }
+      return;
+    }
+    const body = document.createElement('div'); body.className = 'vn-td-sh';
+    const go = i && (i.act || i.go);
+    const full = i ? plain(i.text || '') : '';
+    body.innerHTML = '<p class="vn-td-k">' + esc(LABEL(r.mod)) + (r.when ? ' · ' + esc(r.when) : '') + (r.hot ? ' · needs you' : '') + '</p>'
+      + (i && i.detail ? '<p>' + esc(plain(i.detail)) + '</p>' : (full && full !== r.title ? '<p>' + esc(full) + '</p>' : ''));
+    body.appendChild(actsNode(rowActs(i)));
+    VN.sheet(r.title, body, go ? { action: { label: 'Open in ' + modName(r), run: then(() => run(go)) } } : {});
+  }
+  function openRun(r){
+    const po = r.run, ch = r.check, body = document.createElement('div'); body.className = 'vn-td-sh';
+    let h = '<p class="vn-td-k">' + esc(runKind(po).replace(/^./, c => c.toUpperCase())) + (po.vendor ? ' · ' + esc(po.vendor) : '') + (po.season ? ' · ' + esc(po.season) : '') + (r.hot ? ' · needs you' : '') + '</p>';
+    if (ch && ch.text) h += '<p' + (ch.tone === 'bad' ? ' style="color:#c8102e"' : '') + '>' + esc(ch.text) + '</p>';
+    if (r.miss && r.miss.length) h += '<p class="vn-td-k">Still missing</p><ul>' + r.miss.map(m => '<li>' + esc(m.charAt(0).toUpperCase() + m.slice(1)) + '</li>').join('') + '</ul>';
+    if (r.nextItem) h += '<p class="vn-td-k">Coming up</p><ul><li>' + esc(plain(r.nextItem.text || r.nextItem.title)) + '</li></ul>';
+    body.innerHTML = h;
+    const acts = [];
+    if (r.nextItem && r.nextItem.sheet && fn('todaySheetOpen')) acts.push({ label: 'Handle this step', run: () => window.todaySheetOpen(r.nextItem.key) });
+    if (r.plan && fn('ppGo')) acts.push({ label: 'Plan ' + r.plan + ' production', run: () => window.ppGo(r.plan) });
+    body.appendChild(actsNode(acts));
+    // Done / Snooze / Drop act on the classic row this run came from. A plan
+    // run's classic row is the season's summary, so they act on all of it.
+    const k = r.keys.miss || r.keys.next || r.keys.plan;
+    const it = (window.__todayItems || []).find(x => x && x.key === k);
+    if (it) {
+      if (!r.keys.miss && !r.keys.next) {
+        const note = document.createElement('div'); note.className = 'vn-td-note';
+        note.textContent = 'These act on the ' + r.plan + ' production reminder, which covers every run in that plan.';
+        body.appendChild(note);
+      }
+      body.appendChild(actsNode(rowActs(it)));
+    }
+    VN.sheet(runName(r.run), body, fn('rsOpen') ? { action: { label: 'Open run', run: then(() => window.rsOpen(po.id)) } } : {});
+  }
+  function addSheet(){
+    const f = document.createElement('form'); f.className = 'vn-td-form';
+    f.innerHTML = '<input name="t" maxlength="200" placeholder="What needs doing? e.g. Call Nordstrom about the reorder" aria-label="New item for today" autocomplete="off">';
+    // The classic add form's own submit handler, given a form shaped like it.
+    const submit = () => { if (!fn('todayTaskSubmit')) return; if (!String(f.t.value).trim()) { f.t.focus(); return; } VN.closeSheet(); window.todayTaskSubmit(f); VN.schedule(); };
+    f.addEventListener('submit', ev => { ev.preventDefault(); submit(); });
+    VN.sheet('Add to Today', f, { action: { label: 'Add', run: submit } });
+    setTimeout(() => { try { f.t.focus(); } catch(e){} }, 60);
+  }
+  // todaySnoozeItem (the classic Wake) redraws the page but not Today's
+  // list; the classic Today's own refresh (cplRefreshToday) brings it in.
+  function refresh(){ try { (window.cplRefreshToday || window.buildTodayFocus)(); } catch(e){} }
+  function snoozedOrDropped(){
+    const all = (window.__todayAll || []).filter(Boolean);
+    const S = (window.STATE && STATE.todaySnooze) || {}, D = (window.STATE && STATE.todayDismiss) || {};
+    const now = Date.now(), sig = (v) => String(v == null ? '' : v);
+    const dropped = all.filter(i => i.key && D[i.key] && sig(D[i.key].sig) === sig(i.sig));
+    const asleep = all.filter(i => i.key && S[i.key] && new Date(S[i.key]).getTime() > now && dropped.indexOf(i) < 0);
+    return { asleep, dropped, S, D };
+  }
+  function listSheet(title, rows, btn){
+    const body = document.createElement('div'); body.className = 'vn-td-sh';
+    if (!rows.length) { body.innerHTML = '<p>Nothing here.</p>'; VN.sheet(title, body); return; }
+    const ul = document.createElement('ul');
+    rows.forEach(x => {
+      const li = document.createElement('li'); li.style.cssText = 'display:flex;align-items:center;gap:10px';
+      const t = document.createElement('span'); t.style.flex = '1'; t.textContent = plain(x.i.title || x.i.text) + (x.m ? ' · ' + x.m : ''); li.appendChild(t);
+      if (btn) { const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-td-btn'; b.textContent = btn.label; b.addEventListener('click', then(() => btn.run(x.i.key))); li.appendChild(b); }
+      ul.appendChild(li);
+    });
+    body.appendChild(ul);
+    VN.sheet(title, body);
+  }
+  function openMenu(anchor){
+    const sd = snoozedOrDropped(), me = who();
+    const day = (v) => { try { return window.veniaDate ? window.veniaDate(v, 'day') : String(v).slice(0, 10); } catch(e){ return ''; } };
+    const items = [{ label: 'Add to Today', run: addSheet }];
+    if (me) {
+      const A = (window.STATE && STATE.todayAssign) || {};
+      const mine = (window.__todayItems || []).filter(i => i && i.key && A[i.key] && A[i.key].to === me);
+      items.push({ label: 'Assigned to me (' + mine.length + ')', run: () => listSheet('Assigned to me', mine.map(i => ({ i })), null) });
+    }
+    if (sd.asleep.length) items.push({ label: 'Snoozed (' + sd.asleep.length + ')', run: () => listSheet('Snoozed', sd.asleep.map(i => ({ i, m: 'until ' + day(sd.S[i.key]) })), { label: 'Wake', run: (k) => { window.todaySnoozeItem(k); refresh(); } }) });
+    if (sd.dropped.length) items.push({ label: 'Done or dropped (' + sd.dropped.length + ')', run: () => listSheet('Done or dropped', sd.dropped.map(i => ({ i, m: ({ done: 'done', dormant: 'marked Dormant' }[sd.D[i.key].why] || 'dropped') })), { label: 'Put back', run: (k) => window.todayRestore(k) }) });
+    items.push('-');
+    const off = (() => { try { return localStorage.getItem('venia-digest-optin') === 'off'; } catch(e){ return false; } })();
+    if (fn('todayDigestToggle')) items.push({ label: off ? 'Morning brief is off: turn on' : 'Morning brief is on (7:00 AM): turn off', run: () => window.todayDigestToggle() });
+    if (fn('veniaPushTest')) items.push({ label: 'Send a test notification', run: () => window.veniaPushTest() });
+    if (fn('homeAddModule')) items.push({ label: 'Add a module', run: () => window.homeAddModule() });
+    items.push('-');
+    items.push({ label: 'Draft with Enigma', run: () => VN.askEnigma('') });
+    items.push({ label: 'Back to the classic design', run: VN.classic });
+    VN.menu(anchor, items);
+  }
+  function onClick(ev){
+    const t = ev.target.closest('button'); if (!t || !root.contains(t)) return;
+    if (t.classList.contains('vn-dots')) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } openMenu(t); return; }
+    if (t.dataset.add) { addSheet(); return; }
+    if (t.dataset.claude) { const p = document.getElementById('vci-pill'); if (p) p.click(); else if (window.veniaClaudeInbox) window.veniaClaudeInbox.open(); return; }
+    if (t.dataset.later) { laterOpen = !laterOpen; render(true); return; }
+    if (t.dataset.group) { groupOpen[t.dataset.group] = !groupOpen[t.dataset.group]; render(true); return; }
+    if (t.dataset.mod) {
+      const m = MODS().find(x => x.id === t.dataset.mod); if (!m) return;
+      const ct = $$('#hm-mods .hm-mod').find(b => b.getAttribute('onclick') === m.go);
+      if (ct) ct.click(); else run(m.go);
+      return;
+    }
+    if (t.dataset.r) { const r = rowsById[t.dataset.r]; if (r) openRow(r); }
+  }
+
+  /* ── follow the classic Today as it redraws ───────────────────────────── */
+  function watch(){
+    const sc = document.getElementById('cp-screen-cp');
+    const cpl = sc && ($('.cpl', sc) || sc);
+    if (cpl && !cpl.__vnWatch) {
+      cpl.__vnWatch = true;
+      new MutationObserver(list => {
+        for (const m of list) {
+          const n = m.target.nodeType === 1 ? m.target : m.target.parentNode;
+          if (n && !(n.closest && n.closest('.vn-today'))) { soon(); return; }
+        }
+      }).observe(cpl, { childList: true, subtree: true, characterData: true });
+    }
+    const gb = $('.cp-gb-right');
+    if (gb && !gb.__vnWatch) { gb.__vnWatch = true; new MutationObserver(soon).observe(gb, { childList: true, subtree: true, characterData: true }); }
+  }
+
+  VN.module('cp', { title: 'Today', views: [], after(){ watch(); render(); } });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(() => { watch(); soon(); }, 0));
+  else setTimeout(() => { watch(); soon(); }, 0);
+})();
