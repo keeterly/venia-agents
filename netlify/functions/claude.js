@@ -1,4 +1,5 @@
 import { VENIA_ORIGINS } from './_shared/origins.js';
+import { signedInFounder } from './_shared/signed-in.js';
 // Secure server-side proxy to the Anthropic API.
 // The key lives in the ANTHROPIC_API_KEY env var (set in Netlify → Site
 // configuration → Environment variables), so it is never exposed in the
@@ -16,7 +17,7 @@ function corsHeaders(req) {
   return {
     'Access-Control-Allow-Origin': allow,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, x-venia-code',
+    'Access-Control-Allow-Headers': 'Content-Type, x-venia-code, authorization',
     'Vary': 'Origin',
   };
 }
@@ -93,7 +94,7 @@ export default async (req) => {
   if (gateHash) {
     const sent = req.headers.get('x-venia-code') || '';
     const okCode = sent && (await sha256Hex(sent)) === gateHash;
-    if (!okCode) {
+    if (!okCode && !(await signedInFounder(req))) {
       return new Response(JSON.stringify({ error: { message: 'Not authorized — VENIA access code required.' } }),
         { status: 401, headers: { ...cors, 'Content-Type': 'application/json' } });
     }

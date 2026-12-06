@@ -1,5 +1,6 @@
 import webpush from 'web-push';
 import { VENIA_ORIGINS } from './_shared/origins.js';
+import { signedInFounder } from './_shared/signed-in.js';
 import { MODEL, streamMessage, requireText } from './_shared/anthropic-reply.js';
 
 // THE CFO PLANNER — a multi-pass financial planning engine.
@@ -83,7 +84,7 @@ export default async (req) => {
     const sent = req.headers.get('x-venia-code') || '';
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sent));
     const hex = Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
-    if (!sent || hex !== gateHash) return new Response('', { status: 401 });
+    if (!(sent && hex === gateHash) && !(await signedInFounder(req))) return new Response('', { status: 401 });
   }
 
   const key = process.env.ANTHROPIC_API_KEY;

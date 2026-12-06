@@ -1,4 +1,5 @@
 import { VENIA_ORIGINS } from './_shared/origins.js';
+import { signedInFounder } from './_shared/signed-in.js';
 // Server-side, READ-ONLY proxy to the Shopify Admin API.
 // deploy: rebuild to capture SHOPIFY_STORE_DOMAIN / SHOPIFY_ADMIN_TOKEN env vars (2026-07-15).
 //
@@ -35,7 +36,7 @@ function corsHeaders(req) {
   return {
     'Access-Control-Allow-Origin': allow,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, x-venia-code',
+    'Access-Control-Allow-Headers': 'Content-Type, x-venia-code, authorization',
     'Vary': 'Origin',
   };
 }
@@ -59,7 +60,7 @@ export default async (req) => {
   const gateHash = (process.env.VENIA_GATE_HASH || process.env.STRIPE_GATE_HASH || '').toLowerCase();
   if (gateHash) {
     const sent = req.headers.get('x-venia-code') || '';
-    if (!sent || (await sha256Hex(sent)) !== gateHash) return json({ error: 'Not authorized — VENIA access code required.' }, 401, cors);
+    if (!(sent && (await sha256Hex(sent)) === gateHash) && !(await signedInFounder(req))) return json({ error: 'Not authorized — VENIA access code required.' }, 401, cors);
   }
 
   const domain = process.env.SHOPIFY_STORE_DOMAIN;
