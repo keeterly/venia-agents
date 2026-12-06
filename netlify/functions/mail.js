@@ -1,4 +1,5 @@
 import { VENIA_ORIGINS } from './_shared/origins.js';
+import { signedInFounder } from './_shared/signed-in.js';
 // Server-side sender so VENIA's mail comes FROM VENIA.
 //
 // A mailto: link cannot set a From address — the phone's mail app picks the
@@ -33,7 +34,7 @@ function corsHeaders(req) {
   return {
     'Access-Control-Allow-Origin': allow,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, x-venia-code',
+    'Access-Control-Allow-Headers': 'Content-Type, x-venia-code, authorization',
     'Vary': 'Origin',
   };
 }
@@ -65,7 +66,7 @@ export default async (req) => {
   const gateHash = process.env.STRIPE_GATE_HASH;
   if (!gateHash) return json({ error: 'Sending is disabled until STRIPE_GATE_HASH is set in Netlify environment variables.' }, 503, cors);
   const sent = req.headers.get('x-venia-code') || '';
-  const okGate = sent && (await sha256Hex(sent)) === gateHash.toLowerCase();
+  const okGate = (sent && (await sha256Hex(sent)) === gateHash.toLowerCase()) || !!(await signedInFounder(req));
   if (!okGate) return json({ error: 'Not authorized — enter your VENIA access code to send as VENIA.' }, 401, cors);
 
   if (body.action !== 'send') return json({ error: 'Unknown action' }, 400, cors);

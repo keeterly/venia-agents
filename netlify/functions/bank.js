@@ -1,4 +1,5 @@
 import { VENIA_ORIGINS } from './_shared/origins.js';
+import { signedInFounder } from './_shared/signed-in.js';
 import { healKey, SK_RE, stripeCaller, slimAccount, slimTxn, readFeed } from './_shared/bank-feed.js';
 // Server-side proxy to Stripe FINANCIAL CONNECTIONS — the live bank feed.
 // Reuses the same STRIPE_SECRET_KEY as stripe.js; nothing here can move money.
@@ -29,7 +30,7 @@ function corsHeaders(req) {
   return {
     'Access-Control-Allow-Origin': allow,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, x-venia-code',
+    'Access-Control-Allow-Headers': 'Content-Type, x-venia-code, authorization',
     'Vary': 'Origin',
   };
 }
@@ -93,7 +94,7 @@ export default async (req) => {
   const gateHash = (process.env.VENIA_GATE_HASH || process.env.STRIPE_GATE_HASH || '').toLowerCase();
   if (!gateHash) return json({ error: 'Bank access is disabled until VENIA_GATE_HASH (or STRIPE_GATE_HASH) is set in Netlify environment variables.' }, 503, cors);
   const sent = req.headers.get('x-venia-code') || '';
-  if (!sent || (await sha256Hex(sent)) !== gateHash) return json({ error: 'Not authorized — VENIA access code required.' }, 401, cors);
+  if (!(sent && (await sha256Hex(sent)) === gateHash) && !(await signedInFounder(req))) return json({ error: 'Not authorized — VENIA access code required.' }, 401, cors);
 
   const call = stripeCaller(key);
 
