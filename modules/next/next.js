@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '758',
+    version: '761',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -42,6 +42,60 @@
       return false;
     }
   };
+
+  /* ── "Hide from my menu" (Build 761) ──────────────────────────────────────
+     The one other thing this design keeps on this device: a list of module ids
+     the person chose to hide from their menus (localStorage 'venia_next_hide',
+     a JSON array). It is written ONLY by VN.setHidden, which only a tap on a
+     module card's Hide / Show button calls (Settings > Modules). Hidden modules
+     leave the desktop top bar, the phone bottom bar and Today's module tiles
+     by a class on <html> (never by removing anything), and Today lists them
+     under "More modules" so they stay one tap away. Today and Settings can
+     never be hidden. Nothing else is stored. */
+  const HIDE_KEY = 'venia_next_hide', NOHIDE = ['today', 'settings'];
+  const modList = () => (window.VENIA_MODS || []).filter(m => m && m.id);
+  function hidden(){
+    let a = [];
+    try { a = JSON.parse(localStorage.getItem(HIDE_KEY) || '[]'); } catch(e){ a = []; }
+    if (!Array.isArray(a)) return [];
+    const ids = modList().map(m => m.id);
+    return a.filter((id, i) => typeof id === 'string' && NOHIDE.indexOf(id) < 0 && ids.indexOf(id) >= 0 && a.indexOf(id) === i);
+  }
+  function setHidden(id, hide){
+    if (!id || NOHIDE.indexOf(id) >= 0 || !modList().some(m => m.id === id)) return;
+    const cur = hidden(), has = cur.indexOf(id) >= 0;
+    if (!!hide === has) return;
+    const next = hide ? cur.concat(id) : cur.filter(x => x !== id);
+    try { if (next.length) localStorage.setItem(HIDE_KEY, JSON.stringify(next)); else localStorage.removeItem(HIDE_KEY); } catch(e){}
+    applyHidden(); schedule();
+  }
+  // One rule set per module, built once from the module list.
+  function hideCss(){
+    if (document.getElementById('vn-hide-css')) return;
+    const q = (v) => String(v).replace(/[^a-z0-9_-]/gi, '');
+    const rules = modList().filter(m => NOHIDE.indexOf(m.id) < 0).map(m => {
+      const c = 'html.vn-on.vn-hm-' + q(m.id) + ' ';
+      const sel = [];
+      if (m.space) sel.push(c + '#cp-spaces .cp-space[data-space="' + q(m.space) + '"]', c + '#mob-nav .mob-nav-item[data-space="' + q(m.space) + '"]');
+      sel.push(c + '.vn-td-cols .vn-td-mrow[data-mod="' + q(m.id) + '"]');
+      return sel.join(',\n') + '{ display:none !important; }';
+    });
+    const st = document.createElement('style'); st.id = 'vn-hide-css'; st.textContent = rules.join('\n');
+    document.head.appendChild(st);
+  }
+  function applyHidden(){
+    hideCss();
+    const h = hidden();
+    modList().forEach(m => {
+      if (NOHIDE.indexOf(m.id) >= 0) return;
+      const c = 'vn-hm-' + String(m.id).replace(/[^a-z0-9_-]/gi, ''), on = h.indexOf(m.id) >= 0;
+      if (H.classList.contains(c) !== on) H.classList.toggle(c, on);
+    });
+  }
+  VN.hidden = hidden;
+  VN.isHidden = (id) => hidden().indexOf(id) >= 0;
+  VN.canHide = (id) => !!id && NOHIDE.indexOf(id) < 0;
+  VN.setHidden = setHidden;
 
   /* ── where are we ─────────────────────────────────────────────────────── */
   function current(){
@@ -172,7 +226,7 @@
           items.push({ label: label(b), run: () => b.click() });
         });
         const more = (c.more || []).filter(v => !v.when || v.when());
-        if (more.length) { if (items.length) items.push('-'); more.forEach(v => items.push({ label: v.label, on: viewOn(k, v), run: () => go(k, v) })); }
+        if (more.length) { if (items.length) items.push('-'); more.forEach(v => { if (v === '-' || v.head) items.push(v === '-' ? '-' : { head: v.head }); else items.push({ label: v.label, on: viewOn(k, v), run: () => go(k, v) }); }); }
         openMenu(dots, items.concat(globalItems(k)));
       });
     }
@@ -219,6 +273,9 @@
     const want = on ? label(on) : 'Make';
     if (b.textContent !== want) b.textContent = want;
     if (b.classList.contains('active') !== !!on) b.classList.toggle('active', !!on);
+    // Every Make module hidden from the menu (or off): no empty "Make".
+    const none = !makeButtons().length;
+    if (b.classList.contains('vn-make-none') !== none) b.classList.toggle('vn-make-none', none);
   }
   // The Make buttons a workspace has switched on (the html.no-… rules hide the
   // rest; read that from the same switches the app uses).
@@ -230,6 +287,7 @@
       const sp = x.dataset.space;
       try { if (scr[sp] && typeof window.cpSpaceOff === 'function' && window.cpSpaceOff(scr[sp])) return false; } catch(e){}
       try { const m = (window.VENIA_MODS || []).find(mm => mm.space === sp); if (m && typeof window.veniaModOn === 'function' && !window.veniaModOn(m.id)) return false; } catch(e){}
+      try { const m = (window.VENIA_MODS || []).find(mm => mm.space === sp); if (m && hidden().indexOf(m.id) >= 0) return false; } catch(e){}
       return true;
     });
   }
@@ -241,6 +299,7 @@
     const scNow = cfg ? screen(key) : null;
     $$('.vn-active').forEach(e => { if (e !== scNow) e.classList.remove('vn-active'); });
     if (H.dataset.vnScreen !== key) H.dataset.vnScreen = key;
+    try { applyHidden(); } catch(e){ console.warn('[VN] hide', e); }
     try { paintMake(); } catch(e){ console.warn('[VN] make', e); }
     if (key !== lastKey) {
       const was = lastKey; lastKey = key;
@@ -347,9 +406,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=760';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=761';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=760'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=761'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 

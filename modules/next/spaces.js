@@ -25,7 +25,7 @@
   const SECTIONS = [
     { id: 'set-connections', label: 'Connections' },
     { id: 'set-team', label: 'Team and access', sub: 'Who can open which modules' },
-    { id: 'set-modules', label: 'Modules', sub: 'Switch modules on or off' },
+    { id: 'set-modules', label: 'Modules', sub: 'See what each module does' },
     { id: 'set-security', label: 'Security', sub: 'Face ID, password and sign-in' },
     { id: 'set-data', label: 'Data and backup', sub: 'Versions, export and restore' },
     { id: 'set-about', label: 'About' },
@@ -138,6 +138,7 @@
         tb.insertBefore(back, tb.firstChild);
       } else if (home && back) back.remove();
     }
+    if (!home && shown() === 'set-modules') paintModules();
   }
   function onHomeClick(ev){
     const b = ev.target.closest('button'); if (!b) return;
@@ -158,6 +159,87 @@
       VN.sheet('Morning brief', body, { action: { label: on ? 'Turn off' : 'Turn on', run: () => { VN.closeSheet(); try { window.todayDigestToggle(); } catch(e){} setTimeout(VN.schedule, 50); } } });
     }
   }
+  /* ── Settings > Modules (Build 761): plain cards in place of the developer
+     table. Drawn from VENIA_MODS (read only): what each module is for, what
+     rides on it ("Includes: Sourcing", as cpSpaceOff and the module list
+     tie Sourcing to Product and Boards to Brainstorm), On or Off as
+     veniaModOn says, and "Hide from my menu" (VN.setHidden, the one thing
+     this design keeps on this device). The classic table stays in the page,
+     behind "Technical detail". ─────────────────────────────────────────── */
+  const MOD_WHAT = {
+    today: 'What needs you today, from every module, in one list',
+    sales: 'Keep track of the shops you sell to, your quotes and your orders',
+    product: 'Keep every item you sell, what it costs and how it’s made',
+    sourcing: 'Track the materials you buy and the suppliers you buy them from',
+    press: 'Lend samples to press, send pitches and keep your coverage together',
+    money: 'See your cash, what comes in and goes out, and what you make',
+    social: 'Plan your social media posts and launches',
+    boards: 'Collect pictures and ideas on visual boards',
+    dr4ft: 'Draw sewing patterns and get them ready for a factory',
+    brainstorm: 'Jot down ideas, set goals and plan your week',
+    brand: 'Write down how your brand sounds, so every draft sounds like you',
+    settings: 'Connect your accounts, invite your team and look after your data'
+  };
+  // What rides on what: the screen opens only when its parent module is on.
+  const MOD_RIDES = { sourcing: 'product', boards: 'brainstorm' };
+  let techOpen = false, lastMods = '';
+  const modsOn = (id) => { try { return typeof window.veniaModOn === 'function' ? !!window.veniaModOn(id) : true; } catch(e){ return true; } };
+  const modIcon = (id) => { try { return window.veniaModIcon ? window.veniaModIcon(id) : ''; } catch(e){ return ''; } };
+  function modsHtml(){
+    const M = (window.VENIA_MODS || []).filter(m => m && m.id);
+    const name = (id) => { const m = M.find(x => x.id === id); return m ? m.label : id; };
+    const hid = VN.hidden ? VN.hidden() : [];
+    const cards = M.map(m => {
+      const on = modsOn(m.id), hide = hid.indexOf(m.id) >= 0;
+      const inc = Object.keys(MOD_RIDES).filter(k => MOD_RIDES[k] === m.id).map(name);
+      const what = MOD_WHAT[m.id] || m.idle || '';
+      const st = !on ? 'Off' : hide ? 'On · hidden from your menu' : 'On';
+      const btn = on && VN.canHide && VN.canHide(m.id)
+        ? '<button type="button" class="vn-btn vn-mods-hide" data-hide="' + esc(m.id) + '" aria-pressed="' + hide + '">' + (hide ? 'Show in my menu' : 'Hide from my menu') + '</button>' : '';
+      return '<div class="vn-mods-card' + (on ? '' : ' off') + (hide ? ' hid' : '') + '">'
+        + '<div class="vn-mods-hd"><span class="vn-mods-ic" aria-hidden="true">' + modIcon(m.id) + '</span>'
+        + '<span class="vn-mods-n">' + esc(m.label) + '</span>'
+        + '<span class="vn-mods-st' + (on ? ' on' : '') + '">' + esc(st) + '</span></div>'
+        + (what ? '<p class="vn-mods-what">' + esc(what) + '</p>' : '')
+        + (inc.length ? '<p class="vn-mods-inc">Includes: ' + esc(inc.join(', ')) + '</p>' : '')
+        + (MOD_RIDES[m.id] ? '<p class="vn-mods-inc">Comes with ' + esc(name(MOD_RIDES[m.id])) + '</p>' : '')
+        + (btn ? '<div class="vn-mods-acts">' + btn + '</div>' : on && VN.canHide && !VN.canHide(m.id) ? '<p class="vn-mods-inc">Always in your menu</p>' : '')
+        + '</div>';
+    }).join('');
+    return '<p class="vn-mods-intro">Each module adds a set of tools. Hide the ones you don’t use: they leave your menu on this device, and nothing in them is lost.</p>'
+      + (M.some(m => !modsOn(m.id)) ? '<p class="vn-mods-intro">A module marked Off isn’t part of your plan yet. To add one, ask VENIA to switch it on.</p>' : '')
+      + '<div class="vn-mods-grid">' + cards + '</div>'
+      + '<button type="button" class="vn-mods-tech" data-tech="1" aria-expanded="' + techOpen + '">'
+      + '<span>Technical detail</span><span class="vn-chev" aria-hidden="true">' + (techOpen ? '⌃' : '›') + '</span></button>';
+  }
+  function paintModules(){
+    const sec = document.getElementById('set-modules'); if (!sec) return;
+    const ct = $(':scope > .ag-content', sec); if (!ct) return;
+    let pane = $(':scope > .vn-mods', ct);
+    if (!pane) {
+      pane = document.createElement('div'); pane.className = 'vn-mods';
+      ct.insertBefore(pane, ct.firstChild);
+      pane.addEventListener('click', onModsClick);
+      lastMods = '';
+    }
+    if (!sec.classList.contains('vn-mods-on')) sec.classList.add('vn-mods-on');
+    if (sec.classList.contains('vn-mods-open') !== techOpen) sec.classList.toggle('vn-mods-open', techOpen);
+    const h = modsHtml();
+    if (h !== lastMods || !pane.firstChild) { pane.innerHTML = h; lastMods = h; }
+  }
+  function onModsClick(ev){
+    const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.tech) { techOpen = !techOpen; paintModules(); return; }
+    if (b.dataset.hide && VN.setHidden) { VN.setHidden(b.dataset.hide, !VN.isHidden(b.dataset.hide)); paintModules(); }
+  }
+  /* Open one Settings section from elsewhere (Today's setup list): the same
+     rail tap as the home list, once Settings is the screen. */
+  VN.settingsOpen = function(id){
+    if (VN.current() === 'set') { openSection(id); return; }
+    try { window.cpGoto('set'); } catch(e){ return; }
+    setTimeout(() => openSection(id), 140);
+  };
+
   VN.module('set', {
     title: () => home ? 'Settings' : secLabel(shown()),
     views: [],

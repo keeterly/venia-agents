@@ -1,5 +1,7 @@
 /* VENIA OS next design: Sales (Build 756; hierarchy pass Build 758).
-   Views: Today · Buyers · Line sheets · Orders.
+   Views: Overview · Buyers · Wholesale catalogue · Orders (Build 761: plain
+   words, online orders reachable from Orders, "+ Add a shop" on an empty
+   workspace, "New order" beside "+ New Quote").
    PRESENTATION ONLY. Nothing here writes STATE, calls save() or keeps storage.
    - Today is the Wholesale Desk queue and the Overview read together, drawn
      from the app's own read-only counts (slPipelineCounts, slDeskQueue,
@@ -32,7 +34,12 @@
   const days = (iso) => { const d = new Date(String(iso || '').slice(0, 10) + 'T00:00:00'); return isNaN(d) ? null : Math.round((new Date(today() + 'T00:00:00') - d) / 86400000); };
   const date = (iso) => safe(() => veniaDate(iso), String(iso || '').slice(0, 10));
   const money = (v, cur) => safe(() => slMoney(v || 0, cur), String(v || 0));
-  const stageName = (b) => { const n = safe(() => SL_STAGES[slBuyerStage(b)], '') || 'To reach'; return n.charAt(0) + n.slice(1).toLowerCase(); };
+  /* Plain stage words (Build 761): the classic names stay in the data and the
+     classic design; the next design reads them as anyone would say them. */
+  const STAGE_WORD = { 'Stockist': 'Stocks us', 'Stockists': 'Stock us', 'Dormant': 'Not now', 'To Reach': 'To reach' };
+  const stageName = (b) => { const n = safe(() => SL_STAGES[slBuyerStage(b)], '') || 'To reach'; return STAGE_WORD[n] || (n.charAt(0) + n.slice(1).toLowerCase()); };
+  const FIT_HINT = 'How good a fit this shop is';
+  const buyerCount = () => ((window.STATE && STATE.slBuyers) || []).filter(Boolean).length;
   // "Tokyo, Japan" + "Japan" reads once.
   const where = (b) => {
     const loc = String((b && b.location) || '').trim(), c = String((b && b.country) || '').trim();
@@ -45,7 +52,7 @@
   /* ── rows ─────────────────────────────────────────────────────────────── */
   function row(o){
     return '<div class="vn-row vn-sl-row" role="button" tabindex="0" data-open="' + esc(o.open) + '" data-id="' + esc(o.id) + '">'
-      + '<div class="vn-sl-main">' + esc(o.name) + (o.tag ? ' <span class="vn-sl-tag">' + esc(o.tag) + '</span>' : '')
+      + '<div class="vn-sl-main">' + esc(o.name) + (o.tag ? ' <span class="vn-sl-tag" title="' + esc(FIT_HINT) + '">' + esc(o.tag) + '</span>' : '')
       + (o.sub ? '<small>' + esc(o.sub) + '</small>' : '') + '</div>'
       + '<div class="vn-rt' + (o.late ? ' vn-late' : '') + '">' + (o.rtHtml || esc(o.rt || '')) + '</div>'
       + (o.dots ? '<button type="button" class="vn-sl-rdots" aria-label="Actions for ' + esc(o.name) + '" data-dots="' + esc(o.dots) + '" data-id="' + esc(o.id) + '">…</button>' : '')
@@ -65,7 +72,7 @@
     if (!pc) return quiet('Sales is still loading.');
     // ONE pipeline line, from the one count (Build 707). "To reach" is the
     // only "not contacted" number on this screen.
-    const seg = [['reach', 'to reach'], ['approached', 'approached'], ['talking', 'talking'], ['stockist', 'stockist']]
+    const seg = [['reach', 'to reach'], ['approached', 'approached'], ['talking', 'talking'], ['stockist', (pc.stockist || 0) === 1 ? 'stocks us' : 'stock us']]
       .filter(p => p[0] !== 'approached' || pc.approached)
       .map(p => '<button type="button" class="vn-sl-pipe" data-stage="' + p[0] + '"><b>' + (pc[p[0]] || 0) + '</b> ' + p[1] + '</button>');
     let h = '<div class="vn-strip vn-sl-strip" aria-label="Pipeline">' + seg.join('') + '</div>';
@@ -118,12 +125,21 @@
     return blocks(h);
   }
 
-  /* ── Orders: quotes first, then orders ───────────────────────────────── */
+  /* ── Orders: the online shop's orders (one row), quotes, then orders ── */
+  const shopOn = () => safe(() => !!shopifyConnected(), false);
+  function onlineRow(){
+    const on = shopOn();
+    const n = on && Array.isArray(window._shopifyOrders) ? window._shopifyOrders.length : 0;
+    return row({ open: 'online', id: 'online', name: 'Online orders',
+      sub: on ? (n ? n + ' recent order' + (n === 1 ? '' : 's') + ' from your online shop' : 'Orders from your online shop') : 'Connect your online shop to see its orders here',
+      rtHtml: '<span class="vn-sl-chev" aria-hidden="true">›</span>' });
+  }
   function ordersHTML(){
     const qs = quotes();
     const dead = (x) => x.status === 'declined' || x.status === 'expired';
     const qList = qs.filter(x => !dead(x)).concat(qs.filter(dead));
-    let h = sec('Quotes', qs.filter(x => !dead(x)).length || '');
+    let h = sec('Online shop') + list([onlineRow()]);
+    h += sec('Quotes', qs.filter(x => !dead(x)).length || '');
     h += qList.length ? list(qList.map(x => { const n = (x.items || x.styles || []).length;
       return row({ open: 'quote', id: x.id, name: x.buyerName || 'Unnamed account',
         sub: [n ? n + ' styles' : '', x.season, x.orderId ? 'order #' + x.orderId : '', x.status === 'declined' ? 'not taken: ' + (x.declinedReason || 'no reason recorded') : ''].filter(Boolean).join(' · '),
@@ -176,6 +192,26 @@
     if (kind === 'buyer' && has('slOpenBuyerDetail')) slOpenBuyerDetail(id);
     else if (kind === 'quote' && has('slOpenQuoteDetail')) slOpenQuoteDetail(id);
     else if (kind === 'order' && has('slOpenOrderDetail')) slOpenOrderDetail(id);
+    else if (kind === 'online') openOnline();
+  }
+  /* Online orders live in Money (its "Online orders" page, Shopify). Sales
+     opens that same page: go to Money, then click Money's own nav item for it.
+     VN.__cmdOpen tells Money's home step which page to land on (money.js). */
+  function openOnline(){
+    if (!has('cpGoto')) return;
+    VN.__cmdOpen = 'cmd-orders';
+    cpGoto('cmd');
+    setTimeout(() => {
+      const n = document.querySelector('#cp-screen-cmd .ag-nav-item[onclick*="cmd-orders"]');
+      if (n && !n.classList.contains('active')) n.click();
+      VN.schedule();
+    }, 320);
+  }
+  /* "New order": the classic Orders page's own "+ New Order" when it is on
+     the page, else the exact handler it calls. */
+  function newOrder(){
+    const b = document.querySelector('#cp-screen-sl button[onclick^="slOpenOrderModal(null)"]');
+    if (b) b.click(); else if (has('slOpenOrderModal')) slOpenOrderModal(null);
   }
   /* Buyers narrowed the way the classic tile / "show them" link narrows it. */
   function toBuyers(stage, due){
@@ -229,9 +265,47 @@
     if (!p) { const w = $('.ag-work', sc); if (!w) return null; p = document.createElement('div'); p.className = 'vn-sl-pane'; w.appendChild(p); wire(p); }
     return p;
   }
+  /* ── plain words on the classic Sales pages the next design shows ──────
+     Text only, under html.vn-on, only when it differs (so no repaint loop);
+     the classic design never runs this file. */
+  const setTxt = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
+  function relabel(sc, s){
+    const c = $(':scope .ag-work > .ag-content', sc); if (!c) return;
+    if (s === 'buyers') {
+      // stage tiles, stage word on each row, group headings, stage chips
+      $$('.sl-pipe-stat .ag-stat-l, #sl-buyers-list .ag-list-row > div:nth-child(2) > span, #sl-buyers-list > div > div:first-child > div:first-child, .sl-filter-chips .sl-chip, #sl-buyers-list td > span', c)
+        .forEach(el => { if (el.children.length) return; const t = (el.textContent || '').trim(); if (STAGE_WORD[t]) setTxt(el, STAGE_WORD[t]); });
+      $$('.sl-pipe-stat[title]', c).forEach(el => { const t = el.getAttribute('title'), w = t.replace(/Stockist/, 'Stocks us').replace(/Dormant/, 'Not now'); if (w !== t) el.setAttribute('title', w); });
+      // fit tags (Dream / Strong / Reach) are a guess at fit, not a stage
+      $$('#sl-buyers-list .ag-lr-name > span[style]', c).forEach(el => { if (/^(dream|strong|reach)$/i.test((el.textContent || '').trim()) && el.title !== FIT_HINT) el.title = FIT_HINT; });
+    } else if (s === 'linesheets') {
+      $$('.ag-list-row-h > div', c).forEach(el => { if ((el.textContent || '').trim() === 'MOQ') setTxt(el, 'Minimum order'); });
+      $$('.ag-sec-title', c).forEach(el => { if (el.children.length) return; const t = el.textContent, w = t.replace(/ Line Sheet Preview$/, ' wholesale catalogue').replace(/^Frozen Line Sheets$/, 'Frozen catalogues'); if (w !== t) setTxt(el, w); });
+      $$(':scope > div', c).concat($$(':scope > * > div', c)).forEach(el => {
+        if (el.children.length) return;
+        const t = el.textContent || '';
+        if (!/MOQ|from PLM/.test(t) || t.length > 200) return;
+        setTxt(el, t.replace(/from PLM/, 'from Product').replace(/default MOQ/g, 'default minimum order'));
+      });
+    } else if (s === 'sl-prefs') {
+      $$('.ag-pref-label', c).forEach(el => { if ((el.textContent || '').trim() === 'Default MOQ') setTxt(el, 'Default minimum order'); });
+    }
+  }
+  let watched = null;
+  function watch(sc){
+    const c = $(':scope .ag-work > .ag-content', sc);
+    if (!c || watched === c) return;
+    watched = c;
+    let t = 0;
+    new MutationObserver(() => { if (!t) t = setTimeout(() => { t = 0; if (H.classList.contains('vn-on') && sc.classList.contains('vn-active')) relabel(sc, section()); }, 60); })
+      .observe(c, { childList: true, subtree: true });
+  }
+
   function after(sc){
     if (!sc) return;
     const s = section();
+    watch(sc);
+    relabel(sc, s);
     const mode = s === 'overview' ? 'today' : (s === 'quotes' || s === 'orders') ? 'orders' : '';
     if (sc.dataset.vnSl !== (mode || s)) sc.dataset.vnSl = mode || s;
     const on = !!mode;
@@ -248,28 +322,49 @@
   const lsBtn = (re) => $$('#cp-screen-sl .mx-ls-actions button').find(b => re.test(b.getAttribute('onclick') || '')) || null;
   const lsMore = (label, re) => ({ label, when: () => /^linesheets$/.test(section()) && !!lsBtn(re), go: () => { const b = lsBtn(re); if (b) b.click(); } });
   const onSheets = () => /^(linesheets|bestsellers)$/.test(section());
+  /* "New order" stands beside "+ New Quote" on Orders (a wrapper, so the
+     frame leaves it shown); it is in "…" only where it is not shown. */
+  const showNewOrder = () => onOrders() && !!buyerCount() && has('slOpenOrderModal');
+  const ownBtn = (act, cls, text, title, run) => {
+    let b = $(':scope > .' + cls, act);
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.className = 'ag-btn ag-btn-primary ag-btn-sm ' + cls;
+      b.addEventListener('click', run);
+      act.insertBefore(b, act.firstChild);
+    }
+    if (b.textContent !== text) b.textContent = text;
+    if (title && b.title !== title) b.title = title;
+    return b;
+  };
+  const drop = (act, cls) => { const b = $(':scope > .' + cls, act); if (b) b.remove(); };
   VN.module('sl', {
     title: 'Sales',
     views: [
-      { label: 'Today', nav: "'overview'" },
+      { label: 'Overview', nav: "'overview'" },
       { label: 'Buyers', nav: "'buyers'" },
-      { label: 'Line sheets', nav: "'linesheets'", also: ["'bestsellers'"] },
+      // "Line sheets" in the classic design. A phone's four-way control has
+      // room for one word, so it reads "Catalogue" there.
+      { get label(){ return VN.isPhone() ? 'Catalogue' : 'Wholesale catalogue'; }, nav: "'linesheets'", also: ["'bestsellers'"] },
       { label: 'Orders', nav: "'quotes'", also: ["'orders'"] }
     ],
     more: [
       { label: 'Wholesale desk', go: () => slDeskOpen(), when: () => has('slDeskOpen') && section() !== 'buyers' },
-      { label: 'Selects (best sellers)', nav: "'bestsellers'", when: onSheets },
+      { label: 'Best sellers', nav: "'bestsellers'", when: onSheets },
       lsMore('Export as a list', /^slLsOpen\(/),
       lsMore('Running order', /^slOrderOpen\(/),
       lsMore('Edit in Boards', /^slEditInBoards\(/),
-      lsMore('Freeze the line sheet', /^slFreezeLinesheet\(/),
-      { label: 'New order', go: () => slOpenOrderModal(null), when: () => onOrders() && has('slOpenOrderModal') },
+      lsMore('Freeze the catalogue', /^slFreezeLinesheet\(/),
+      { label: 'New order', go: newOrder, when: () => onOrders() && has('slOpenOrderModal') && !showNewOrder() },
       { label: 'Export orders (CSV)', go: () => slExportOrders(), when: () => onOrders() && has('slExportOrders') },
+      { label: 'Online orders', go: openOnline, when: () => has('cpGoto') },
       { label: 'Sales settings', nav: "'sl-prefs'" }
     ],
-    // One primary: + Add Buyer on Buyers (not Desk), Export on Line sheets
-    // (the sheet's own "Export visual", clicked), + New Quote elsewhere.
+    // One primary: Export on the catalogue (the sheet's own "Export visual",
+    // clicked); "+ Add a shop" while there are no buyers (Build 761: a quote
+    // needs a shop first); else + Add Buyer on Buyers, + New Quote elsewhere.
     primary: (act, btns) => {
+      const also = $(':scope > .vn-sl-also', act);
+      if (also && !showNewOrder()) also.remove();
       const own = $(':scope > .vn-sl-export', act);
       const ex = onSheets() ? lsBtn(/^slVlsOpen\(/) : null;
       if (ex) {
@@ -283,9 +378,33 @@
         return b;
       }
       if (own) own.remove();
-      return btns.find(b => /add buyer/i.test(b.textContent || ''))
-        || btns.find(b => /new quote/i.test(b.textContent || ''))
-        || null;
+      const classicAdd = btns.find(b => /add (buyer|a shop)/i.test(b.textContent || '') && !b.classList.contains('vn-sl-addshop'));
+      if (!buyerCount()) {
+        drop(act, 'vn-sl-newquote');
+        // On Buyers the classic "+ Add Buyer" is on the bar: it is the button,
+        // with the plain label. Elsewhere a button that runs its exact handler.
+        if (classicAdd) { drop(act, 'vn-sl-addshop'); setTxt(classicAdd, '+ Add a shop'); return classicAdd; }
+        if (!has('slOpenBuyerModal')) return null;
+        return ownBtn(act, 'vn-sl-addshop', '+ Add a shop', 'Add a shop or stockist you sell to, or want to', () => slOpenBuyerModal(null));
+      }
+      drop(act, 'vn-sl-addshop');
+      if (classicAdd) { drop(act, 'vn-sl-newquote'); setTxt(classicAdd, '+ Add Buyer'); return classicAdd; }
+      let keep = btns.find(b => /new quote/i.test(b.textContent || '') && !b.classList.contains('vn-sl-newquote')) || null;
+      // The classic Orders page has no bar button; Orders still offers + New Quote.
+      if (!keep && onOrders() && has('slOpenQuoteModal')) keep = ownBtn(act, 'vn-sl-newquote', '+ New Quote', '', () => slOpenQuoteModal(null));
+      else if (keep) drop(act, 'vn-sl-newquote');
+      if (keep && showNewOrder()) {
+        let w = $(':scope > .vn-sl-also', act);
+        if (!w) {
+          w = document.createElement('span'); w.className = 'vn-sl-also';
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-sl-neworder'; b.textContent = 'New order';
+          b.title = 'Book a wholesale order without a quote';
+          b.addEventListener('click', newOrder);
+          w.appendChild(b);
+        }
+        if (w.nextElementSibling !== keep) act.insertBefore(w, keep);
+      }
+      return keep;
     },
     home(){ setTimeout(() => { if (section() !== 'overview') nav('overview'); VN.schedule(); }, 60); },
     after

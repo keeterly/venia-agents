@@ -70,6 +70,12 @@
   /* ═══ PRESS ═══════════════════════════════════════════════════════════ */
   const pulls = () => ((window.STATE && STATE.prPulls) || []).filter(Boolean);
   const prDate = (iso) => safe(() => veniaDate(iso), String(iso || '').slice(0, 10));
+  /* Build 761: Press in plain words. A "pull" (items lent to a stylist) reads
+     as samples out; garment tags are item tags. Display only: the classic
+     records, filters and handlers are unchanged. */
+  const plainPr = (t) => String(t || '')
+    .replace(/garments?/gi, (m) => (m[0] === 'G' ? 'Item' : 'item') + (/s$/i.test(m) ? 's' : ''))
+    .replace(/\bpieces\b/gi, 'items').replace(/\bpiece\b/gi, 'item').replace(/\bworking pull\b/gi, 'working send').replace(/\bpulls\b/g, 'sends').replace(/\bpull\b/g, 'send');
   function pullFilter(c){
     const on = c && $('.ag-sec-head .ag-pill.ag-pill-active[onclick^="agPrPullsFilter"]', c);
     const m = on && /agPrPullsFilter\('([a-z]+)'/.exec(on.getAttribute('onclick'));
@@ -91,12 +97,12 @@
       : late ? Math.abs(left) + ' days late'
       : p.returnDate ? 'Back ' + prDate(p.returnDate) : 'Out';
     const working = safe(() => STATE.workingPullId === p.id, false) && (p.status === 'active' || p.status === 'draft');
-    const sub = [p.contact, (p.pullType || 'Editorial'), n ? (p.status === 'active' && back ? back + ' of ' + n + ' back' : n + ' piece' + (n === 1 ? '' : 's')) : '', working ? 'garment taps log here' : ''].filter(Boolean).join(' · ');
+    const sub = [p.contact, (p.pullType || 'Editorial'), n ? (p.status === 'active' && back ? back + ' of ' + n + ' back' : n + ' item' + (n === 1 ? '' : 's')) : '', working ? 'item tag taps log here' : ''].filter(Boolean).join(' · ');
     const dots = $$('button[onclick]', card).length;
     return '<div class="vn-row vn-pr-row" role="button" tabindex="0" data-id="' + esc(p.id) + '">'
-      + '<div class="vn-pr-main">' + esc(p.client || 'Untitled pull') + '<small>' + esc(sub) + '</small></div>'
+      + '<div class="vn-pr-main">' + esc(p.client || 'Untitled') + '<small>' + esc(sub) + '</small></div>'
       + '<div class="vn-rt vn-pr-rt' + (late ? ' vn-late' : '') + '">' + esc(rt) + '</div>'
-      + (dots ? '<button type="button" class="vn-pr-dots" aria-label="Actions for ' + esc(p.client || 'pull') + '" data-dots="' + esc(p.id) + '">…</button>' : '')
+      + (dots ? '<button type="button" class="vn-pr-dots" aria-label="Actions for ' + esc(p.client || 'these samples') + '" data-dots="' + esc(p.id) + '">…</button>' : '')
       + '</div>';
   }
   function pressHTML(c){
@@ -109,34 +115,36 @@
     const cards = $$('#ag-pr-pulls-list .pr-pull-card', c);
     if (cards.length) h += '<div class="vn-list">' + cards.map(pullRow).join('') + '</div>';
     else {
-      const empty = txt($('#ag-pr-pulls-list .ag-pulls-empty-txt', c)) || 'No pulls here.';
+      const empty = !all.length ? 'No samples out yet. Use + Send samples when you lend or gift items to press or stylists.'
+        : f === 'active' ? 'Nothing is out right now.' : 'Nothing here.';
       h += '<div class="vn-pr-quiet">' + esc(empty)
         + (f !== 'all' && all.length ? ' <button type="button" class="vn-pr-link" data-f="all">Show all ' + all.length + '</button>' : '') + '</div>';
     }
-    // The tools that used to stand above the list, as one quiet line.
-    const tools = [['tags', 'Garment tags']];
-    if ($('#ag-pr-kit', c) && txt($('#ag-pr-kit', c))) tools.push(['kit', 'Press kit']);
-    const st = txt($('#ag-pr-moments span', c));
-    const sn = (/^(\d+)\s+stor/.exec(st) || [])[1];
-    if (sn) tools.push(['stories', sn + ' stor' + (sn === '1' ? 'y' : 'ies') + ' to pitch']);
-    h += '<div class="vn-pr-tools">' + tools.map(t => '<button type="button" class="vn-pr-link" data-tool="' + t[0] + '">' + esc(t[1]) + '</button>').join('<span aria-hidden="true">·</span>') + '</div>';
+    // Build 761: Item tags, Press kit and the stories to pitch are in "…"
+    // only (they were also a line of links here).
     return h;
+  }
+  /* "3 stories to pitch", read from the classic pointer above the list. */
+  function storiesN(c){
+    const st = txt($('#ag-pr-moments span', c));
+    return +((/^(\d+)\s+stor/.exec(st) || [])[1] || 0);
   }
   function tagsSheet(c){
     const bar = c && $('.ag-pulls-nfc-bar', c); if (!bar) return;
     const box = document.createElement('div'); box.className = 'vn-pr-sheet';
     const lede = $$('.ag-nfc-lede div', bar).filter(d => !d.querySelector('div'));
-    box.innerHTML = '<p class="vn-pr-p"><b>' + esc(txt(lede[1]).replace(/^TAP A GARMENT TAG/i, 'Tap a garment tag')) + '</b><br>' + esc(txt(lede[2])) + '</p>'
+    box.innerHTML = '<p class="vn-pr-p"><b>' + esc(plainPr(txt(lede[1]).replace(/^TAP A GARMENT TAG/i, 'Tap an item tag'))) + '</b><br>' + esc(plainPr(txt(lede[2])).replace(/ below so /, ' so ')) + '</p>'
       + '<div class="vn-list">' + $$('.ag-nfc-actions button', bar).map((b, i) => '<button type="button" class="vn-row" data-i="' + i + '">' + esc(txt(b).replace(/^🏷\s*/, '')) + '<span class="vn-pr-chev" aria-hidden="true">›</span></button>').join('') + '</div>'
-      + '<p class="vn-pr-p vn-pr-dim">A pull is where taps log: set one from its row’s “…”.</p>';
+      + '<p class="vn-pr-p vn-pr-dim">Taps log to one send of samples: set it from its row’s “…”.</p>';
     box.addEventListener('click', ev => { const r = ev.target.closest('[data-i]'); if (!r) return; const b = $$('.ag-nfc-actions button', bar)[+r.dataset.i]; VN.closeSheet(); if (b) b.click(); VN.schedule(); });
-    VN.sheet('Garment tags', box);
+    VN.sheet('Item tags', box);
   }
   /* A copy of the classic press kit block: its inline onclick handlers are
      the app's own (Export the page, Open Boilerplate). */
   function kitSheet(c){
     const kit = c && $('#ag-pr-kit', c); if (!kit) return;
     const box = document.createElement('div'); box.className = 'vn-pr-kit'; box.innerHTML = kit.innerHTML;
+    $$('button', box).forEach(b => { if (/boilerplate/i.test(b.textContent)) b.textContent = b.textContent.trim().replace(/boilerplate/gi, 'ready-made blurbs'); });
     box.addEventListener('click', ev => { if (ev.target.closest('button')) setTimeout(VN.closeSheet, 0); });
     VN.sheet('Press kit', box);
   }
@@ -153,9 +161,9 @@
       if (d) {
         ev.stopPropagation();
         const card = $$('#ag-pr-pulls-list .pr-pull-card', c).find(k => (k.getAttribute('onclick') || '').indexOf("'" + d.dataset.dots + "'") >= 0);
-        const items = [{ label: 'Open pull', run: () => prOpenDetail(d.dataset.dots) }].concat(card ? $$('button[onclick]', card).map(b => {
+        const items = [{ label: 'Open', run: () => prOpenDetail(d.dataset.dots) }].concat(card ? $$('button[onclick]', card).map(b => {
           const oc = b.getAttribute('onclick') || '';
-          return { label: /prSetWorkingPull/.test(oc) ? 'Log garment taps to this pull' : /prDeletePull/.test(oc) ? 'Delete this draft' : (b.title || txt(b)), danger: /Delete/.test(oc), run: () => b.click() };
+          return { label: /prSetWorkingPull/.test(oc) ? 'Log item tag taps here' : /prDeletePull/.test(oc) ? 'Delete this draft' : plainPr(b.title || txt(b)), danger: /Delete/.test(oc), run: () => b.click() };
         }) : []);
         VN.menu(d, items); return;
       }
@@ -194,6 +202,7 @@
   }
   function prAfter(sc){
     watch('pr');
+    $$('.ag-actions button[onclick^="openPrCart"]', sc).forEach(b => { if (b.getAttribute('aria-label') !== '+ Send samples') b.setAttribute('aria-label', '+ Send samples'); });
     const s = section('pr');
     if (sc.dataset.vnPr !== s) sc.dataset.vnPr = s;
     if (s === 'hits') { const c = content(sc); if (c) covDots(c); return; }
@@ -224,28 +233,32 @@
   VN.module('pr', {
     title: 'Press',
     views: [
-      { label: 'Pulls', nav: "'pulls'", also: ["'pull-intel'"] },
+      { label: 'Samples out', nav: "'pulls'", also: ["'pull-intel'"] },
       { label: 'Pitches', nav: "'pitches'" },
       { label: 'Contacts', nav: "'editors'", also: ['prShowContacts'] },
       { label: 'Coverage', nav: "'hits'" }
     ],
     more: [
-      { label: 'Garment tags', when: onPulls, go: () => tagsSheet(prC()) },
+      { label: 'Item tags', when: onPulls, go: () => tagsSheet(prC()) },
       { label: 'Press kit', when: () => onPulls() && !!$('#ag-pr-kit', prC() || document.createElement('div')), go: () => kitSheet(prC()) },
-      { label: 'Pulls this season', when: () => onPulls() && !!pressStats(prC()), go: () => VN.sheet('Pulls this season', '<p class="vn-pr-p">' + esc(pressStats(prC())) + '</p>') },
+      { label: 'Samples out this season', when: () => onPulls() && !!pressStats(prC()), go: () => VN.sheet('Samples out this season', '<p class="vn-pr-p">' + esc(plainPr(pressStats(prC()))) + '</p>') },
+      { get label(){ const n = storiesN(prC()); return n + ' stor' + (n === 1 ? 'y' : 'ies') + ' to pitch'; }, when: () => onPulls() && storiesN(prC()) > 0,
+        go: () => { const b = classicBtn($('#ag-pr-moments', prC()), "agNavGo('pr','pitches')"); if (b) b.click(); } },
       prDraft('Write a pitch', 'veniaWriteOpen'),
       prDraft('Story angles', 'cmdPRAngles'),
       prDraft('Cold pitch', 'cmdPRPitch('),
       prDraft('Cold pitch queue', 'cmdPRFollowUp'),
       { label: 'Ask about contacts', when: () => section('pr') === 'editors' && prCards().length > 0, go: () => cardsSheet('Ask about contacts', prCards()) },
       { label: 'Coverage one-pager', when: () => section('pr') === 'hits' && !!covBtn('prCoverageOnePager'), go: () => { const b = covBtn('prCoverageOnePager'); if (b) b.click(); } },
-      { label: 'Pull history', nav: "'pull-intel'" },
+      { label: 'Samples out history', nav: "'pull-intel'" },
       { label: 'Celebrity moments', nav: "'celebs'" },
       { label: 'Press overview', nav: "'overview'" },
       { label: 'Press settings', nav: "'pr-prefs'" }
     ],
-    /* Press opens on Pulls, on the filter that has records in it. */
+    /* Press opens on Samples out, on the filter that has records in it;
+       with no samples out at all it opens on Pitches (its own nav item). */
     home(){
+      if (!pulls().length) { VN.clickNav('pr', "'pitches'"); VN.schedule(); return; }
       VN.clickNav('pr', "'pulls'");
       setTimeout(() => {
         try {
@@ -271,6 +284,16 @@
     const s = section('mk'), v = s === 'social' ? socView(sc) : '';
     const want = s + (v ? ':' + v : '');
     if (sc.dataset.vnMk !== want) sc.dataset.vnMk = want;
+    // Build 761: the launch page is "Plan a launch", not the internal "Launch
+    // Machine" (that label stays in the page, hidden).
+    if (s === 'mkShowLaunch') {
+      const ml = $$('#cmd-launch .micro-label', sc).find(x => /launch machine/i.test(txt(x)));
+      if (ml) {
+        setCls(ml, 'vn-mk-off', true);
+        const prev = ml.previousElementSibling;
+        if (!prev || !prev.classList.contains('vn-mk-h')) { const h = document.createElement('div'); h.className = 'vn-mk-h'; h.textContent = 'Plan a launch'; ml.insertAdjacentElement('beforebegin', h); }
+      }
+    }
     if (s !== 'social') return;
     // Instagram's state reads as one quiet line; its retry stays a button.
     const ig = $('.soc-ig', sc);
@@ -284,9 +307,9 @@
       { label: 'Assets', go: () => socTo('assets'), is: socIs('assets') }
     ],
     more: [
-      { label: 'Create tools', go: () => socTo('create') },
-      { label: 'Launch kit', nav: 'mkShowLaunch' },
-      { label: 'Writer', nav: 'mkShowWriter', when: () => !!$('#cp-screen-mk .ag-nav-item[onclick*="mkShowWriter"]') },
+      { label: 'Plan campaigns', go: () => socTo('create') },
+      { label: 'Plan a launch', nav: 'mkShowLaunch' },
+      { label: 'Write a pitch or email', nav: 'mkShowWriter', when: () => !!$('#cp-screen-mk .ag-nav-item[onclick*="mkShowWriter"]') },
       { label: 'Social overview', nav: "'overview'" },
       { label: 'Social settings', nav: "'mk-prefs'" }
     ],
@@ -372,7 +395,7 @@
     const g = b.guard && $('#br-toneGuard', b.guard);
     foldRow(c, 'guard', b.guard, 'Tone guard', g && g.options[g.selectedIndex] ? txt(g.options[g.selectedIndex]) : '');
     const bp = b.boiler ? $$('#boilerplate-blocks > div input', b.boiler).map(i => i.value).filter(Boolean) : [];
-    foldRow(c, 'boiler', b.boiler, 'Boilerplate', bp.length ? bp.length + ' blocks: ' + bp.slice(0, 3).join(', ') + (bp.length > 3 ? '…' : '') : 'Bio, signature, press kit text');
+    foldRow(c, 'boiler', b.boiler, 'Ready-made blurbs', bp.length ? bp.length + ' blurbs: ' + bp.slice(0, 3).join(', ') + (bp.length > 3 ? '…' : '') : 'Bio, signature, press kit text');
     // group the folded rows: mark first/last for the rounded inset group
     const rows = $$(':scope > .vn-br-row', c);
     rows.forEach((r, i) => { setCls(r, 'first', i === 0); setCls(r, 'last', i === rows.length - 1); });
