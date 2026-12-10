@@ -1,16 +1,21 @@
-/* VENIA OS next design: the tech pack, as a checklist (Build 759).
+/* VENIA OS next design: the tech pack, as a checklist (Build 759, 760).
    Presentation only. Nothing here writes STATE, calls save() or keeps storage
-   of its own. It draws a card above the classic tech pack in the style
-   panel's Tech pack tab:
+   of its own. It draws a card above the classic tech pack in two places that
+   now look the same:
+   - the style panel's Tech pack tab (product.js lends it #techpack-content);
+   - the Tech packs page itself (Product › Styles › "…" › Tech packs).
+   The card:
    - what a factory still needs, read from the classic tpReadiness() (the same
      eleven checks the classic "8 to go" chip and the readiness board count);
-   - the pack's four steps (Design, Make, Fit and pattern, Factory) as rows,
-     one per classic section, each saying what it is missing;
+   - the pack's four steps (Design, Make, Fit and pattern, Factory) as grouped
+     lists, one row per classic section, each saying what it is missing;
    - one next step. A row opens THAT classic section on its own (the classic
      tpJump opens and draws it; the other sections step aside with a class),
      so every field is the classic field and every edit its handler;
-   - "Preview" is the classic Print mode; Download PDF, Share, Send to
-     factory and Import are the tech pack page's own buttons, clicked.
+   - "Preview"/Print is the classic Print mode; Download PDF, Share, Send to
+     factory, Import and Save are the tech pack page's own buttons, clicked.
+   On the page, Working · Print · Board is a segmented control (it clicks the
+   page's own Working, Print and Board pills) and the rest is in "…".
    The rest of the pack is one tap away: "Show the whole pack" in "…". */
 (function(){
   'use strict';
@@ -20,7 +25,8 @@
 
   const call = (name, ...a) => { const f = window[name]; if (typeof f === 'function') { try { return f.apply(window, a); } catch(e){ console.warn('[VN techpack]', name, e); } } };
   const styleById = id => ((window.STATE || {}).styles || []).find(x => x && x.id === id) || null;
-  const tpMode = () => { try { return TP_MODE; } catch(e){ return 'work'; } };   // classic, not stored
+  const tpMode = () => { try { return TP_MODE; } catch(e){ return 'work'; } };          // classic, not stored
+  const tpStyleId = () => { try { return TP_STYLE_ID; } catch(e){ return null; } };     // classic, not stored
   const btn = id => document.getElementById(id);
 
   /* The classic working view's four steps and their sections (TP_STEPS), in
@@ -33,9 +39,14 @@
   ];
   const SEC_NAME = {}; STEPS.forEach(st => st.secs.forEach(x => { SEC_NAME[x[0]] = x[1]; }));
 
-  /* view state for the open panel only (not stored): which section is open on
-     its own ('' = the checklist, 'all' = the whole classic pack). */
+  /* View state for what is on screen only (not stored): which style, and
+     which section is open on its own ('' = the checklist, 'all' = the whole
+     classic pack). The panel and the page never show at once (the panel
+     borrows the page's #techpack-content), so they share it. */
   const V = { sid: null, focus: '' };
+  /* Where the card is drawn now: kind 'panel' | 'page', host = the card's
+     slot, pane = the element that carries data-vn-tp for the CSS. */
+  const C = { kind: '', host: null, pane: null };
 
   function readiness(s){ try { return window.tpReadiness(s); } catch(e){ return { items: [], missing: 0 }; } }
   function revLine(s){
@@ -47,18 +58,23 @@
     let when = ''; try { when = window.veniaDate(last.at); } catch(e){ when = String(last.at || '').slice(0, 10); }
     return rev + ', sent ' + when + (pend.length ? ', with ' + pend.length + ' change' + (pend.length > 1 ? 's' : '') + ' since' : '');
   }
-  const issueBtn = () => $('#dpanel #techpack-content .tpbar button[onclick^="tpIssue"]');
+  const tc = () => document.getElementById('techpack-content');
+  const issueBtn = () => { const t = tc(); return t ? $('.tpbar button[onclick^="tpIssue"]', t) : null; };
+  const onPage = () => C.kind === 'page';
 
   function cardHtml(s){
     const r = readiness(s), items = r.items || [];
     const total = items.length, ok = items.filter(i => i.ok).length, miss = items.filter(i => !i.ok);
     const mode = tpMode();
+    // On the page the filter row has the one "…"; in the panel the card has it.
+    const dots = onPage() ? '' : '<button type="button" class="vn-dots vn-tp-dots" aria-label="More tech pack actions" aria-haspopup="menu" data-a="more">…</button>';
     if (mode === 'print') {
       return '<div class="vn-tp-card vn-tp-print">'
         + '<div class="vn-tp-top"><div><div class="vn-tp-h">Factory copy</div><div class="vn-tp-sub">What the factory sees. Costs, prices and internal notes are left out. ' + esc(revLine(s)) + '.</div></div></div>'
         + '<div class="vn-tp-acts">' + (btn('tp-print-btn') ? '<button type="button" class="vn-pri" data-a="pdf">Download PDF</button>' : '')
-        + '<button type="button" class="vn-tp-b" data-a="share">Share link</button><button type="button" class="vn-tp-b" data-a="work">Back to editing</button>'
-        + '<button type="button" class="vn-dots vn-tp-dots" aria-label="More" data-a="more">…</button></div></div>';
+        + (btn('tp-share-btn') ? '<button type="button" class="vn-tp-b" data-a="share">Share link</button>' : '')
+        + (onPage() ? '' : '<button type="button" class="vn-tp-b" data-a="work">Back to editing</button>')
+        + dots + '</div></div>';
     }
     if (V.focus && V.focus !== 'all') {
       const mine = items.filter(i => i.sec === V.focus), left = mine.filter(i => !i.ok);
@@ -75,14 +91,18 @@
     const pri = first
       ? '<button type="button" class="vn-pri" data-a="go" data-sec="' + esc(first.sec) + '">Next: ' + esc(first.label) + '</button>'
       : (issueBtn() ? '<button type="button" class="vn-pri" data-a="issue">Send to factory</button>' : '');
+    // The page has Print in its segmented control; the panel keeps Preview.
+    const second = onPage()
+      ? (V.focus === 'all' ? '' : '<button type="button" class="vn-tp-b" data-a="all">Whole pack</button>')
+      : '<button type="button" class="vn-tp-b" data-a="preview">Preview</button>';
     let h = '<div class="vn-tp-card">'
       + '<div class="vn-tp-top"><div><div class="vn-tp-h">' + esc(head) + '</div><div class="vn-tp-sub">' + esc(revLine(s)) + '</div></div></div>'
       + '<div class="vn-tp-bar' + (miss.length ? '' : ' good') + '"><span style="width:' + pctW + '%"></span></div>'
-      + '<div class="vn-tp-acts">' + pri + '<button type="button" class="vn-tp-b" data-a="preview">Preview</button>'
-      + '<button type="button" class="vn-dots vn-tp-dots" aria-label="More tech pack actions" aria-haspopup="menu" data-a="more">…</button></div></div>';
+      + '<div class="vn-tp-acts">' + pri + second + dots + '</div></div>';
     if (V.focus === 'all') {
       return h + '<button type="button" class="vn-tp-back vn-tp-allbk" data-a="list">‹ Back to the checklist</button>';
     }
+    h += '<div class="vn-tp-steps">';
     STEPS.forEach((st, i) => {
       const its = items.filter(x => st.secs.some(y => y[0] === x.sec));
       const left = its.filter(x => !x.ok).length;
@@ -96,36 +116,41 @@
       });
       h += '</div></div>';
     });
-    return h;
+    return h + '</div>';
   }
 
-  function moreItems(s){
+  function moreItems(){
     const items = [];
     const mode = tpMode();
-    if (mode !== 'print') items.push({ label: 'Preview the factory copy', run: () => act('preview') });
-    items.push({ label: 'Download PDF', run: () => act('pdf') });
+    if (!onPage() && mode !== 'print') items.push({ label: 'Preview the factory copy', run: () => act('preview') });
+    if (mode !== 'board') items.push({ label: 'Download PDF', run: () => act('pdf') });
     if (btn('tp-share-btn')) items.push({ label: 'Share a link with the factory', run: () => act('share') });
-    if (mode !== 'print' && issueBtn()) items.push({ label: 'Send to factory (issue a revision)', run: () => act('issue') });
+    if (mode === 'work' && issueBtn()) items.push({ label: 'Send to factory (issue a revision)', run: () => act('issue') });
     if (btn('tp-import-btn')) items.push({ label: 'Import a pack (Sheet or PDF)', run: () => act('import') });
-    items.push('-');
-    if (mode !== 'print') items.push(V.focus === 'all' ? { label: 'Back to the checklist', run: () => act('list') } : { label: 'Show the whole pack', run: () => act('all') });
-    items.push({ label: 'Readiness of every style', run: () => act('board') });
+    if (mode === 'work' || !onPage()) items.push('-');
+    if (mode === 'work') items.push(V.focus === 'all' ? { label: 'Back to the checklist', run: () => act('list') } : { label: 'Show the whole pack', run: () => act('all') });
+    if (!onPage()) items.push({ label: 'Readiness of every style', run: () => act('board') });
     if (btn('tp-save-btn') && mode === 'work') items.push({ label: 'Save now', run: () => act('save') });
     return items;
   }
 
-  let host = null, pane = null;
+  /* The element that scrolls the card: the panel, or the page. */
+  function scroller(){ return onPage() ? document.getElementById('page-techpack') : document.getElementById('dpanel'); }
+  function stickyH(){
+    if (onPage()) { const f = document.getElementById('tp-filters'); return f ? f.offsetHeight : 0; }
+    const P = document.getElementById('dpanel'); const bar = P && P.querySelector(':scope > .vn-dptabs'); return bar ? bar.offsetHeight : 0;
+  }
+  function toTop(any){
+    const S = scroller(), host = C.host;
+    if (!S || !host || !host.isConnected) return;
+    const y = Math.max(0, host.getBoundingClientRect().top - S.getBoundingClientRect().top + S.scrollTop - stickyH() - 8);
+    if (any ? Math.abs(S.scrollTop - y) > 4 : S.scrollTop > y) S.scrollTop = y;
+  }
+
   function act(a, sec){
     const s = styleById(V.sid); if (!s) return;
-    const P = document.getElementById('dpanel');
-    const toTop = (any) => {
-      if (!P || !host) return;
-      const bar = P.querySelector(':scope > .vn-dptabs');
-      const y = Math.max(0, host.getBoundingClientRect().top - P.getBoundingClientRect().top + P.scrollTop - (bar ? bar.offsetHeight : 0) - 8);
-      if (any ? Math.abs(P.scrollTop - y) > 4 : P.scrollTop > y) P.scrollTop = y;
-    };
     if (a === 'go' && sec) {
-      if (tpMode() === 'print') { const w = btn('tp-mode-work'); if (w) w.click(); }
+      if (tpMode() !== 'work') { const w = btn('tp-mode-work'); if (w) w.click(); }
       V.focus = sec; mark();
       call('tpJump', sec);          // classic: opens that section and draws the pack
       // tpJump scrolls its section into view (smoothly, after two frames); the
@@ -157,21 +182,27 @@
   }
 
   function mark(){
-    if (!pane) return;
-    const f = tpMode() === 'print' ? 'print' : (V.focus || 'list');
+    const pane = C.pane; if (!pane) return;
+    const m = tpMode();
+    const f = m === 'print' ? 'print' : m === 'board' ? 'board' : (V.focus || 'list');
     if (pane.dataset.vnTp !== f) pane.dataset.vnTp = f;
   }
+  function onCardClick(ev){
+    const el = ev.currentTarget;
+    const t = ev.target.closest('[data-a]'); if (!t || !el.contains(t)) return;
+    if (t.dataset.a === 'more') { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(t, moreItems()); return; }
+    act(t.dataset.a, t.dataset.sec);
+  }
   function repaint(){
+    const host = C.host;
     if (!host || !host.isConnected) return;
-    const s = styleById(V.sid); if (!s) return;
+    if (onPage()) { paintTools(); const sid = tpStyleId(); if (sid && V.sid !== sid) { V.sid = sid; V.focus = ''; } }
+    const s = styleById(V.sid);
     let el = $(':scope > .vn-tp', host);
+    if (!s || (onPage() && tpMode() === 'board')) { if (el) el.remove(); mark(); return; }
     if (!el) {
       el = document.createElement('div'); el.className = 'vn-tp';
-      el.addEventListener('click', ev => {
-        const t = ev.target.closest('[data-a]'); if (!t || !el.contains(t)) return;
-        if (t.dataset.a === 'more') { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(t, moreItems(styleById(V.sid))); return; }
-        act(t.dataset.a, t.dataset.sec);
-      });
+      el.addEventListener('click', onCardClick);
       host.appendChild(el);
     }
     mark();
@@ -179,25 +210,76 @@
     if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
   }
 
-  /* Called by product.js each time the Tech pack tab draws. head = the tab's
-     own slot above the lent #techpack-content, box = the pane holding both. */
+  /* The classic pack redraws itself after most edits; follow it. A field
+     edit saves without a redraw; re-read readiness after it. */
   let mo = null, chg = null;
-  function paint(head, box, s){
-    if (!head || !box || !s) return;
-    if (V.sid !== s.id) { V.sid = s.id; V.focus = ''; }
-    host = head; pane = box;
-    head.innerHTML = '';
-    repaint();
-    // The classic pack redraws itself after most edits; follow it.
-    const tc = document.getElementById('techpack-content');
-    if (tc && (!mo || mo.__el !== tc)) {
+  function follow(box){
+    const t = tc();
+    if (t && (!mo || mo.__el !== t)) {
       if (mo) mo.disconnect();
       let q = 0;
       mo = new MutationObserver(() => { if (q) return; q = 1; setTimeout(() => { q = 0; repaint(); }, 30); });
-      mo.observe(tc, { childList: true }); mo.__el = tc;
+      mo.observe(t, { childList: true }); mo.__el = t;
     }
-    // A field edit saves without a redraw; re-read readiness after it.
-    if (!box.__vnTpChg) { box.__vnTpChg = true; box.addEventListener('change', () => { clearTimeout(chg); chg = setTimeout(repaint, 120); }); }
+    if (box && !box.__vnTpChg) { box.__vnTpChg = true; box.addEventListener('change', () => { clearTimeout(chg); chg = setTimeout(repaint, 120); }); }
   }
-  VN.techpack = { paint, repaint };
+
+  /* Called by product.js each time the panel's Tech pack tab draws. head = the
+     tab's own slot above the lent #techpack-content, box = the pane holding both. */
+  function paint(head, box, s){
+    if (!head || !box || !s) return;
+    if (V.sid !== s.id) { V.sid = s.id; V.focus = ''; }
+    C.kind = 'panel'; C.host = head; C.pane = box;
+    head.innerHTML = '';
+    repaint();
+    follow(box);
+  }
+
+  /* ── the Tech packs page ─────────────────────────────────────────────────
+     Called by product.js after each repaint of Product (cheap, idempotent).
+     on = the page is the one showing. The card goes in a slot of its own just
+     above #techpack-content (outside it, so the classic redraws never touch
+     it); the page itself becomes the scroller (CSS) so the card scrolls with
+     the pack. The filter row keeps the classic style picker; the classic
+     pills and buttons on its right step aside for a segmented control and "…". */
+  function page(on){
+    const pg = document.getElementById('page-techpack');
+    if (!pg) return;
+    if (!on || !pg.classList.contains('active')) { if (C.kind === 'page') { C.kind = ''; C.host = null; C.pane = null; } return; }
+    const t = tc();
+    if (!t || t.parentNode !== pg) return;            // lent to the panel just now
+    let host = $(':scope > .vn-tp-pghost', pg);
+    if (!host) { host = document.createElement('div'); host.className = 'vn-tp-pghost'; }
+    if (host.nextElementSibling !== t) pg.insertBefore(host, t);
+    const first = C.kind !== 'page' || C.host !== host;
+    C.kind = 'page'; C.host = host; C.pane = pg;
+    repaint();
+    if (first) follow(pg);
+  }
+  /* Working · Print · Board, then "…", in the filter row. Each segment
+     clicks the page's own pill (setTpMode). */
+  const MODES = [['work', 'Working', 'tp-mode-work'], ['print', 'Print', 'tp-mode-print'], ['board', 'Board', 'tp-mode-board']];
+  function paintTools(){
+    const f = document.getElementById('tp-filters'); if (!f) return;
+    let tools = $(':scope > .vn-tp-tools', f);
+    if (!tools) {
+      tools = document.createElement('div'); tools.className = 'vn-tp-tools';
+      tools.innerHTML = '<div class="vn-seg-in vn-tp-seg" role="tablist" aria-label="Tech pack view">'
+        + MODES.map(m => '<button type="button" role="tab" data-m="' + m[0] + '">' + esc(m[1]) + '</button>').join('') + '</div>'
+        + '<button type="button" class="vn-dots vn-tp-pgdots" aria-label="More tech pack actions" aria-haspopup="menu">…</button>';
+      tools.addEventListener('click', ev => {
+        const d = ev.target.closest('.vn-tp-pgdots');
+        if (d) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(d, moreItems()); return; }
+        const b = ev.target.closest('[data-m]'); if (!b) return;
+        const m = MODES.find(x => x[0] === b.dataset.m); if (!m || tpMode() === m[0]) return;
+        const pill = btn(m[2]); if (pill) pill.click();
+        if (m[0] !== 'work') V.focus = '';
+        setTimeout(() => { repaint(); VN.schedule(); }, 60);
+      });
+      f.appendChild(tools);
+    }
+    const mode = tpMode();
+    $$('[data-m]', tools).forEach(b => { const on = b.dataset.m === mode; if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); } });
+  }
+  VN.techpack = { paint, repaint, page };
 })();
