@@ -4579,8 +4579,8 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '756';
-  const BUILD_DATE = '2026.12.06';
+  const BUILD = '757';
+  const BUILD_DATE = '2026.12.10';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
   const CRED = 'venia_faceid_cred';   // stored passkey id (base64url)
@@ -9715,6 +9715,14 @@ window.EXTRA_LS_KEYS = EXTRA_LS_KEYS;
 // stamps, so booting doesn't mark everything as freshly edited. Skipped while
 // applying a remote snapshot so a partner's timestamps are never overwritten.
 window.__recHash = window.__recHash || {};
+// Build 757: fields a SYNC writes, not a person. A Shopify stock pull sets
+// these on every matched style; counting them as an edit reset "last edited"
+// on 22 styles on Dec 6 evening, so Product's "Recently changed" showed
+// Shopify instead of real work. They still save and still travel between
+// devices (the style merge is field-by-field); they just never move
+// updatedAt. Top-level fields only.
+const STAMP_IGNORE = { styles: { shopifyStock: 1, shopifyAt: 1, shopifyVariants: 1, shopifyUntracked: 1 } };
+window.STAMP_IGNORE = STAMP_IGNORE;
 function veniaStampUpdated(refreshOnly) {
   const now = new Date().toISOString();
   const keys = window.SYNC_KEYS || [];
@@ -9723,13 +9731,15 @@ function veniaStampUpdated(refreshOnly) {
     if (!Array.isArray(v)) continue;
     let cache = window.__recHash[k]; if (!cache) cache = window.__recHash[k] = Object.create(null);
     const present = Object.create(null);
+    const ign = STAMP_IGNORE[k] || null;
     for (let i = 0; i < v.length; i++) {
       const rec = v[i];
       if (!rec || typeof rec !== 'object' || Array.isArray(rec) || rec.id == null) continue;
       const id = rec.id; present[id] = 1;
       const savedUA = rec.updatedAt;
       if (savedUA !== undefined) rec.updatedAt = undefined;         // exclude from the hash
-      let h; try { h = JSON.stringify(rec); } catch (e) { h = null; }
+      let h; try { h = ign ? JSON.stringify(rec, function (f, val) { return (this === rec && ign[f]) ? undefined : val; })
+                           : JSON.stringify(rec); } catch (e) { h = null; }
       if (savedUA !== undefined) rec.updatedAt = savedUA;
       if (h == null) continue;
       if (refreshOnly) { cache[id] = h; continue; }
@@ -10063,6 +10073,10 @@ function _mObject(base, local, cloud) {
 function _mRec3(base, local, cloud) {
   base = base || {};
   const newerIsL = _mNewer(local, cloud) === local;
+  // Build 757: stock fields no longer move updatedAt, so when both devices
+  // pulled from Shopify, the newer pull (shopifyAt) decides them, together.
+  const shopL = (Date.parse(local.shopifyAt || '') || 0) >= (Date.parse(cloud.shopifyAt || '') || 0);
+  const SYNCF = (typeof STAMP_IGNORE !== 'undefined' && STAMP_IGNORE.styles) || {};
   const out = {}, seen = Object.create(null);
   Object.keys(local).forEach(function (f) { seen[f] = 1; });
   Object.keys(cloud).forEach(function (f) { seen[f] = 1; });
@@ -10100,6 +10114,9 @@ function _mRec3(base, local, cloud) {
       out[f] = mergedRows.concat(lose.filter(function (r) { const k = kOf(r); return !wk[k] && !(k in bMap); }));
     } else if (lv && cv && typeof lv === 'object' && typeof cv === 'object' && !Array.isArray(lv) && !Array.isArray(cv)) {
       out[f] = _mObject((bv && typeof bv === 'object' && !Array.isArray(bv)) ? bv : {}, lv, cv);
+    } else if (SYNCF[f]) {
+      const v = shopL ? lv : cv;
+      if (v !== undefined) out[f] = v;
     } else {
       const v = newerIsL ? lv : cv;
       out[f] = (v === undefined) ? (newerIsL ? cv : lv) : v;
