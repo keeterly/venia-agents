@@ -1,4 +1,4 @@
-/* VENIA OS next design: Sales (Build 756).
+/* VENIA OS next design: Sales (Build 756; hierarchy pass Build 758).
    Views: Today · Buyers · Line sheets · Orders.
    PRESENTATION ONLY. Nothing here writes STATE, calls save() or keeps storage.
    - Today is the Wholesale Desk queue and the Overview read together, drawn
@@ -51,10 +51,13 @@
       + (o.dots ? '<button type="button" class="vn-sl-rdots" aria-label="Actions for ' + esc(o.name) + '" data-dots="' + esc(o.dots) + '" data-id="' + esc(o.id) + '">…</button>' : '')
       + '</div>';
   }
-  const sec = (title, n, link) => '<div class="vn-sec vn-sl-sec"><span>' + esc(title) + (n ? ' <b>' + esc(n) + '</b>' : '') + '</span>'
+  /* Each section starts with a mark; blocks() wraps them so a wide desktop
+     can set them in two columns (one column on a phone). */
+  const sec = (title, n, link) => '\u0001<div class="vn-sec vn-sl-sec"><span>' + esc(title) + (n ? ' <b>' + esc(n) + '</b>' : '') + '</span>'
     + (link ? '<button type="button" class="vn-sl-link" data-go="' + esc(link[1]) + '">' + esc(link[0]) + '</button>' : '') + '</div>';
   const quiet = (t) => '<div class="vn-sl-quiet">' + esc(t) + '</div>';
   const list = (rows) => '<div class="vn-list">' + rows.join('') + '</div>';
+  const blocks = (h) => { const p = h.split('\u0001'); return p[0] + '<div class="vn-sl-cols">' + p.slice(1).map(x => '<section class="vn-sl-blk">' + x + '</section>').join('') + '</div>'; };
 
   /* ── Today: desk + overview ───────────────────────────────────────────── */
   function todayHTML(){
@@ -112,7 +115,7 @@
       h += list(g.map(x => row({ open: 'buyer', id: x.buyer.id, name: x.buyer.name || 'Buyer', sub: 'Send the ' + (x.cov.outlet || 'coverage') + ' piece' + (x.cov.headline ? ': ' + x.cov.headline : ''),
         dots: 'growth:' + x.cov.id + '|' + x.buyer.id })));
     }
-    return h;
+    return blocks(h);
   }
 
   /* ── Orders: quotes first, then orders ───────────────────────────────── */
@@ -133,7 +136,7 @@
         sub: ['#' + (o.id || ''), n ? n + ' style' + (n === 1 ? '' : 's') : '', ship ? 'delivery ' + date(ship) : ''].filter(Boolean).join(' · '),
         rtHtml: esc(money(o.total, o.currency)) + '<br>' + safe(() => slStatusChip('order', o.status), esc(o.status || '')), dots: 'order' });
     })) : quiet('No orders yet. An accepted quote becomes one from its "…".');
-    return h;
+    return blocks(h);
   }
 
   /* Row "…": the classic row's own buttons, clicked as they are. */
@@ -240,6 +243,10 @@
   }
 
   const onOrders = () => /^(quotes|orders)$/.test(section());
+  /* Line sheets: the classic header's buttons (kept, hidden) are clicked
+     from the title bar and "…". */
+  const lsBtn = (re) => $$('#cp-screen-sl .mx-ls-actions button').find(b => re.test(b.getAttribute('onclick') || '')) || null;
+  const lsMore = (label, re) => ({ label, when: () => /^linesheets$/.test(section()) && !!lsBtn(re), go: () => { const b = lsBtn(re); if (b) b.click(); } });
   const onSheets = () => /^(linesheets|bestsellers)$/.test(section());
   VN.module('sl', {
     title: 'Sales',
@@ -252,14 +259,34 @@
     more: [
       { label: 'Wholesale desk', go: () => slDeskOpen(), when: () => has('slDeskOpen') && section() !== 'buyers' },
       { label: 'Selects (best sellers)', nav: "'bestsellers'", when: onSheets },
+      lsMore('Export as a list', /^slLsOpen\(/),
+      lsMore('Running order', /^slOrderOpen\(/),
+      lsMore('Edit in Boards', /^slEditInBoards\(/),
+      lsMore('Freeze the line sheet', /^slFreezeLinesheet\(/),
       { label: 'New order', go: () => slOpenOrderModal(null), when: () => onOrders() && has('slOpenOrderModal') },
       { label: 'Export orders (CSV)', go: () => slExportOrders(), when: () => onOrders() && has('slExportOrders') },
       { label: 'Sales settings', nav: "'sl-prefs'" }
     ],
-    // One primary: + Add Buyer on Buyers (not Desk), + New Quote elsewhere.
-    primary: (act, btns) => btns.find(b => /add buyer/i.test(b.textContent || ''))
-      || btns.find(b => /new quote/i.test(b.textContent || ''))
-      || null,
+    // One primary: + Add Buyer on Buyers (not Desk), Export on Line sheets
+    // (the sheet's own "Export visual", clicked), + New Quote elsewhere.
+    primary: (act, btns) => {
+      const own = $(':scope > .vn-sl-export', act);
+      const ex = onSheets() ? lsBtn(/^slVlsOpen\(/) : null;
+      if (ex) {
+        let b = own;
+        if (!b) {
+          b = document.createElement('button'); b.type = 'button'; b.className = 'ag-btn ag-btn-primary ag-btn-sm vn-sl-export';
+          b.textContent = 'Export'; b.title = 'Export the visual line sheet';
+          b.addEventListener('click', () => { const t = lsBtn(/^slVlsOpen\(/); if (t) t.click(); });
+          act.insertBefore(b, act.firstChild);
+        }
+        return b;
+      }
+      if (own) own.remove();
+      return btns.find(b => /add buyer/i.test(b.textContent || ''))
+        || btns.find(b => /new quote/i.test(b.textContent || ''))
+        || null;
+    },
     home(){ setTimeout(() => { if (section() !== 'overview') nav('overview'); VN.schedule(); }, 60); },
     after
   });

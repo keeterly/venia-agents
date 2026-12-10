@@ -1,0 +1,285 @@
+/* VENIA OS next design: Money (Build 758).
+   Views: Overview · Cash · P&L · Plan (this file's VN.module('cmd') replaces
+   the quick config in next.js; it loads after it).
+   PRESENTATION ONLY. Nothing here writes STATE, calls save() or keeps storage.
+   - Overview is drawn from the classic Overview the app already rendered
+     (#cmd-cfo-body, kept in the page, hidden) plus the read-only
+     cmdMoneyData(): cash first, the week's brief folded to one row, what we
+     are watching, who owes us, then the year. Every row and button clicks the
+     classic element it stands for (Re-run, Read brief, an alert, the "AR Chase
+     List" card) or calls the exact handler its classic button calls
+     (finReviewOpen, bankSyncTxns, slOpenOrderDetail, cmdShowSection).
+   - Cash: one category button per bank line opens one picker sheet; picking
+     sets the row's own classic <select> and fires its change event, so
+     bankSetCategory runs exactly as if the select had been used.
+   - "File N" is the one main action; Sync and the Cash "More" items sit in "…". */
+(function(){
+  'use strict';
+  if (!window.VN || VN.__vnMoney) return;
+  VN.__vnMoney = true;
+  const esc = VN.esc, $ = VN.$, $$ = VN.$$;
+  const has = (n) => typeof window[n] === 'function';
+  const safe = (f, d) => { try { const v = f(); return v == null ? d : v; } catch(e){ return d; } };
+  const txt = (el) => el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : '';
+
+  function section(){
+    const a = $('#cp-screen-cmd .ag-nav-list .ag-nav-item.active') || $('#cp-screen-cmd .ag-nav-item.active');
+    const m = a && /cmdShowSection\('([^']+)'/.exec(a.getAttribute('onclick') || '');
+    return m ? m[1] : 'cmd-cfo';
+  }
+  const navEl = (id) => $('#cp-screen-cmd .ag-nav-item[onclick*="' + id + '"]');
+  const show = (id) => { if (has('cmdShowSection')) cmdShowSection(id, navEl(id)); VN.schedule(); };
+  const unfiled = () => safe(() => (finTagAudit() || {}).unfiledRows || 0, 0);
+
+  /* ── Overview ─────────────────────────────────────────────────────────── */
+  let cache = null;   // read once per classic render of #cmd-cfo-body
+  function read(body){
+    const stats = $$(':scope > .ag-stats .ag-stat', body).map(s => ({
+      l: txt($('.ag-stat-l', s)), v: txt($('.ag-stat-v', s)), s: txt($('.ag-stat-s', s)),
+      neg: /^[-−]/.test(txt($('.ag-stat-v', s)))
+    }));
+    const note = $(':scope > div[onclick*="cmd-bank"]', body);
+    const fold = $(':scope > .fin-brief-fold', body);
+    let brief = null;
+    if (fold) {
+      const b = $('button', fold);
+      const head = $('.micro-label', fold);
+      const bodyTxt = [...fold.querySelectorAll('div')].filter(d => !d.querySelector('div,button') && d !== head).map(txt).filter(Boolean)[0] || '';
+      brief = { title: head ? txt(head).replace(/\s*·\s*unread$/i, '') : 'Money brief', unread: head ? /unread/i.test(txt(head)) : false,
+        text: bodyTxt, stale: !head, btn: b ? txt(b) : '', disabled: !!(b && b.disabled) };
+    }
+    const wHead = $$(':scope > .ag-sec-head', body).find(h => /watching/i.test(txt(h)));
+    const alerts = wHead && wHead.nextElementSibling ? $$(':scope > div', wHead.nextElementSibling).map(d => {
+      const sp = $$('span', d); return { text: txt(sp[1] || d), high: /red/.test((sp[0] && sp[0].getAttribute('style')) || '') };
+    }) : [];
+    const ar = safe(() => cmdMoneyData().arOpen, []) || [];
+    const bk = safe(() => finBankData(), null);
+    return { stats, note: note ? txt(note).replace(/^⚠\s*/, '').replace(/\s*→\s*$/, '') : '', brief, alerts, ar,
+      sync: bk && bk.connected ? String(bk.lastSync || '').slice(0, 10) : null };
+  }
+  const daysAgo = (iso) => { const d = new Date(String(iso).slice(0, 10) + 'T00:00:00'); return isNaN(d) ? null : Math.round((Date.now() - d) / 86400000); };
+  const niceDate = (iso) => safe(() => veniaDate(iso), String(iso || ''));
+
+  function overviewHTML(c){
+    const cash = c.stats[0], ops = c.stats[3], po = c.stats[2], arT = c.stats[1];
+    let h = '';
+    if (cash) {
+      h += '<button type="button" class="vn-cmd-hero" data-go="cmd-bank"><span class="vn-cmd-hl">Cash on hand</span>'
+        + '<span class="vn-cmd-big' + (cash.neg ? ' neg' : '') + '">' + esc(cash.v) + '</span>'
+        + '<span class="vn-cmd-sub">' + esc(cash.s) + '</span></button>';
+    }
+    if (c.sync) {
+      const n = daysAgo(c.sync);
+      h += '<div class="vn-cmd-sync' + (n != null && n > 2 ? ' old' : '') + '">'
+        + esc('Bank synced ' + niceDate(c.sync) + (n != null && n > 2 ? ', ' + n + ' days ago' : ''))
+        + ' · <button type="button" class="vn-cmd-link" data-act="sync">Sync</button></div>';
+    }
+    if (c.note) h += '<button type="button" class="vn-cmd-note" data-go="cmd-bank"><span>' + esc(c.note) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></button>';
+
+    // This week: the brief folded to one row, then what the watch flags.
+    const rows = [];
+    if (c.brief) {
+      rows.push('<div class="vn-row vn-cmd-row">'
+        + '<div class="vn-cmd-main">' + esc(c.brief.stale ? 'This week’s brief is out of date' : c.brief.title)
+        + (c.brief.unread ? ' <span class="vn-cmd-dot" aria-label="unread"></span>' : '')
+        + '<small>' + esc(c.brief.stale ? c.brief.text.replace(/^The money brief for the week of [^:]+ is out of date:\s*/i, '') : c.brief.text) + '</small></div>'
+        + (c.brief.btn ? '<button type="button" class="vn-cmd-pill" data-act="brief"' + (c.brief.disabled ? ' disabled' : '') + '>' + esc(/read/i.test(c.brief.btn) ? 'Read' : c.brief.btn) + '</button>' : '')
+        + '</div>');
+    }
+    c.alerts.forEach((a, i) => {
+      if (c.sync && /^bank data from/i.test(a.text)) return;   // said once, above
+      rows.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-alert="' + i + '"><div class="vn-cmd-main' + (a.high ? ' vn-late' : '') + '">' + esc(a.text) + '</div><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
+    });
+    if (rows.length) h += '<h3 class="vn-cmd-sec">This week</h3><div class="vn-list">' + rows.join('') + '</div>';
+    let r = '';
+
+    // Who owes us: open receivables, oldest first, then one Draft chase emails row.
+    if (c.ar.length) {
+      r += '<h3 class="vn-cmd-sec">Who owes us' + (arT && c.ar.every(a => String(a.currency || 'USD').toUpperCase() === 'USD') ? ' <span class="vn-cmd-secn">' + esc(arT.v) + '</span>' : '') + '</h3><div class="vn-list">'
+        + c.ar.map(a => {
+          const amt = String(a.currency || 'USD').toUpperCase() !== 'USD' ? safe(() => slMoney(a.openNative, a.currency), '') : safe(() => veniaMoney(Math.round(a.open), { cents: 'auto' }), '$' + Math.round(a.open));
+          const when = a.days > 0 ? a.days + ' days over' : a.days === 0 ? 'due today' : 'due in ' + (-a.days) + ' days';
+          return '<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-order="' + esc(a.id) + '">'
+            + '<div class="vn-cmd-main">' + esc(a.account || 'Account') + '<small>' + esc(['#' + a.id, a.label ? a.label.toLowerCase() : '', when].filter(Boolean).join(' · ')) + '</small></div>'
+            + '<span class="vn-cmd-amt' + (a.days > 30 ? ' vn-late' : '') + '">' + esc(amt) + '</span>'
+            + '</div>';
+        }).join('')
+        // The classic AR Chase card drafts chase emails for EVERY open invoice,
+        // so it is one action for the list, not a button on each row. Nothing is sent.
+        + '<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-act="chase"><div class="vn-cmd-main">Draft chase emails<small>For every open invoice. Nothing is sent.</small></div><span class="vn-cmd-chev" aria-hidden="true">›</span></div>'
+        + '</div>';
+    }
+
+    // The year, as rows that open the page that explains each figure.
+    const yr = [];
+    if (ops) yr.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-go="cmd-money"><div class="vn-cmd-main">' + esc(ops.l.replace(/YTD/, 'this year')) + '<small>' + esc(ops.s) + '</small></div><span class="vn-cmd-amt' + (ops.neg ? ' vn-late' : '') + '">' + esc(ops.v) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
+    if (po) yr.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-go="cmd-plan"><div class="vn-cmd-main">' + esc(po.l) + '<small>' + esc(po.s) + '</small></div><span class="vn-cmd-amt">' + esc(po.v) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
+    if (yr.length) r += '<h3 class="vn-cmd-sec">This year</h3><div class="vn-list">' + yr.join('') + '</div>';
+    if (!h && !r) return '<div class="vn-cmd-quiet">Money is still loading.</div>';
+    // Two columns on a wide desktop: cash and the week, then who owes us and the year.
+    return '<div class="vn-cmd-cols"><div class="vn-cmd-col">' + h + '</div><div class="vn-cmd-col">' + r + '</div></div>';
+  }
+
+  function classicBody(){ return document.getElementById('cmd-cfo-body'); }
+  function chaseCard(){ return $$('#cmd-cfo-body .ag-wf').find(w => /AR Chase List/i.test(txt($('.ag-wf-title', w)))) || null; }
+  function wireOverview(p){
+    if (p.__vnWired) return; p.__vnWired = true;
+    const act = (ev) => {
+      const t = ev.target;
+      const a = t.closest('[data-act]');
+      const body = classicBody();
+      if (a) {
+        ev.stopPropagation();
+        const k = a.dataset.act;
+        if (k === 'sync' && has('bankSyncTxns')) bankSyncTxns();
+        else if (k === 'brief') { const b = body && $(':scope > .fin-brief-fold button', body); if (b && !b.disabled) b.click(); }
+        else if (k === 'chase') { const c = chaseCard(); if (c) c.click(); }
+        VN.schedule(); return;
+      }
+      const g = t.closest('[data-go]'); if (g) { show(g.dataset.go); return; }
+      const al = t.closest('[data-alert]');
+      if (al && body) {
+        const wHead = $$(':scope > .ag-sec-head', body).find(h => /watching/i.test(txt(h)));
+        const d = wHead && wHead.nextElementSibling && $$(':scope > div', wHead.nextElementSibling)[+al.dataset.alert];
+        if (d) d.click(); VN.schedule(); return;
+      }
+      const o = t.closest('[data-order]'); if (o && has('slOpenOrderDetail')) slOpenOrderDetail(o.dataset.order);
+    };
+    p.addEventListener('click', act);
+    p.addEventListener('keydown', ev => { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('[role="button"]')) { ev.preventDefault(); act(ev); } });
+  }
+  function paintOverview(){
+    const secEl = document.getElementById('cmd-cfo'), body = classicBody();
+    if (!secEl || !body) return;
+    let p = $(':scope > .vn-cmd-pane', secEl);
+    if (!p) { p = document.createElement('div'); p.className = 'vn-cmd-pane'; secEl.appendChild(p); wireOverview(p); }
+    // Re-read only when the app has rendered the classic Overview again.
+    const first = body.firstElementChild;
+    if (!cache || !first || !first.__vnSeen) { if (first) first.__vnSeen = true; cache = read(body); }
+    const html = overviewHTML(cache);
+    if (p.__html !== html) { p.__html = html; p.innerHTML = html; }
+  }
+
+  /* Ask the CFO: the ten ready reports and quick questions as one sheet;
+     each line clicks its classic card or chip (the app's own prompt). */
+  function cfoSheet(){
+    const cards = $$('#cmd-cfo-body .ag-wf'), chips = $$('#cmd-cfo-body .ag-chat-suggest [data-agp]');
+    const box = document.createElement('div');
+    box.innerHTML = '<div class="vn-cmd-note2">Answers come from the live numbers. It can draft and update records; it never sends an invoice or moves money.</div>'
+      + (chips.length ? '<h3 class="vn-cmd-sec">Quick questions</h3><div class="vn-list">' + chips.map((c, i) => '<button type="button" class="vn-row" data-chip="' + i + '">' + esc(txt(c)) + '</button>').join('') + '</div>' : '')
+      + '<h3 class="vn-cmd-sec">Ready reports</h3><div class="vn-list">' + cards.map((c, i) => '<button type="button" class="vn-row" data-card="' + i + '"><span class="vn-cmd-main">' + esc(txt($('.ag-wf-title', c))) + '<small>' + esc(txt($('.ag-wf-desc', c))) + '</small></span></button>').join('') + '</div>';
+    box.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-chip],[data-card]'); if (!b) return;
+      const el = b.dataset.chip != null ? chips[+b.dataset.chip] : cards[+b.dataset.card];
+      VN.closeSheet(); if (el) el.click();
+    });
+    VN.sheet('Ask the CFO', box);
+  }
+
+  /* ── Cash: one picker sheet instead of a dropdown on every bank line ─── */
+  const CAT_SEL = 'select.fs[onchange^="bankSetCategory"]';
+  function catLabel(s){
+    const o = s.options[s.selectedIndex];
+    const t = o && o.value ? (o.text || '').trim() : '';
+    return t || 'Choose a category';
+  }
+  function paintCash(){
+    const body = document.getElementById('cmd-bank-body'); if (!body) return;
+    $$(CAT_SEL, body).forEach(s => {
+      let b = s.previousElementSibling;
+      if (!b || !b.classList || !b.classList.contains('vn-cmd-cat')) {
+        b = document.createElement('button'); b.type = 'button'; b.className = 'vn-cmd-cat';
+        b.addEventListener('click', ev => { ev.stopPropagation(); pickCat(s); });
+        s.insertAdjacentElement('beforebegin', b);
+      }
+      const guessed = !!(s.value && s.title);
+      const want = catLabel(s) + (guessed ? ' · read from the description' : '');
+      if (b.textContent !== want) b.textContent = want;
+      const empty = !s.value;
+      if (b.classList.contains('empty') !== empty) b.classList.toggle('empty', empty);
+    });
+  }
+  function pickCat(sel){
+    if (!sel || !sel.isConnected) return;
+    const row = sel.closest('div[style*="grid-template-columns"]');
+    const what = row ? txt([...row.children].find(c => c.tagName === 'SPAN')) : '';
+    const box = document.createElement('div');
+    box.innerHTML = (what ? '<div class="vn-cmd-note2">' + esc(what) + '</div>' : '')
+      + '<div class="vn-list">' + [...sel.options].map((o, i) => '<button type="button" class="vn-row' + (i === sel.selectedIndex ? ' on' : '') + '" data-i="' + i + '">'
+        + '<span>' + esc(o.value ? o.text : 'No category') + '</span>' + (i === sel.selectedIndex ? '<span class="vn-cmd-chk" aria-hidden="true">✓</span>' : '') + '</button>').join('') + '</div>';
+    box.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-i]'); if (!b) return;
+      const i = +b.dataset.i; VN.closeSheet();
+      if (!sel.isConnected || i === sel.selectedIndex) return;
+      sel.selectedIndex = i;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));   // runs the row's own bankSetCategory
+      VN.schedule();
+    });
+    VN.sheet('Category', box);
+  }
+  const moreBtn = (re) => $$('#cmd-bank-body .fin-more-menu button').find(b => re.test(txt(b))) || null;
+  const onCash = () => section() === 'cmd-bank';
+  const cashMore = (label, re) => ({ label, when: () => onCash() && !!moreBtn(re), go: () => { const b = moreBtn(re); if (b) b.click(); } });
+
+  /* ── the one main action ──────────────────────────────────────────────── */
+  function primary(act){
+    const n = unfiled();
+    let b = $(':scope > .vn-cmd-file', act);
+    if (!n) { if (b) b.remove(); return null; }
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.className = 'ag-btn ag-btn-primary ag-btn-sm vn-cmd-file';
+      b.title = 'Group every unfiled bank line by vendor and file each one in a tap';
+      b.addEventListener('click', () => { if (has('finReviewOpen')) finReviewOpen(); });
+      act.insertBefore(b, act.firstChild);
+    }
+    const t = 'File ' + n.toLocaleString();
+    if (b.textContent !== t) b.textContent = t;
+    return b;
+  }
+
+  /* The classic bodies re-render on their own (a category change, a sync);
+     follow them so the next-design parts come back at once. */
+  let watched = false;
+  function watch(){
+    if (watched) return;
+    const a = document.getElementById('cmd-bank-body'), b = classicBody();
+    if (!a || !b) return;
+    watched = true;
+    const mo = new MutationObserver(() => VN.schedule());
+    mo.observe(a, { childList: true }); mo.observe(b, { childList: true });
+  }
+
+  function after(sc){
+    if (!sc) return;
+    watch();
+    const s = section();
+    if (sc.dataset.vnCmd !== s) sc.dataset.vnCmd = s;
+    if (s === 'cmd-cfo') paintOverview();
+    if (s === 'cmd-bank') paintCash();
+  }
+
+  VN.module('cmd', {
+    title: 'Money',
+    views: [
+      { label: 'Overview', nav: "'cmd-cfo'", also: ["'cmd-overview'"] },
+      { label: 'Cash', nav: "'cmd-bank'" },
+      { label: 'P&L', nav: "'cmd-money'" },
+      { label: 'Plan', nav: "'cmd-plan'", also: ["'cmd-revenue'", "'cmd-budget'"] }
+    ],
+    more: [
+      { label: 'Sync bank', when: () => has('bankSyncTxns') && safe(() => finBankData().connected, false), go: () => bankSyncTxns() },
+      cashMore('Refresh balances', /refresh balances/i),
+      cashMore('Add an account', /add an account/i),
+      cashMore('Import a statement', /import a statement/i),
+      cashMore('Export the ledger', /export the ledger/i),
+      cashMore('Manage categories', /manage categories/i),
+      cashMore('Ask the CFO to categorize', /ask the cfo/i),
+      { label: 'Ask the CFO', when: () => !!$('#cmd-cfo-body .ag-wf'), go: cfoSheet },
+      { label: 'Past briefs', nav: "'cmd-briefs'" },
+      { label: 'Online orders', nav: "'cmd-orders'" }
+    ],
+    primary,
+    home(){ setTimeout(() => { if (section() !== 'cmd-cfo') show('cmd-cfo'); VN.schedule(); }, 200); },
+    after
+  });
+})();

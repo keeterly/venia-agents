@@ -31,16 +31,16 @@
 html.vn-on #cp-screen-cp .cpl{ padding:0 !important; max-width:none !important; }
 html.vn-on #cp-screen-cp .cpl > :not(.vn-today){ display:none !important; }
 html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
-.vn-today{ box-sizing:border-box; width:100%; min-width:0; flex:1 1 auto; align-self:stretch; max-width:1040px; margin:0 auto; padding:22px 32px 140px; color:var(--ink,#000); font-family:inherit; }
-.vn-td-bar{ display:flex; align-items:center; gap:10px; }
+.vn-today{ box-sizing:border-box; width:100%; min-width:0; flex:1 1 auto; align-self:stretch; padding:20px var(--vn-gutter, 32px) 140px; color:var(--ink,#000); font-family:inherit; }
+.vn-td-bar{ display:flex; align-items:center; gap:10px; min-height:46px; }
 .vn-td-bar .vn-title{ flex:1 1 auto; }
 .vn-td-bar .vn-pri{ white-space:nowrap; }
-.vn-td-sub{ font-size:13px; color:#6b6b6b; margin-top:4px; letter-spacing:0; text-transform:none; }
-.vn-td-head{ font-size:17px; font-weight:600; margin:22px 0 10px; letter-spacing:-.01em; line-height:1.35; }
+.vn-td-sub{ font-size:13px; color:#6b6b6b; margin-top:2px; letter-spacing:0; text-transform:none; }
+.vn-td-head{ font-size:17px; font-weight:600; margin:26px 0 4px; letter-spacing:-.01em; line-height:1.35; }
 .vn-td-head span{ color:#6b6b6b; font-weight:400; }
-.vn-td-list{ background:#f5f5f3; border-radius:14px; overflow:hidden; }
-.vn-td-row{ display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; border:0; border-bottom:1px solid #e6e6e3;
-  background:none; font:inherit; color:inherit; text-align:left; cursor:pointer; letter-spacing:0; text-transform:none; min-height:56px; }
+.vn-td-list{ background:#f5f5f3; border-radius:12px; overflow:hidden; }
+.vn-td-row{ display:flex; align-items:center; gap:12px; width:100%; padding:11px 14px; border:0; border-bottom:1px solid #e6e6e3;
+  background:none; font:inherit; color:inherit; text-align:left; cursor:pointer; letter-spacing:0; text-transform:none; min-height:52px; box-sizing:border-box; }
 .vn-td-row:last-child{ border-bottom:0; }
 .vn-td-row:hover{ background:#efefec; }
 .vn-td-row:focus-visible{ outline:2px solid #000; outline-offset:-2px; }
@@ -49,60 +49,57 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
 .vn-td-ic.vn-claude{ background:#000; color:#fff; font-size:15px; }
 .vn-td-b{ flex:1 1 auto; min-width:0; display:block; }
 .vn-td-t{ display:block; font-size:15px; font-weight:500; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.vn-td-m{ display:block; font-size:12.5px; color:#6b6b6b; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.vn-td-w{ flex:none; font-size:12.5px; color:#6b6b6b; white-space:nowrap; max-width:40%; overflow:hidden; text-overflow:ellipsis; }
+.vn-td-m{ display:block; font-size:13px; color:#6b6b6b; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vn-td-m:empty{ display:none; }
+.vn-td-w{ flex:none; font-size:13px; color:#6b6b6b; white-space:nowrap; max-width:40%; overflow:hidden; text-overflow:ellipsis; }
 .vn-td-w.hot, .vn-td-wm.hot{ color:#c8102e; }
 .vn-td-wm{ display:none; }
 .vn-td-chev{ flex:none; color:#b5b5b5; font-size:18px; line-height:1; }
-.vn-td-more{ display:block; margin:12px 0 0; border:0; background:none; padding:6px 0; font:500 14px/1.3 inherit; font-family:inherit; color:#000;
-  cursor:pointer; text-decoration:underline; text-underline-offset:3px; text-transform:none; letter-spacing:0; text-align:left; }
-.vn-td-gh{ display:flex; justify-content:space-between; font-size:12px; font-weight:600; color:#6b6b6b; margin:18px 2px 6px; }
+.vn-td-gh{ display:flex; justify-content:space-between; align-items:baseline; font-size:13px; font-weight:600; color:#6b6b6b; margin:18px 2px 7px; }
 .vn-td-gh span{ font-weight:400; }
-.vn-td-gmore{ display:block; width:100%; border:0; border-top:1px solid #e6e6e3; background:none; padding:10px 14px; text-align:left; font:13px inherit;
-  font-family:inherit; color:#444; cursor:pointer; text-transform:none; letter-spacing:0; }
-.vn-td-pulse{ display:flex; gap:6px; flex-wrap:wrap; margin-top:22px; }
-.vn-td-pulse span{ background:#f2f2f0; border-radius:9px; padding:6px 10px; font-size:13px; }
-.vn-td-pulse b{ font-weight:700; }
-.vn-td-mods{ margin-top:30px; }
-.vn-td-mh{ font-size:12px; font-weight:600; color:#6b6b6b; margin:16px 2px 8px; }
-.vn-td-grid{ display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:10px; }
-.vn-td-tile{ position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:14px; min-height:96px; border:0; border-radius:14px;
-  background:#f5f5f3; font:inherit; color:inherit; text-align:left; cursor:pointer; letter-spacing:0; text-transform:none; }
-.vn-td-tile:hover{ background:#efefec; }
-.vn-td-tile:focus-visible{ outline:2px solid #000; outline-offset:2px; }
-.vn-td-tile svg{ width:20px; height:20px; flex:none; }
-.vn-td-tn{ display:block; font-size:14px; font-weight:600; }
-.vn-td-ts{ display:block; font-size:12px; color:#6b6b6b; margin-top:2px; }
-.vn-td-bdg{ position:absolute; top:10px; right:10px; min-width:20px; height:20px; border-radius:10px; background:#c8102e; color:#fff; font-size:11px;
-  font-weight:700; display:inline-flex; align-items:center; justify-content:center; padding:0 6px; box-sizing:border-box; }
+.vn-td-gh + .vn-td-list{ margin-top:0; }
+/* "N more on your list": a row of the list, not a loose link */
+.vn-td-more{ display:flex; align-items:center; gap:12px; width:100%; margin:12px 0 0; border:0; border-radius:12px; background:#f5f5f3; padding:0 14px; min-height:48px;
+  font:500 15px/1.3 inherit; font-family:inherit; color:#000; cursor:pointer; text-transform:none; letter-spacing:0; text-align:left; box-sizing:border-box; }
+.vn-td-more:hover{ background:#efefec; }
+.vn-td-more > span:first-child{ flex:1 1 auto; }
+.vn-td-more .vn-td-mc{ color:#6b6b6b; font-weight:400; font-size:13px; }
+.vn-td-gmore{ display:block; width:100%; border:0; border-top:1px solid #e6e6e3; background:none; padding:12px 14px; text-align:left; font:500 14px inherit;
+  font-family:inherit; color:#000; cursor:pointer; text-transform:none; letter-spacing:0; min-height:44px; }
+.vn-td-gmore:hover{ background:#efefec; }
+/* Modules: one grouped list per group, three columns on a desktop */
+.vn-td-mods{ margin-top:34px; }
+.vn-td-mods > .vn-td-head{ margin-top:0; }
+.vn-td-cols{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0 16px; align-items:start; }
+.vn-td-mrow .vn-td-t{ font-size:15px; }
+.vn-td-mrow .vn-td-m{ white-space:nowrap; }
+.vn-td-bdg{ flex:none; min-width:22px; height:22px; border-radius:11px; background:#c8102e; color:#fff; font-size:12px;
+  font-weight:600; display:inline-flex; align-items:center; justify-content:center; padding:0 7px; box-sizing:border-box; }
 /* sheets */
-.vn-td-sh p{ margin:0 0 12px; font-size:14px; line-height:1.45; color:#222; }
-.vn-td-sh .vn-td-k{ font-size:12px; color:#6b6b6b; margin:0 0 6px; }
+.vn-td-sh p{ margin:0 0 12px; font-size:15px; line-height:1.45; color:#222; }
+.vn-td-sh .vn-td-k{ font-size:13px; color:#6b6b6b; margin:0 0 6px; }
 .vn-td-sh ul{ margin:0 0 14px; padding:0; list-style:none; background:#f5f5f3; border-radius:12px; }
-.vn-td-sh li{ padding:10px 14px; border-bottom:1px solid #e6e6e3; font-size:14px; }
+.vn-td-sh li{ padding:12px 14px; border-bottom:1px solid #e6e6e3; font-size:15px; }
 .vn-td-sh li:last-child{ border-bottom:0; }
 .vn-td-acts{ display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
 .vn-td-acts:empty{ display:none; }
-.vn-td-btn{ border:1px solid #d6d6d6; background:#fff; color:#000; border-radius:999px; padding:8px 14px; font:500 13px/1.2 inherit; font-family:inherit;
-  cursor:pointer; text-transform:none; letter-spacing:0; }
+.vn-td-btn{ border:1px solid #d6d6d6; background:#fff; color:#000; border-radius:999px; padding:9px 15px; font:500 14px/1.2 inherit; font-family:inherit;
+  cursor:pointer; text-transform:none; letter-spacing:0; min-height:40px; }
 .vn-td-btn:hover{ background:#f2f2f2; }
 .vn-td-btn.danger{ color:#c8102e; }
-.vn-td-note{ font-size:12px; color:#6b6b6b; margin:14px 0 2px; }
+.vn-td-note{ font-size:13px; color:#6b6b6b; margin:14px 0 2px; }
 .vn-td-tds{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 20px; border-top:1px solid var(--border,#e6e6e6); }
-.vn-td-tds > span{ font-size:12px; color:var(--muted,#6b6b6b); margin-right:2px; }
-.vn-td-form input{ width:100%; box-sizing:border-box; border:1px solid #d6d6d6; border-radius:10px; padding:12px; font:15px inherit; font-family:inherit; }
-@media (max-width:1100px){ .vn-td-grid{ grid-template-columns:repeat(4, minmax(0,1fr)); } }
+.vn-td-tds > span{ font-size:13px; color:var(--muted,#6b6b6b); margin-right:2px; }
+.vn-td-form input{ width:100%; box-sizing:border-box; border:1px solid #d6d6d6; border-radius:10px; padding:12px; font:16px inherit; font-family:inherit; }
+@media (max-width:1100px){ .vn-td-cols{ grid-template-columns:repeat(2, minmax(0,1fr)); } }
 @media (max-width:680px){
-  .vn-today{ padding:14px 14px 150px; }
-  .vn-td-head{ font-size:16px; margin-top:16px; }
-  .vn-td-grid{ grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
-  .vn-td-tile{ flex-direction:row; align-items:center; min-height:0; padding:12px 30px 12px 12px; gap:10px; }
-  .vn-td-tile > span:not(.vn-td-bdg){ min-width:0; }
-  .vn-td-tn, .vn-td-ts{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .vn-td-bdg{ top:50%; transform:translateY(-50%); right:8px; }
+  .vn-today{ padding:12px 16px var(--vn-bottom, 150px); }
+  .vn-td-head{ font-size:17px; margin-top:20px; }
+  .vn-td-cols{ grid-template-columns:minmax(0,1fr); }
+  .vn-td-row{ min-height:56px; }
   .vn-td-w{ display:none; }
   .vn-td-wm{ display:inline; }
-  .vn-td-ts{ white-space:normal !important; }
+  .vn-td-mrow .vn-td-m{ white-space:normal; }
 }
 `;
   function css(){
@@ -138,7 +135,7 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
   function row(i){
     const mod = modOfRow(i), detail = plain(i.detail || '');
     return { key: i.key, item: i, mod, hot: i.pri === 'high', title: plain(i.title || i.text),
-      sub: LABEL(mod) + (detail ? ' · ' + detail : ''), when: plain(i.meta || '') };
+      sub: LABEL(mod) + (detail ? ' · ' + detail : ''), detail, when: plain(i.meta || '') };
   }
 
   /* The rows, as this design lists them. The classic items are not changed. */
@@ -186,6 +183,7 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
       r.title = runName(po) + ' · ' + runKind(po);
       const gaps = r.miss.length ? r.miss.length + ' gap' + (r.miss.length === 1 ? '' : 's') : '';
       r.sub = 'Production' + (gaps ? ' · ' + gaps : '') + (r.nextItem && !gaps ? ' · a step due soon' : '');
+      r.detail = gaps || (r.nextItem ? 'A step due soon' : '');
       r.when = r.check && r.check.tone === 'bad' ? r.check.short : '';
     });
     const rows = out.filter(r => r.mod !== 'settings');
@@ -215,21 +213,25 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
   }
   function rowHtml(r, id){
     const icn = icon(r.run ? 'product' : r.mod === 'mine' ? 'brainstorm' : r.mod === 'other' ? 'today' : r.mod);
+    const sub = r.detail != null ? r.detail : r.sub;
     return '<button type="button" class="vn-td-row" data-r="' + esc(id) + '">'
       + '<span class="vn-td-ic" aria-hidden="true">' + icn + '</span>'
       + '<span class="vn-td-b"><span class="vn-td-t">' + esc(r.title) + '</span><span class="vn-td-m">'
-      + (r.when ? '<span class="vn-td-wm' + (r.hot ? ' hot' : '') + '">' + esc(r.when) + ' · </span>' : '') + esc(r.sub) + '</span></span>'
+      + (r.when ? '<span class="vn-td-wm' + (r.hot ? ' hot' : '') + '">' + esc(r.when) + (sub ? ' · ' : '') + '</span>' : '') + esc(sub) + '</span></span>'
       + (r.when ? '<span class="vn-td-w' + (r.hot ? ' hot' : '') + '">' + esc(r.when) + '</span>' : '')
       + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
   }
-  function tiles(M){
+  /* The modules, as grouped lists (Run · Make · Core). A row says what waits
+     there; a module's own figures (leads, quotes, revenue) ride on its row, so
+     the page has no separate strip of numbers that leads nowhere. */
+  function modules(M, extra){
     const hot = Object.create(null), wait = Object.create(null);
     M.rows.forEach(r => { const t = r.hot ? hot : wait; t[r.mod] = (t[r.mod] || 0) + 1; });
     const setupN = M.setup.length;
-    return (window.VENIA_MOD_GROUPS || ['Run', 'Make', 'Core']).map(g => {
+    const cols = (window.VENIA_MOD_GROUPS || ['Run', 'Make', 'Core']).map(g => {
       const ms = MODS().filter(m => m.grp === g && modOn(m.id));
       if (!ms.length) return '';
-      return '<div class="vn-td-mh">' + esc(g) + '</div><div class="vn-td-grid">' + ms.map(m => {
+      return '<div><div class="vn-td-gh">' + esc(g) + '</div><div class="vn-td-list">' + ms.map(m => {
         const h = hot[m.id] || 0, w = wait[m.id] || 0;
         const ct = $$('#hm-mods .hm-mod').find(b => b.getAttribute('onclick') === m.go);
         let st = ct ? (($('.hm-mod-s', ct) || {}).textContent || '').trim() : (m.idle || '');
@@ -237,11 +239,15 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
         else if (m.id === 'settings' && setupN) st = setupN + ' to set up';
         else if (w) st = w + ' on your list';
         else st = st.replace(/(\d+)\s+needs?\s+you/i, '$1 waiting');   // a module's own count, not a Today row
-        return '<button type="button" class="vn-td-tile" data-mod="' + esc(m.id) + '" aria-label="' + esc(m.label + ': ' + st) + '">'
-          + icon(m.id) + '<span><span class="vn-td-tn">' + esc(m.label) + '</span><span class="vn-td-ts">' + esc(st) + '</span></span>'
-          + (h ? '<span class="vn-td-bdg" aria-hidden="true">' + (h > 9 ? '9+' : h) + '</span>' : '') + '</button>';
-      }).join('') + '</div>';
+        if (extra[m.id]) st = st ? st + ' · ' + extra[m.id] : extra[m.id];
+        return '<button type="button" class="vn-td-row vn-td-mrow" data-mod="' + esc(m.id) + '" aria-label="' + esc(m.label + ': ' + st) + '">'
+          + '<span class="vn-td-ic" aria-hidden="true">' + icon(m.id) + '</span>'
+          + '<span class="vn-td-b"><span class="vn-td-t">' + esc(m.label) + '</span><span class="vn-td-m">' + esc(st) + '</span></span>'
+          + (h ? '<span class="vn-td-bdg" aria-hidden="true">' + (h > 9 ? '9+' : h) + '</span>' : '')
+          + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
+      }).join('') + '</div></div>';
     }).join('');
+    return '<div class="vn-td-cols">' + cols + '</div>';
   }
   function render(force){
     if (!ensure()) return;
@@ -263,23 +269,32 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
     const order = MODS().map(m => m.id);
     const pos = (r) => { const k = order.indexOf(r.mod); return k < 0 ? 99 : k; };
     const needs = M.needs.map((r, k) => [r, k]).sort((a, b) => pos(a[0]) - pos(b[0]) || a[1] - b[1]).map(x => x[0]);
+    // One grouped list per module (the caption names it, so a row says only
+    // what is wrong), in the modules' order, so a group sits with its badge.
+    const groups = (rs) => {
+      const by = [];
+      rs.forEach(r => { let g = by.find(x => x.mod === r.mod); if (!g) by.push(g = { mod: r.mod, rows: [] }); g.rows.push(r); });
+      return by;
+    };
     let list = '';
-    if (cN) list += '<button type="button" class="vn-td-row" data-claude="1"><span class="vn-td-ic vn-claude" aria-hidden="true">✦</span>'
+    if (cN) list += '<div class="vn-td-list" style="margin-top:14px"><button type="button" class="vn-td-row" data-claude="1"><span class="vn-td-ic vn-claude" aria-hidden="true">✦</span>'
       + '<span class="vn-td-b"><span class="vn-td-t">From Claude</span><span class="vn-td-m">' + cN + ' proposed change' + (cN === 1 ? '' : 's') + ', nothing applied until you say yes</span></span>'
-      + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
-    list += needs.map(put).join('');
+      + '<span class="vn-td-chev" aria-hidden="true">›</span></button></div>';
+    list += groups(needs).map(g => '<div class="vn-td-gh">' + esc(LABEL(g.mod)) + (g.rows.length > 1 ? '<span>' + g.rows.length + '</span>' : '') + '</div>'
+      + '<div class="vn-td-list">' + g.rows.map(put).join('') + '</div>').join('');
     const season = txt('cpl-season');
     let html = '<div class="vn-td-bar"><div class="vn-title">Today</div>'
       + '<button type="button" class="vn-pri" data-add="1">+ Add</button>'
       + '<button type="button" class="vn-dots" aria-label="More" aria-haspopup="menu">…</button></div>'
       + (season ? '<div class="vn-td-sub">' + esc(season) + '</div>' : '')
       + '<div class="vn-td-head" role="status">' + head + '</div>'
-      + (list ? '<div class="vn-td-list">' + list + '</div>' : '');
-    // The rest of the list, one tap away, grouped under the tiles' names.
+      + list;
+    // The rest of the list, one tap away, grouped the same way.
     if (M.later.length) {
       const open = laterOpen || !count;
       if (count) html += '<button type="button" class="vn-td-more" data-later="1" aria-expanded="' + open + '">'
-        + (open ? 'Hide the rest of your list' : M.later.length + ' more on your list, when you have a minute') + '</button>';
+        + (open ? '<span>Hide the rest of your list</span>' : '<span>' + M.later.length + ' more on your list <span class="vn-td-mc">when you have a minute</span></span>')
+        + '<span class="vn-td-chev" aria-hidden="true">' + (open ? '⌃' : '›') + '</span></button>';
       if (open) order.concat(['mine', 'other']).forEach(g => {
         const rs = M.later.filter(r => r.mod === g);
         if (!rs.length) return;
@@ -290,11 +305,14 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
           + '</div>';
       });
     }
-    // The pulse: only the numbers that have a value.
-    const stats = [['cpl-stat-orders', txt('cpl-stat-orders-l') || '30-day revenue'], ['cpl-stat-quotes', 'Quotes out'], ['cpl-stat-leads', 'Active leads']]
-      .map(s => [txt(s[0]), s[1]]).filter(s => s[0] && !/^[—–-]$/.test(s[0]));
-    if (stats.length) html += '<div class="vn-td-pulse">' + stats.map(s => '<span><b>' + esc(s[0]) + '</b> ' + esc(String(s[1]).toLowerCase()) + '</span>').join('') + '</div>';
-    html += '<section class="vn-td-mods" aria-label="Modules">' + tiles(M) + '</section>';
+    // The classic pulse figures ride on the module they belong to.
+    const fig = (id) => { const v = txt(id); return v && !/^[—–-]$/.test(v) ? v : ''; };
+    const extra = {};
+    const leads = fig('cpl-stat-leads'), quotes = fig('cpl-stat-quotes'), rev = fig('cpl-stat-orders');
+    const sl = [leads && leads + ' active lead' + (leads === '1' ? '' : 's'), quotes && quotes + ' quote' + (quotes === '1' ? '' : 's') + ' out'].filter(Boolean).join(', ');
+    if (sl) extra.sales = sl;
+    if (rev) extra.money = rev + ' ' + String(txt('cpl-stat-orders-l') || '30-day revenue').toLowerCase();
+    html += '<section class="vn-td-mods" aria-label="Modules"><div class="vn-td-head">Modules</div>' + modules(M, extra) + '</section>';
     if (html !== lastHtml) { root.innerHTML = html; lastHtml = html; }
   }
   let queued = false;
