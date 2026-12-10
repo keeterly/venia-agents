@@ -562,6 +562,9 @@
     const after = (acts && acts.previousElementSibling === head) ? acts : head;
     if (after.nextElementSibling !== bar) after.insertAdjacentElement('afterend', bar);
     $$('button', bar).forEach(b => { const on = b.dataset.t === dp.tab; if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); b.setAttribute('aria-selected', on); } });
+    // Build 762: other products have no fit or size run, so no Fit tab.
+    const fitB = $('button[data-t="fit"]', bar), noFit = goods();
+    if (fitB && fitB.hidden !== noFit) fitB.hidden = noFit;
     return bar;
   }
 
@@ -581,8 +584,10 @@
     });
   }
 
+  function goods(){ try { return !!(window.veniaIsGoods && window.veniaIsGoods()); } catch(e){ return false; } }
   function setTab(t){
     if (!TABS.some(x => x[0] === t)) t = 'overview';
+    if (t === 'fit' && goods()) t = 'overview';   // Build 762
     const changed = dp.tab !== t;
     dp.tab = t;
     renderTab();

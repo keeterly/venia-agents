@@ -31,7 +31,7 @@
 
   /* The classic working view's four steps and their sections (TP_STEPS), in
      the order a designer works. Names are the sections' own, in sentence case. */
-  const STEPS = [
+  const STEPS_CLOTHING = [
     { k: 'design',  n: 'Design',          secs: [['ov', 'Overview', 'Name, fabric, sizes, factory'], ['sk', 'Flats and callouts', 'Front and back sketches']] },
     { k: 'make',    n: 'Make',            secs: [['con', 'Construction', 'Seams, sewing operations, dye'], ['care', 'Care label and origin', 'Fibre, origin, care symbols']] },
     { k: 'fit',     n: 'Fit and pattern', secs: [['pom', 'Measurements', 'Base size and grading'], ['pat', 'Pattern card', 'Pieces, yield, pattern file']] },
@@ -41,7 +41,20 @@
      checks themselves are the classic tpReadiness). */
   const LBL = { 'Fabric on the BOM': 'Fabric on the materials list', 'Fabric yield per garment': 'Fabric used per item', 'Fiber content + origin': 'Fibre content and origin' };
   const lbl = t => LBL[t] || String(t || '').replace(/\bBOM\b/g, 'materials list');
-  const SEC_NAME = {}; STEPS.forEach(st => st.secs.forEach(x => { SEC_NAME[x[0]] = x[1]; }));
+  /* Build 762: a brand that makes other products (Settings › What you make)
+     has no fit or pattern step, and the classic tpReadiness counts its six
+     goods checks. Same classic sections, plainer names. */
+  const STEPS_GOODS = [
+    { k: 'design',  n: 'Describe it',        secs: [['ov', 'Overview', 'Name, description, maker'], ['sk', 'Photo and sketches', 'A picture of it']] },
+    { k: 'make',    n: 'Make it',            secs: [['bom', 'Materials list', 'What goes into it, and what it costs'], ['con', 'How it is made', 'Steps and finishing notes']] },
+    { k: 'label',   n: 'Label it',           secs: [['care', 'Label and origin', 'Materials or ingredients, where it is made']] },
+    { k: 'factory', n: 'Send it',            secs: [['cost', 'Sign-offs and sending', 'Approvals, notes, revisions']] }
+  ];
+  const goods = () => { try { return !!(window.veniaIsGoods && window.veniaIsGoods()); } catch(e){ return false; } };
+  const STEPS_ = () => goods() ? STEPS_GOODS : STEPS_CLOTHING;
+  const secNames = {};
+  function SEC_NAME_(){ const k = goods() ? 'g' : 'c'; if (!secNames[k]) { const m = {}; STEPS_().forEach(st => st.secs.forEach(x => { m[x[0]] = x[1]; })); secNames[k] = m; } return secNames[k]; }
+  const READY = () => goods() ? ['ready to make', 'Ready to make'] : ['ready for a factory', 'Ready for a factory'];
 
   /* View state for what is on screen only (not stored): which style, and
      which section is open on its own ('' = the checklist, 'all' = the whole
@@ -99,12 +112,12 @@
       const nx = miss.find(i => i.sec !== V.focus);
       return '<div class="vn-tp-card vn-tp-focus">'
         + '<div class="vn-tp-fbar"><button type="button" class="vn-tp-back" data-a="list">‹ Checklist</button>'
-        + '<div class="vn-tp-ft"><b>' + esc(SEC_NAME[V.focus] || 'Section') + '</b><small>' + esc(!mine.length ? 'Optional for the factory' : left.length ? 'Still needs: ' + left.map(i => i.label.toLowerCase()).join(', ') : 'Done') + '</small></div>'
-        + (nx ? '<button type="button" class="vn-tp-b" data-a="go" data-sec="' + esc(nx.sec) + '">Next: ' + esc(SEC_NAME[nx.sec] || nx.label) + '</button>' : '<button type="button" class="vn-tp-b" data-a="list">Done</button>')
+        + '<div class="vn-tp-ft"><b>' + esc(SEC_NAME_()[V.focus] || 'Section') + '</b><small>' + esc(!mine.length ? (goods() ? 'Optional' : 'Optional for the factory') : left.length ? 'Still needs: ' + left.map(i => i.label.toLowerCase()).join(', ') : 'Done') + '</small></div>'
+        + (nx ? '<button type="button" class="vn-tp-b" data-a="go" data-sec="' + esc(nx.sec) + '">Next: ' + esc(SEC_NAME_()[nx.sec] || nx.label) + '</button>' : '<button type="button" class="vn-tp-b" data-a="list">Done</button>')
         + '</div></div>';
     }
     const pctW = total ? Math.round(ok / total * 100) : 0;
-    const head = miss.length ? ok + ' of ' + total + ' ready for a factory' : 'Ready for a factory';
+    const head = miss.length ? ok + ' of ' + total + ' ' + READY()[0] : READY()[1];
     const first = miss[0];
     const pri = first
       ? '<button type="button" class="vn-pri" data-a="go" data-sec="' + esc(first.sec) + '">Next: ' + esc(first.label) + '</button>'
@@ -121,7 +134,7 @@
       return h + '<button type="button" class="vn-tp-back vn-tp-allbk" data-a="list">‹ Back to the checklist</button>';
     }
     h += '<div class="vn-tp-steps">';
-    STEPS.forEach((st, i) => {
+    STEPS_().forEach((st, i) => {
       const its = items.filter(x => st.secs.some(y => y[0] === x.sec));
       const left = its.filter(x => !x.ok).length;
       h += '<div class="vn-tp-step"><div class="vn-tp-sh"><span class="vn-tp-n' + (its.length && !left ? ' done' : '') + '">' + (its.length && !left ? '✓' : (i + 1)) + '</span>'
