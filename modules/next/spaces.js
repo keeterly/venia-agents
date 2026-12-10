@@ -26,6 +26,7 @@
     { id: 'set-connections', label: 'Connections' },
     { id: 'set-team', label: 'Team and access', sub: 'Who can open which modules' },
     { id: 'set-modules', label: 'Modules', sub: 'See what each module does' },
+    { id: 'set-products', label: 'What you make', sub: 'Clothing, or other products' },
     { id: 'set-security', label: 'Security', sub: 'Face ID, password and sign-in' },
     { id: 'set-data', label: 'Data and backup', sub: 'Versions, export and restore' },
     { id: 'set-about', label: 'About' },
@@ -82,6 +83,7 @@
     });
     return out;
   }
+  function makes(){ try { return window.veniaIsGoods && window.veniaIsGoods() ? 'Other products' : 'Clothing'; } catch(e){ return ''; } }
   function digestOn(){ try { return localStorage.getItem('venia-digest-optin') !== 'off'; } catch(e){ return true; } }
   function claudeN(){ const p = document.getElementById('vci-pill'); if (!p) return 0; const m = (p.textContent || '').match(/(\d+)/); return m ? +m[1] : 0; }
   function row(attrs, name, sub, right, cls){
@@ -105,6 +107,8 @@
       + row('data-voice="1"', 'Brand voice', 'What Enigma writes in', '')
       + '</div>'
       + '<div class="vn-sec">Workspace</div><div class="vn-list">'
+      // Build 762: what the brand makes (the classic Settings section of that name).
+      + (document.getElementById('set-products') ? row('data-sec="set-products"', 'What you make', 'Sets the product form, codes and checklist', esc(makes())) : '')
       + ['set-team', 'set-modules', 'set-security'].map(id => { const s = SECTIONS.find(x => x.id === id); return row('data-sec="' + id + '"', s.label, s.sub, ''); }).join('')
       + '</div>'
       + '<div class="vn-sec">Data</div><div class="vn-list">'
