@@ -7,7 +7,8 @@
      handler (and each write) is exactly the classic app's;
    - nothing is deleted from the page: classic parts it replaces are hidden
      with a class, so switching back restores them on the next load.
-   The module files beside it (today.js, sales.js, product.js) register
+   The module files beside it (today.js, sales.js, product.js, and from
+   Build 758 money, voice, sourcing, spaces) register
    their screens with VN.module(); this file is the shared frame. */
 (function(){
   'use strict';
@@ -19,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '756',
+    version: '758',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -54,9 +55,14 @@
     const sc = screen(key); if (!sc) return null;
     return key === 'plm' ? $(':scope > .topbar', sc) : $('.ag-topbar', sc);
   }
+  /* A title bar with no actions group of its own (Settings) gets one, so it
+     too has one title row with its "…" at the right (Build 758). */
   function actions(key){
     const tb = topbar(key); if (!tb) return null;
-    return key === 'plm' ? $('.topbar-right', tb) : $('.ag-actions', tb);
+    if (key === 'plm') return $('.topbar-right', tb);
+    let a = $(':scope > .ag-actions', tb) || $('.ag-actions', tb);
+    if (!a && VN.mods[key]) { a = $(':scope > .vn-acts', tb); if (!a) { a = document.createElement('div'); a.className = 'vn-acts'; tb.appendChild(a); } }
+    return a;
   }
   /* A view names the classic nav item it stands for by a piece of its onclick
      (or data-page / data-tab); tapping the view taps that item. */
@@ -189,6 +195,45 @@
     }).join('') + '</div>';
     $$('button', seg).forEach(b => b.addEventListener('click', () => go(key, views[+b.dataset.i])));
   }
+  /* ── the desktop top bar: at laptop widths the four Make modules fold into
+     one "Make" menu (CSS shows it below 1320px). Each item clicks the app's
+     own top-bar button, so routing is exactly the classic one. ────────── */
+  const MAKE = ['social', 'boards', 'patterncad', 'brainstorm'];
+  function paintMake(){
+    const nav = document.getElementById('cp-spaces'); if (!nav) return;
+    const first = $('.cp-space[data-space="social"]', nav) || $('.cp-space[data-space="boards"]', nav);
+    let b = $(':scope > .vn-make', nav);
+    if (!b) {
+      if (!first) return;
+      b = document.createElement('button'); b.type = 'button'; b.className = 'cp-space vn-make';
+      b.setAttribute('aria-haspopup', 'menu');
+      b.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if ($('.vn-menu')) { closeMenu(); return; }
+        const items = makeButtons().map(x => ({ label: label(x), on: x.classList.contains('active'), run: () => x.click() }));
+        if (items.length) openMenu(b, items);
+      });
+    }
+    if (first && b.nextElementSibling !== first) nav.insertBefore(b, first);
+    const on = makeButtons().find(x => x.classList.contains('active'));
+    const want = on ? label(on) : 'Make';
+    if (b.textContent !== want) b.textContent = want;
+    if (b.classList.contains('active') !== !!on) b.classList.toggle('active', !!on);
+  }
+  // The Make buttons a workspace has switched on (the html.no-… rules hide the
+  // rest; read that from the same switches the app uses).
+  function makeButtons(){
+    const nav = document.getElementById('cp-spaces'); if (!nav) return [];
+    const scr = { social: 'mk', boards: 'boards', patterncad: 'patterncad' };
+    return MAKE.map(sp => $('.cp-space[data-space="' + sp + '"]', nav)).filter(x => {
+      if (!x) return false;
+      const sp = x.dataset.space;
+      try { if (scr[sp] && typeof window.cpSpaceOff === 'function' && window.cpSpaceOff(scr[sp])) return false; } catch(e){}
+      try { const m = (window.VENIA_MODS || []).find(mm => mm.space === sp); if (m && typeof window.veniaModOn === 'function' && !window.veniaModOn(m.id)) return false; } catch(e){}
+      return true;
+    });
+  }
+
   let lastKey = null, queued = false;
   function paint(){
     queued = false;
@@ -196,6 +241,7 @@
     const scNow = cfg ? screen(key) : null;
     $$('.vn-active').forEach(e => { if (e !== scNow) e.classList.remove('vn-active'); });
     if (H.dataset.vnScreen !== key) H.dataset.vnScreen = key;
+    try { paintMake(); } catch(e){ console.warn('[VN] make', e); }
     if (key !== lastKey) {
       const was = lastKey; lastKey = key;
       if (cfg && typeof cfg.home === 'function' && was !== null) { try { cfg.home(); } catch(e){ console.warn('[VN] home', e); } }
@@ -294,18 +340,17 @@
     ],
     more: [ { label: 'Social settings', nav: "'mk-prefs'" } ]
   });
-  VN.module('set', {
-    title: 'Settings',
-    views: [
-      { label: 'Connections', nav: "'set-connections'" },
-      { label: 'Team', nav: "'set-team'" },
-      { label: 'Security', nav: "'set-security'" },
-      { label: 'Data', nav: "'set-data'" }
-    ],
-    more: [
-      { label: 'Modules', nav: "'set-modules'" },
-      { label: 'About', nav: "'set-about'" }
-    ]
+  /* Settings ('set') is configured in spaces.js (Build 758). */
+
+  /* ── more module files (Build 758) ───────────────────────────────────────
+     The loader in the app names only the first four files; the rest are
+     listed here so a new module file never needs a change to the app itself. */
+  ['money', 'voice', 'sourcing', 'spaces'].forEach(function(n){
+    if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=758';
+    l.setAttribute('data-vn-file', n); document.head.appendChild(l);
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=758'; sc.async = false;
+    sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
   /* ── boot ─────────────────────────────────────────────────────────────── */

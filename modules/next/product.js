@@ -8,7 +8,7 @@
    What it does:
    - Product reads as one screen: large title, Line · Styles · Production, one
      primary "+ Style", everything else in "…". The rail is hidden.
-   - Production carries its own small strip: Runs · POs · Timeline · Stock.
+   - Production carries its own small strip: Runs and POs · Timeline · Stock.
    - THE STYLE PANEL IS THE CONTAINER. When a style is open its panel has
      Overview · Tech pack · Materials · Fit · Cost. Overview is the specs, one
      stage, a "next step" line and one margin. The other tabs show the classic
@@ -28,7 +28,7 @@
     if (document.querySelector('link[data-vn-product], link[href*="/next/product.css"]')) return;
     const me = document.currentScript && document.currentScript.src;
     const l = document.createElement('link'); l.rel = 'stylesheet'; l.setAttribute('data-vn-product', '1');
-    l.href = me ? me.replace(/product\.js(\?.*)?$/, 'product.css$1') : '/modules/next/product.css?b=756';
+    l.href = me ? me.replace(/product\.js(\?.*)?$/, 'product.css$1') : '/modules/next/product.css?b=758';
     document.head.appendChild(l);
   })();
 
@@ -45,8 +45,17 @@
   const PROD_PAGES = ['production', 'timeline', 'articles', 'inventory'];
   const STYLE_PAGES = ['styles', 'techpack', 'bom', 'pom', 'samples', 'fitnotes', 'costs'];
   const invOn = () => { const n = document.querySelector('.sidebar .nav-inventory'); return !!(n && n.style.display !== 'none'); };
+  const onProd = () => PROD_PAGES.indexOf(curPage()) >= 0;
+  /* The range plan's own buttons (Retro, Saved retro, Set or Edit targets),
+     clicked where they are; the plan's head row itself is hidden. */
+  const rpBtn = re => $$('#dash-rangeplan .rp-head button').find(b => re.test(b.getAttribute('onclick') || '')) || null;
   const MORE = [
-    { label: 'Start a production run', go: () => call('rsPickStyle') },
+    { label: 'Edit season targets', when: () => curPage() === 'dashboard' && !!rpBtn(/^rpOpenModal/), go: () => { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); } },
+    { label: 'Season retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroOpen/), go: () => { const b = rpBtn(/^seasonRetroOpen/); if (b) b.click(); } },
+    { label: 'Saved retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroView/), go: () => { const b = rpBtn(/^seasonRetroView/); if (b) b.click(); } },
+    /* "+ Run" is the primary on Production; these are its other ways in. */
+    { label: 'New purchase order', when: onProd, go: () => call('poNewChoose') },
+    { label: 'Start a production run', when: () => !onProd(), go: () => call('rsPickStyle') },
     { label: 'Tech packs', go: () => goPage('techpack'), is: () => curPage() === 'techpack' },
     { label: 'Bill of materials', go: () => goPage('bom'), is: () => curPage() === 'bom' },
     { label: 'Measurements', go: () => goPage('pom'), is: () => curPage() === 'pom' },
@@ -96,9 +105,10 @@
     if (act) {
       if (!$(':scope > .vn-p-new', act)) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm vn-p-new'; b.textContent = '+ Style';
-        b.addEventListener('click', newStyle);
+        b.addEventListener('click', primaryRun);
         act.insertBefore(b, act.firstChild);
       }
+      primaryLabel($(':scope > .vn-p-new', act));
       $$(':scope > button:not(.vn-p-new):not(.vn-dots)', act).forEach(b => {
         if (!b.classList.contains('vn-p-off')) b.classList.add('vn-p-off');
         if (b.classList.contains('vn-hide')) b.classList.remove('vn-hide');
@@ -113,9 +123,10 @@
       if (add && !add.classList.contains('vn-p-off')) add.classList.add('vn-p-off');
       if (!$(':scope > .vn-p-mnew', mr)) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-pri vn-p-mnew'; b.textContent = '+ Style';
-        b.addEventListener('click', newStyle);
+        b.addEventListener('click', primaryRun);
         mr.appendChild(b);
       }
+      primaryLabel($(':scope > .vn-p-mnew', mr));
       if (!$(':scope > .vn-p-mdots', mr)) {
         const d = document.createElement('button'); d.type = 'button'; d.className = 'vn-dots vn-p-mdots'; d.textContent = '…';
         d.setAttribute('aria-label', 'More'); d.setAttribute('aria-haspopup', 'menu');
@@ -124,11 +135,279 @@
       }
     }
     paintSub(sc);
+    try { paintSeason(); } catch(e){ console.warn('[VN product] season', e); }
+    try { if (curPage() === 'dashboard') paintLine(); } catch(e){ console.warn('[VN product] line', e); }
+    try { if (curPage() === 'styles') paintStyles(); } catch(e){ console.warn('[VN product] styles', e); }
+    try { if (curPage() === 'production') paintProduction(); } catch(e){ console.warn('[VN product] production', e); }
     try { syncPanel(); } catch(e){ console.warn('[VN product] panel', e); }
   }
 
-  /* Production's own strip: Runs · POs · Timeline · Stock. */
-  let lastSub = 'runs';
+  /* One primary per view: "+ Style" on Line and Styles, "+ Run" on
+     Production (the same rsPickStyle as the page's "+ Produce"). */
+  function primaryRun(){ if (onProd()) call('rsPickStyle'); else newStyle(); }
+  function primaryLabel(b){
+    if (!b) return;
+    const t = onProd() ? '+ Run' : '+ Style';
+    if (b.textContent !== t) b.textContent = t;
+  }
+
+  /* ── the season, chosen once, in the title ─────────────────────────────
+     Line, Styles and Production each have a classic season control: the
+     range plan's select (RP_SEASON, not stored), the Styles season filter
+     and Plan production's select (PO_DEMAND_SEASON, not stored). The pill
+     shows the one for the view; picking a season sets each control the way
+     a tap on it would (value + change), so each classic handler runs. */
+  const lineSel = () => $('#dash-rangeplan .rp-head select');
+  const stSel = () => document.getElementById('styles-season-f');
+  const ppSel = () => $('#production-content select[onchange^="PO_DEMAND_SEASON"]');   // Plan production's season (not stored)
+  const seasonView = () => { const p = curPage(); return p === 'dashboard' ? 'line' : p === 'styles' ? 'styles' : p === 'production' ? 'prod' : ''; };
+  const viewSel = v => v === 'line' ? lineSel() : v === 'styles' ? stSel() : v === 'prod' ? ppSel() : null;
+  function seasonNow(){ const sel = viewSel(seasonView()); return sel ? sel.value : ''; }
+  function useSelect(sel, v){
+    if (!sel || sel.value === v || ![...sel.options].some(o => o.value === v)) return false;
+    sel.value = v;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }
+  function pickSeason(v){
+    if (v) { useSelect(lineSel(), v); useSelect(ppSel(), v); }
+    useSelect(stSel(), v);
+    VN.schedule(); setTimeout(VN.schedule, 150);
+  }
+  function seasonItems(){
+    const v = seasonView(), now = seasonNow();
+    const sel = viewSel(v);
+    const opts = sel ? [...sel.options].map(o => ({ v: o.value, l: o.value ? o.textContent.trim() : 'All seasons' })) : [];
+    return [{ head: 'Season' }].concat(opts.map(o => ({ label: o.l, on: o.v === now, run: () => pickSeason(o.v) })));
+  }
+  function openSeasonMenu(b){
+    if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; }
+    VN.menu(b, seasonItems());
+    // The frame's menu hangs from its anchor's right edge; this one sits under a
+    // title on the left, so it hangs from the left edge.
+    const m = $('.vn-menu'), r = b.getBoundingClientRect();
+    if (m) { m.style.right = 'auto'; m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - m.offsetWidth - 8)) + 'px'; }
+  }
+  function paintSeason(){
+    const v = seasonView();
+    const show = !!viewSel(v);
+    [[$('.main > .topbar'), '.vn-title'], [$('.mob-header .mob-header-left'), '.mob-page-title']].forEach(pair => {
+      const host = pair[0]; if (!host) return;
+      let b = $(':scope > .vn-pl-season', host);
+      if (!show) { if (b) b.remove(); return; }
+      if (!b) {
+        b = document.createElement('button'); b.type = 'button'; b.className = 'vn-pl-season'; b.setAttribute('aria-haspopup', 'menu');
+        b.addEventListener('click', ev => { ev.stopPropagation(); openSeasonMenu(b); });
+      }
+      const anchor = $(':scope > ' + pair[1], host);
+      if (anchor) { if (anchor.nextElementSibling !== b) anchor.insertAdjacentElement('afterend', b); }
+      else if (b.parentNode !== host) host.appendChild(b);
+      const t = seasonNow() || 'All seasons';
+      if (b.__t !== t) { b.__t = t; b.innerHTML = '<span>' + esc(t) + '</span><i aria-hidden="true"></i>'; b.setAttribute('aria-label', 'Season: ' + t + '. Change season'); }
+    });
+  }
+
+  /* ── Line: the season's plan, read top to bottom ────────────────────────
+     One row of three figures (each opens what it counts), what needs you,
+     the line by category, what changed, the palette. Read-only: the figures
+     come from the range plan's own reader (rpActuals) and the plan saved for
+     the season; every tap runs the classic link's handler. The classic range
+     plan and recent table stay in the page, hidden. */
+  const fmtK = n => '$' + (Math.abs(n) >= 1000 ? Math.round(n / 1000) + 'k' : Math.round(n));
+  const pct = (a, t) => t > 0 ? Math.max(0, Math.min(100, Math.round(a / t * 100))) : 0;
+  function lineData(){
+    const sel = lineSel(); const season = sel ? sel.value : '';
+    if (!season || typeof window.rpActuals !== 'function') return null;
+    const a = window.rpActuals(season);
+    const plan = ((ST().rangePlan || {})[season]) || null;
+    return { season, a, plan, p: plan || {} };
+  }
+  function lineSumHtml(d){
+    const a = d.a, p = d.p;
+    const mAct = a.avgMargin, mTgt = p.targetMargin || 0;
+    const mTone = mAct == null ? '' : mTgt ? (mAct >= mTgt ? 'good' : mAct < mTgt - 5 ? 'bad' : 'warn') : '';
+    const fig = (go, k, val, sub, bar, tone) => '<button type="button" class="vn-pl-fig" data-go="' + go + '"><span class="vn-pl-k">' + esc(k) + '</span>'
+      + '<b class="' + (tone || '') + '">' + val + '</b><span class="vn-pl-s">' + sub + '</span>'
+      + (bar != null ? '<span class="vn-pl-bar' + (tone === 'good' ? ' good' : '') + '"><span style="width:' + bar + '%"></span></span>' : '') + '</button>';
+    let h = '<div class="vn-pl-figs" role="group" aria-label="' + esc(d.season) + ' at a glance">'
+      + fig('styles', 'Styles', String(a.styles), p.total ? 'of ' + esc(p.total) + ' planned' : 'no target', p.total ? pct(a.styles, p.total) : null, p.total && a.styles >= p.total ? 'good' : '')
+      + fig('margin', 'Margin, landed', mAct == null ? '—' : Math.round(mAct) + '%', mTgt ? esc(mTgt) + '% target' : 'no target', mTgt && mAct != null ? pct(mAct, mTgt) : null, mTone)
+      + (a.booked == null ? '' : fig('sellin', 'Sell-in', fmtK(a.booked), p.sellIn ? 'of ' + fmtK(p.sellIn) + ' goal' : 'no goal', p.sellIn ? pct(a.booked, p.sellIn) : null, p.sellIn && a.booked >= p.sellIn ? 'good' : ''))
+      + '</div>';
+    if (!d.plan) h += '<button type="button" class="vn-pl-note" data-go="targets"><span>No targets for ' + esc(d.season) + ' yet. Set the styles per category, the margin and the sell-in goal to track the line against them.</span><em>Set targets</em></button>';
+    return h;
+  }
+  function lineRestHtml(d){
+    const a = d.a, p = d.p, season = d.season;
+    const cats = [...new Set([...Object.keys(p.cats || {}).filter(k => p.cats[k] > 0), ...Object.keys(a.cats || {})])];
+    let h = '';
+    if (cats.length) {
+      const overs = [];
+      h += '<div class="vn-pl-h">By category</div><div class="vn-list vn-pl-cats">' + cats.map(c => {
+        const t = (p.cats || {})[c] || 0, n = a.cats[c] || 0;
+        if (t && n > t) overs.push((n - t) + ' over in ' + c);
+        const tone = t && n > t ? 'warn' : t && n >= t ? 'good' : '';
+        return '<div class="vn-row vn-pl-cat"><span>' + esc(c) + '</span><span class="vn-rt ' + tone + '">' + n + (t ? ' of ' + t : '') + (t && n > t ? ', ' + (n - t) + ' over' : '') + '</span>'
+          + (t ? '<span class="vn-pl-bar' + (tone === 'good' ? ' good' : tone === 'warn' ? ' warn' : '') + '"><span style="width:' + pct(n, t) + '%"></span></span>' : '') + '</div>';
+      }).join('') + (overs.length ? '<button type="button" class="vn-row vn-pl-over" data-go="styles"><span>' + esc(overs.join(' · ')) + '. Pick what to cut</span><i>›</i></button>' : '') + '</div>';
+    }
+    // Recently changed: the same five the classic table lists.
+    const changedAt = s => Date.parse(s.updatedAt || '') || Date.parse(s.createdAt || '') || (parseInt(String(s.id || '').replace(/\D/g, ''), 10) || 0);
+    const pool = (ST().styles || []).filter(s => s && s.status !== 'archived' && String(s.season || '').trim() === season);
+    const recent = pool.slice().sort((x, y) => changedAt(y) - changedAt(x)).slice(0, 5);
+    h += '<div class="vn-pl-h"><span>Recently changed</span><button type="button" class="vn-pl-link" data-go="styles">See all</button></div>';
+    h += recent.length ? '<div class="vn-list vn-pl-recent">' + recent.map(s => {
+      let when = ''; try { when = s.updatedAt ? veniaDate(s.updatedAt) : ''; } catch(e){}
+      const ph = s.photoUrl ? '<img src="' + esc(s.photoUrl) + '" alt="" loading="lazy">' : '<span class="vn-pl-ph"></span>';
+      return '<button type="button" class="vn-row" data-id="' + esc(s.id) + '">' + ph + '<span class="vn-pl-nm"><b>' + esc(s.name || 'Untitled') + '</b><small>' + esc([s.category, STAGE_L[s.status] || s.status].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">' + esc(when) + '</span></button>';
+    }).join('') + '</div>' : '<div class="vn-pl-empty">No styles in ' + esc(season) + ' yet.</div>';
+    // Palette: every colourway across the season's styles.
+    const seen = {}, sw = [];
+    pool.forEach(s => (s.colorways || []).forEach(cw => {
+      if (!cw || !cw.name) return;
+      const k = (cw.hex || '') + '|' + String(cw.name).toLowerCase();
+      if (seen[k]) { seen[k].n++; return; }
+      seen[k] = { hex: cw.hex || '#ccc', name: cw.name, n: 1 }; sw.push(seen[k]);
+    }));
+    if (sw.length) h += '<div class="vn-pl-h">Palette</div><div class="vn-pl-pal">' + sw.map(x => '<span title="' + esc(x.name) + (x.n > 1 ? ' × ' + x.n : '') + '"><i style="background:' + esc(x.hex) + '"></i>' + esc(x.name) + '</span>').join('') + '</div>';
+    return h;
+  }
+  function lineGo(g){
+    if (g === 'styles') call('dashOpenSeasonStyles');
+    else if (g === 'margin') goPage('costs');
+    else if (g === 'sellin') { call('cpGoto', 'sl'); setTimeout(() => call('agNavSl', 'quotes'), 150); }
+    else if (g === 'targets') { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); }
+    VN.schedule();
+  }
+  function lineHost(cls, place){
+    const pg = document.getElementById('page-dashboard'); if (!pg) return null;
+    let el = $(':scope > .' + cls, pg);
+    if (!el) {
+      el = document.createElement('div'); el.className = cls;
+      el.addEventListener('click', ev => {
+        const t = ev.target.closest('[data-go], [data-id]'); if (!t || !el.contains(t)) return;
+        if (t.dataset.id) call('openDp', t.dataset.id); else lineGo(t.dataset.go);
+      });
+    }
+    const qa = document.getElementById('dash-quick-actions');
+    if (place === 'top') { if (qa && qa.previousElementSibling !== el) pg.insertBefore(el, qa); else if (!qa && pg.firstElementChild !== el) pg.insertBefore(el, pg.firstChild); }
+    else if (pg.lastElementChild !== el) pg.appendChild(el);
+    return el;
+  }
+  function paintLine(){
+    const d = lineData();
+    const top = lineHost('vn-pl-top', 'top'), rest = lineHost('vn-pl-rest', 'end');
+    if (!top || !rest) return;
+    const h1 = d ? lineSumHtml(d) : '', h2 = d ? lineRestHtml(d) : '';
+    if (top.__h !== h1) { top.__h = h1; top.innerHTML = h1; }
+    if (rest.__h !== h2) { rest.__h = h2; rest.innerHTML = h2; }
+    const pg = document.getElementById('page-dashboard');
+    if (pg && pg.classList.contains('vn-pl-on') !== !!d) pg.classList.toggle('vn-pl-on', !!d);
+  }
+
+  /* ── Styles: fewer columns, one place for view options ─────────────────
+     The table keeps every column; the next design shows the ones a line
+     review reads (photo, name, code, category, fabric, colourways, season,
+     stage, wholesale, retail) unless the founder has chosen otherwise in
+     Columns (their choice is the classic per-column setting and still wins).
+     The options sheet toggles each column with the classic stColToggle. */
+  const NEXT_OFF = ['flag', 'gender', 'sizes', 'baseSize', 'origin', 'cogs', 'wsMarginTarget', 'marginTarget', 'priority'];
+  let colsDone = false;
+  function nextColumns(){
+    if (colsDone) return;
+    let cols = null; try { cols = STYLE_COLS; } catch(e){ return; }
+    if (!Array.isArray(cols)) return;
+    colsDone = true;
+    cols.forEach(c => { if (NEXT_OFF.indexOf(c.key) >= 0 && !c.lock) c.def = false; });
+    if (curPage() === 'styles') call('renderStyles');
+  }
+  function paintStyles(){
+    nextColumns();
+    const f = document.getElementById('styles-filters'); if (!f) return;
+    let b = $(':scope > .vn-st-opt', f);
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.className = 'vn-st-opt';
+      b.addEventListener('click', openOptions);
+      f.appendChild(b);
+    }
+    const n = optionsOn();
+    const t = 'View' + (n ? ' · ' + n : '');
+    if (b.__t !== t) { b.__t = t; b.textContent = t; b.setAttribute('aria-label', n ? 'View options, ' + n + ' on' : 'View options'); }
+  }
+  function optionsOn(){
+    let n = 0;
+    const g = document.getElementById('styles-gender-f'); if (g && g.value) n++;
+    const x = document.getElementById('styles-fx'); if (x && x.value && x.value !== 'USD') n++;
+    if (ST().flagFilter) n++;
+    return n;
+  }
+  function chips(sel, allLabel){
+    if (!sel) return '';
+    return '<div class="vn-st-chips" data-sel="' + esc(sel.id) + '">' + [...sel.options].map(o => '<button type="button" data-v="' + esc(o.value) + '" class="' + (o.value === sel.value ? 'on' : '') + '">'
+      + esc(o.value ? o.textContent.trim() : allLabel) + '</button>').join('') + '</div>';
+  }
+  function optionsHtml(){
+    const g = document.getElementById('styles-gender-f'), x = document.getElementById('styles-fx');
+    const arch = document.getElementById('btn-archive-season');
+    const archOn = arch && arch.style.display !== 'none';
+    let h = '<div class="vn-sec">Gender</div>' + chips(g, 'All');
+    if (x && x.options.length > 1) h += '<div class="vn-sec">Show prices in</div>' + chips(x, 'USD') + '<div class="vn-st-note">Display only: every price stays stored in USD.</div>';
+    h += '<div class="vn-sec">Show</div><div class="vn-list"><label class="vn-row vn-st-tog"><span>Flagged styles only</span><input type="checkbox" data-act="flag"' + (ST().flagFilter ? ' checked' : '') + '></label></div>';
+    let cols = null; try { cols = STYLE_COLS; } catch(e){}
+    if (Array.isArray(cols) && !VN.isPhone()) {
+      h += '<div class="vn-sec">Columns</div><div class="vn-list vn-st-cols">' + cols.filter(c => !c.lock).map(c => {
+        let on = true; try { on = stColOn(c); } catch(e){}
+        const lbl = c.key === 'flag' ? 'Flag' : c.key === 'photo' ? 'Photo' : c.label;
+        return '<label class="vn-row vn-st-tog"><span>' + esc(lbl) + '</span><input type="checkbox" data-col="' + esc(c.key) + '"' + (on ? ' checked' : '') + '></label>';
+      }).join('') + '</div><button type="button" class="vn-st-link" data-act="cols-reset">Reset columns and widths</button>';
+    }
+    if (archOn) h += '<div class="vn-list vn-st-danger"><button type="button" class="vn-row" data-act="archive">' + esc((arch.textContent || 'Archive season').replace(/^[^A-Za-z]+/, '')) + '</button></div>';
+    return h;
+  }
+  function openOptions(){
+    const body = VN.sheet('View', optionsHtml());
+    const redraw = () => { const b = $('.vn-sheet-body'); if (b) b.innerHTML = optionsHtml(); paintStyles(); };
+    body.addEventListener('click', ev => {
+      const c = ev.target.closest('.vn-st-chips button');
+      if (c) { useSelect(document.getElementById(c.parentNode.dataset.sel), c.dataset.v); setTimeout(redraw, 60); return; }
+      const a = ev.target.closest('[data-act]');
+      if (!a || a.tagName === 'INPUT') return;
+      if (a.dataset.act === 'cols-reset') { call('stColReset'); setTimeout(redraw, 60); }
+      else if (a.dataset.act === 'archive') { VN.closeSheet(); const b = document.getElementById('btn-archive-season'); if (b) b.click(); }
+    });
+    body.addEventListener('change', ev => {
+      const i = ev.target; if (!i || i.tagName !== 'INPUT') return;
+      if (i.dataset.col) call('stColToggle', i.dataset.col, i.checked);   // = the Columns menu's checkbox
+      else if (i.dataset.act === 'flag') { const b = document.getElementById('btn-flag-filter'); if (b) b.click(); }
+      setTimeout(redraw, 60);
+    });
+  }
+
+  /* ── Production: one count, one "+ Run" ─────────────────────────────────
+     The four figure tiles step aside; one line under the list's heading says
+     how many are open, the units on order and what is owed, read from those
+     tiles. The section's "+ Produce" and "+ New PO" are the title's "+ Run"
+     and the "…" menu's "New purchase order". */
+  function paintProduction(){
+    const root = document.getElementById('production-content'); if (!root) return;
+    const vals = $$('.stats-row .stat-card', root).map(c => ({ l: ((($('.stat-label', c) || {}).textContent) || '').trim().toLowerCase(), v: ((($('.stat-val', c) || {}).textContent) || '').trim() }));
+    const get = re => (vals.find(x => re.test(x.l)) || {}).v || '';
+    const head = $$('.sec-head', root).find(h => /purchase orders/i.test(((($('.sec-title', h) || {}).textContent) || '')));
+    if (!head) return;
+    if (!head.classList.contains('vn-pp-head')) head.classList.add('vn-pp-head');
+    const open = get(/^open pos/), units = get(/^units on order/), owed = get(/^owed/);
+    const parts = [];
+    if (open) parts.push(open + ' open');
+    if (units && units !== '0') parts.push(units + ' units on order');
+    if (owed && !/^\$?0(\.0+)?$/.test(owed)) parts.push(owed + ' owed to factories');
+    const t = parts.join(' · ');
+    let c = head.nextElementSibling && head.nextElementSibling.classList.contains('vn-pp-count') ? head.nextElementSibling : null;
+    if (!t) { if (c) c.remove(); return; }
+    if (!c) { c = document.createElement('div'); c.className = 'vn-pp-count'; head.insertAdjacentElement('afterend', c); }
+    if (c.textContent !== t) c.textContent = t;
+  }
+
+  /* Production's own strip: Runs and POs · Timeline · Stock. */
   function paintSub(sc){
     if (!sc) return;
     const seg = $(':scope > .vn-seg', sc);
@@ -136,8 +415,7 @@
     const p = curPage();
     if (PROD_PAGES.indexOf(p) < 0 || !seg) { if (sub) sub.remove(); return; }
     const items = [
-      { k: 'runs', label: 'Runs', on: p === 'production' && lastSub !== 'pos', go: () => { lastSub = 'runs'; goPage('production'); setTimeout(() => { const c = $('#content'); if (c) c.scrollTop = 0; window.scrollTo(0, 0); }, 60); } },
-      { k: 'pos', label: 'POs', on: p === 'production' && lastSub === 'pos', go: () => { lastSub = 'pos'; if (curPage() !== 'production') goPage('production'); setTimeout(scrollToPOs, 160); } },
+      { k: 'runs', label: 'Runs and POs', on: p === 'production', go: () => { goPage('production'); setTimeout(() => { const c = $('#content'); if (c) c.scrollTop = 0; window.scrollTo(0, 0); }, 60); } },
       { k: 'timeline', label: 'Timeline', on: p === 'timeline', go: () => goPage('timeline') },
       { k: 'stock', label: 'Stock', on: p === 'articles', go: () => goPage('articles') }
     ];
@@ -149,11 +427,6 @@
     sub.__sig = sig;
     sub.innerHTML = items.map((i, n) => '<button type="button" role="tab" data-i="' + n + '" aria-selected="' + i.on + '" class="' + (i.on ? 'on' : '') + '">' + esc(i.label) + '</button>').join('');
     $$('button', sub).forEach(b => b.addEventListener('click', () => { items[+b.dataset.i].go(); sub.__sig = ''; VN.schedule(); setTimeout(VN.schedule, 200); }));
-  }
-  function scrollToPOs(){
-    const root = $('#production-content'); if (!root) return;
-    const h = $$('.sec-title, h2, h3, div', root).find(e => e.children.length < 3 && /^\s*purchase orders\s*$/i.test(e.textContent || ''));
-    if (h) h.scrollIntoView({ block: 'start' });
   }
 
   /* ── THE STYLE PANEL AS THE CONTAINER ─────────────────────────────────── */
@@ -428,9 +701,21 @@
     let rt = 0;
     window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { try { syncPanel(); } catch(e){} }, 120); });
   }
+  /* Pages that draw after the route settles (Production renders late) get a
+     repaint when their content is replaced; the repaint changes nothing
+     the second time, so this never loops. */
+  let pageMo = null;
+  function watchPages(){
+    if (pageMo) return;
+    const ids = ['production-content', 'dash-rangeplan', 'styles-check'];
+    const els = ids.map(i => document.getElementById(i)).filter(Boolean);
+    if (!els.length) return;
+    pageMo = new MutationObserver(() => VN.schedule());
+    els.forEach(el => pageMo.observe(el, { childList: true }));
+  }
   function boot(){
     if (!H.classList.contains('vn-on')) { setTimeout(boot, 200); return; }
-    wrapClose(); watchPanel();
+    wrapClose(); watchPanel(); watchPages();
     setTimeout(wrapClose, 1500);
     try { syncPanel(); } catch(e){}
   }
