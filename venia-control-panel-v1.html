@@ -1557,6 +1557,9 @@ html.no-brainstorm [data-needs-boards],
    'pattern-cad' is off for the brand, or this person holds neither it nor Product. */
 html.no-patterncad [data-space="patterncad"],
 html.no-settings  [data-space="settings"]{ display:none !important; }
+/* Build 763: Goods is off unless switched on, so its button shows only while
+   modules/goods/goods.js says it is on (html.goods-on). */
+html:not(.goods-on) [data-space="goods"]{ display:none !important; }
 .cp-gb-logo{
   font-family:'Archivo',Helvetica,Arial,sans-serif;
   font-size:16px;font-weight:600;letter-spacing:5px;text-transform:uppercase;
@@ -4412,16 +4415,20 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') !== '1') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=761';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=763';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=761'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=763'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
 })();
 </script>
+<!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
+     until a workspace switches Goods on in Settings > Modules. -->
+<link rel="stylesheet" href="/modules/goods/goods.css?b=763">
+<script src="/modules/goods/goods.js?b=763" defer></script>
 </head>
 <body>
 <script>
@@ -4579,7 +4586,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '761';
+  const BUILD = '763';
   const BUILD_DATE = '2026.12.10';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -5033,6 +5040,8 @@ window.VENIA_MODS = [
   { id:'today',      label:'Today',      grp:'',     space:'today',      screen:'cp',         go:"cpGoto('cp')" },
   { id:'sales',      label:'Sales',      grp:'Run',  space:'sales',      screen:'sl',         go:"cpGoto('sl')",          idle:'Buyers, quotes, orders' },
   { id:'product',    label:'Product',    grp:'Run',  space:'product',    screen:'plm',        go:"cpGoto('plm')",         idle:'The line' },
+  // Build 763: Goods, off unless a workspace switches it on (veniaModOn).
+  { id:'goods',      label:'Goods',      grp:'Run',  space:'goods',      screen:'gd',         go:'goodsOpen()',           idle:'Products, materials and batches' },
   { id:'sourcing',   label:'Sourcing',   grp:'Run',  space:'sourcing',   screen:'src',        go:'srcOpen()',             idle:'Materials and suppliers' },
   { id:'press',      label:'Press',      grp:'Run',  space:'press',      screen:'pr',         go:"cpGoto('pr')",          idle:'Pulls, pitches, coverage' },
   { id:'money',      label:'Money',      grp:'Run',  space:'money',      screen:'cmd',        go:'cmdGoMoney()',          idle:'Cash and P&L' },
@@ -5052,6 +5061,7 @@ window.veniaModOn = function(id){
   switch (id) {
     case 'sales': return en('sales');
     case 'product': return en('product');
+    case 'goods': return en('goods') && typeof window.goodsOpen === 'function';
     case 'sourcing': return en('product') && typeof window.srcOpen === 'function';
     case 'press': return part('press');
     case 'money': return en('money');
@@ -5910,6 +5920,8 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
               <b>Adding a module.</b> Modules are not switched on from this page. To add one,
               ask VENIA to switch it on for your brand; its screens and its tile on Today appear
               as soon as it is on. A module marked Off below is one your brand does not have yet.
+              The one exception is <b>Goods</b>, for products that are not clothing: switch it on
+              or off in its row below. Switching it off hides it and keeps everything in it.
             </div>
             <div id="modules-list"><div style="font-size:11px;color:var(--muted)">Loading…</div></div>
           </div>
@@ -8800,7 +8812,29 @@ const MODULES = {
     label: 'Settings', space: 'set', nav: false, core: true,
     owns: 'connections and preferences — Google, mail, and how things are sent',
     keys: ['googleClientId', 'googleApiKey', 'driveFolder', 'mailGmail', 'mailSendAs',
-           'pullCc', 'mailLastError', 'googleAccount'],
+           'pullCc', 'mailLastError', 'googleAccount',
+           // Build 763: which optional modules this workspace switched on itself
+           // from Settings > Modules ({goods:{on,at,by}}). Absent until someone
+           // taps a switch, so a workspace that never does keeps exactly the
+           // row it had. Kept here, not in the module's own row, because a row
+           // switched off is never written (see the push), so "off" has to
+           // live somewhere that is.
+           'moduleSwitches'],
+    ls: [],
+  },
+  // ── GOODS (Build 763): a second product module for businesses that don't
+  // make clothing (skincare, candles, ceramics, food). Product stays exactly
+  // as it is for apparel; Goods keeps ITS OWN records under its own keys and
+  // its own venia_module_data row ('goods'), and never reads or writes
+  // Product's keys. Off unless a workspace switches it on (moduleSwitches,
+  // above, or a venia_entitlements row); while off its row is never written.
+  // The screen is drawn by modules/goods/goods.js; nothing here runs for a
+  // workspace that has it off. None of these keys is in the STATE literal:
+  // they appear only once someone adds a Goods product.
+  goods: {
+    label: 'Goods', space: 'gd', nav: true,
+    owns: 'products that are not clothing: materials and cost, labels and batches',
+    keys: ['goodsItems', 'goodsBatches', 'goodsPrefs'],
     ls: [],
   },
   // ⚠️ NOT GRANTED TO ANYONE BUT THE FOUNDERS, on purpose.
@@ -9026,6 +9060,17 @@ const MODULE_MANIFEST = {
     // reaches it through VeniaHandoff, never directly.
     tables: ['venia_handoffs'], server: [], edge: ['team'], mcp: [],
   },
+  goods: {
+    // Build 763. Phase 2 hooks (not wired yet): Sales reads goods.items for
+    // the wholesale catalogue and quotes; Sourcing reads a batch's materials
+    // for "To buy". Both through VeniaOS.get(), with an empty fallback.
+    tier: 'addon', version: '0.1.0',
+    requires: ['core.brand', 'core.files', 'core.activity'],
+    uses: ['product.vendors'],
+    provides: ['goods.items', 'goods.batches'],
+    emits: [],
+    tables: [], server: [], edge: [], mcp: [],
+  },
   legacy: {
     // Retires once VENIA_CC_DB is split up; never offered to a subscriber.
     tier: 'core', version: '0.0.0',
@@ -9142,6 +9187,9 @@ const VENIA_OFFERS = {
   'money.snapshot':    { key: 'bizSnap',       list: false },
   // brainstorm
   'brainstorm.dump':   { key: 'dump',          list: true },
+  // goods (Build 763): for Sales and Sourcing in phase 2.
+  'goods.items':       { key: 'goodsItems',    list: true },
+  'goods.batches':     { key: 'goodsBatches',  list: true },
 };
 // WHICH BRAND THIS IS, AND WHICH MODULES IT HAS (Build 611).
 // VENIA is brand 'main' — the workspace id the cloud rows already carry.
@@ -9157,8 +9205,26 @@ function veniaModuleEntitled(id){
   const man = MODULE_MANIFEST[id];
   if (man && man.tier === 'core') return true;
   const e = window.VENIA_ENTITLED;
+  // Build 763: Goods is the one module that is OFF unless something says on:
+  // a venia_entitlements row ('goods' on) or the workspace's own switch in
+  // Settings > Modules. Every other module keeps "unknown means on".
+  // The workspace's own switch, once tapped, decides; before that, the row.
+  if (id === 'goods') {
+    if (e && e.goods === false) return false;
+    const sw = veniaGoodsSwitch();
+    return sw === null ? !!(e && e.goods === true) : sw;
+  }
   return !(e && e[id] === false);
 }
+// Build 763: the workspace's own Goods switch (Settings > Modules): true or
+// false once someone tapped it, null for a workspace that never did.
+function veniaGoodsSwitch(){
+  try {
+    const s = STATE.moduleSwitches, g = s && typeof s === 'object' ? s.goods : null;
+    return g && typeof g === 'object' && typeof g.on === 'boolean' ? g.on : null;
+  } catch(e){ return null; }
+}
+window.veniaGoodsSwitch = veniaGoodsSwitch;
 window.veniaModuleEntitled = veniaModuleEntitled;
 // GROWTH'S PARTS (Build 682). The growth module is one id and one data row,
 // shown as Press and Social (add-ons) and Brand (core). Press and Social each
@@ -19074,7 +19140,7 @@ function mobDrawerBuild() {
   const ic = function(k){ return typeof window.veniaModIcon === 'function' ? window.veniaModIcon(k) : ''; };
   const esc = function(t){ return String(t == null ? '' : t).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); };
   // Build 705: keys are the one module list's ids (VENIA_MODS).
-  const SCREEN_MOD = { cp:'today', plm:'product', src:'sourcing', sl:'sales', cmd:'money', pr:'press', mk:'social', br:'brand', set:'settings', boards:'boards', patterncad:'dr4ft' };
+  const SCREEN_MOD = { cp:'today', plm:'product', src:'sourcing', sl:'sales', cmd:'money', pr:'press', mk:'social', br:'brand', set:'settings', boards:'boards', patterncad:'dr4ft', gd:'goods' };
   const here = SCREEN_MOD[screen] || 'product';
   // A rail item's own words, without counts or arrows riding along.
   const words = function(el){
@@ -33207,7 +33273,7 @@ const ROUTE_KEY = 'venia_route_v1';
 // Spaces the app can actually restore into. An unknown value (an old build's
 // name, a hand-edited store) falls through to the default rather than leaving
 // the app on a screen that does not exist.
-const ROUTE_SPACES = ['cp','plm','pr','mk','sl','br','cmd','set', 'boards', 'patterncad', 'src'];
+const ROUTE_SPACES = ['cp','plm','pr','mk','sl','br','cmd','set', 'boards', 'patterncad', 'src', 'gd'];
 function routeSave(space, page) {
   // Outside parties and one-shot screens have no route to remember: a factory
   // share link, an agent portal, the Stripe return, a password recovery link.
@@ -33353,9 +33419,13 @@ function cpGoto(id) {
     const ds = document.getElementById('dump-sheet');
     if (ds && !window.__BRAINSTORM) { ds.remove(); if (typeof window.dumpBadge === 'function') window.dumpBadge(); }
   } catch(e){}
+  // Build 763: Goods' screen is built by modules/goods/goods.js the first time
+  // it is opened (it does not exist for a workspace that never turns it on).
+  if (id === 'gd') { try { if (typeof window.goodsEnsure === 'function') window.goodsEnsure(); } catch(e){} }
   document.querySelectorAll('.cp-screen').forEach(s => s.classList.remove('active'));
   const el = document.getElementById('cp-screen-' + id);
   if (el) el.classList.add('active');
+  if (id === 'gd') setTimeout(() => { if (typeof window.goodsRender === 'function') window.goodsRender(); }, 30);
   // The bar's chips are per-screen, and the bar is on screen while this runs.
   try { skBarPaint(); } catch(e){}
   if (id === 'cp')  setTimeout(() => { if (typeof cpRenderToday === 'function') cpRenderToday(); }, 30);
@@ -33392,6 +33462,7 @@ function cpGoto(id) {
     : (id === 'cmd') ? 'money'
     : (id === 'boards') ? 'boards'
     : (id === 'src') ? 'sourcing'
+    : (id === 'gd') ? 'goods'
     : (id === 'set') ? 'settings'
     : (id === 'cp') ? 'today' : null;
   document.querySelectorAll('.cp-space, .cp-gb-gear').forEach(b => b.classList.toggle('active', b.dataset.space === space));
@@ -35456,7 +35527,9 @@ function cmdInit() {
     // Build 664, for the phone menu: Growth's three spaces get their own.
     pr: '<path d="M4.4 10v4h3l6 4V6l-6 4h-3Z"/><path d="M16.8 9.2a4 4 0 0 1 0 5.6"/><path d="M19 7a7 7 0 0 1 0 10"/>',
     marketing: '<path d="M4.6 5.6h14.8v13.8H4.6Z"/><path d="M4.6 9.6h14.8"/><path d="M8.6 3.8v3.6"/><path d="M15.4 3.8v3.6"/><path d="M8 13h3"/><path d="M8 16h6"/>',
-    brand: '<circle cx="12" cy="12" r="7.6"/><path d="M12 4.4a7.6 7.6 0 0 1 0 15.2Z" fill="currentColor" stroke="none"/>'
+    brand: '<circle cx="12" cy="12" r="7.6"/><path d="M12 4.4a7.6 7.6 0 0 1 0 15.2Z" fill="currentColor" stroke="none"/>',
+    // Build 763: Goods, a jar with a label.
+    goods: '<path d="M8 3.8h8v2.6H8Z"/><path d="M7 6.4h10a1.4 1.4 0 0 1 1.4 1.4v10.8A1.6 1.6 0 0 1 16.8 20.2H7.2a1.6 1.6 0 0 1-1.6-1.6V7.8A1.4 1.4 0 0 1 7 6.4Z"/><path d="M8.6 11h6.8v4.6H8.6Z"/>'
   };
   // Build 682: the home tiles' Press and Social use the phone menu's icons.
   IC.press = IC.pr; IC.social = IC.marketing;
@@ -35472,7 +35545,9 @@ function cmdInit() {
   // Social (posts), the tiles they now open.
   const MOD_OF = { pull:'press', growth:'press', mk:'social', mkp:'social', sample:'product', tl:'product', cal:'product', gap:'product',
     fc:'product', gate:'product', rs:'product', buyer:'sales', 'buyers-more':'sales', owed:'sales', wholesale:'sales', unreachable:'sales',
-    quote:'sales', agleads:'sales', del:'sales', inv:'money', uncat:'money', nag:'settings' };
+    quote:'sales', agleads:'sales', del:'sales', inv:'money', uncat:'money', nag:'settings',
+    // Build 763: Goods' own rows (batches due), only ever made while it is on.
+    goods:'goods' };
   function modOf(i){
     const key = String(i && i.key || ''), k = key.split('|')[0];
     if (k === 'po') return /\|(exf|ms)/.test(key) ? 'product' : 'money';
@@ -36196,6 +36271,9 @@ function buildTodayFocus() {
         act: "cpGoto('sl');setTimeout(function(){try{slDeskOpen()}catch(e){}},200)" });
     }
   } catch(e){}
+  // 11c. Goods (Build 763): batches due within a week. Adds nothing while
+  //      Goods is off, so a workspace without it gets exactly the list it had.
+  try { if (typeof window.goodsTodayItems === 'function') window.goodsTodayItems(items); } catch(e){}
   // 12. What the founders put there themselves. Everything above is DERIVED —
   //     the app noticing a condition — which is why there was no way to add a
   //     task and no way to tick one off. These are the manual ones, and they
@@ -66749,10 +66827,13 @@ window.veniaModulesRender = async function(){
     var on = veniaModuleEntitled(id);
     var state = man.tier === 'core' ? 'Always on' : (on ? 'On' : 'Off');
     var extras = (man.tables || []).length + (man.server || []).length + (man.edge || []).length;
+    // Build 763: Goods is the one module a workspace switches on itself, here.
+    // The button calls goodsSetOn (modules/goods/goods.js), only on a tap.
+    var sw = (id === 'goods' && typeof window.goodsSwitchHtml === 'function') ? window.goodsSwitchHtml(on) : '';
     return '<tr>'
       + '<td style="padding:10px 12px 10px 0;font-size:12px;font-weight:600;white-space:nowrap">' + esc(m.label) + '</td>'
       + '<td style="padding:10px 12px 10px 0;font-size:11px;color:var(--muted);white-space:nowrap">' + esc(TIER[man.tier] || man.tier) + '</td>'
-      + '<td style="padding:10px 12px 10px 0;font-size:11px;white-space:nowrap;color:' + (on ? 'var(--ink)' : 'var(--muted)') + '">' + esc(state) + '</td>'
+      + '<td style="padding:10px 12px 10px 0;font-size:11px;white-space:nowrap;color:' + (on ? 'var(--ink)' : 'var(--muted)') + '">' + esc(state) + sw + '</td>'
       + '<td style="padding:10px 0;font-size:11px;color:var(--muted);line-height:1.5">' + esc(m.owns)
       + (extras ? ' <span style="opacity:.7">· ' + extras + (extras === 1 ? ' table or function' : ' tables and functions') + '</span>' : '') + '</td>'
       + '</tr>';

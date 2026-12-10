@@ -170,6 +170,7 @@
     today: 'What needs you today, from every module, in one list',
     sales: 'Keep track of the shops you sell to, your quotes and your orders',
     product: 'Keep every item you sell, what it costs and how it’s made',
+    goods: 'Products that aren’t clothing, like skincare, candles or ceramics: what goes in each one, what it costs, its label and its batches',
     sourcing: 'Track the materials you buy and the suppliers you buy them from',
     press: 'Lend samples to press, send pitches and keep your coverage together',
     money: 'See your cash, what comes in and goes out, and what you make',
@@ -194,8 +195,11 @@
       const inc = Object.keys(MOD_RIDES).filter(k => MOD_RIDES[k] === m.id).map(name);
       const what = MOD_WHAT[m.id] || m.idle || '';
       const st = !on ? 'Off' : hide ? 'On · hidden from your menu' : 'On';
-      const btn = on && VN.canHide && VN.canHide(m.id)
+      let btn = on && VN.canHide && VN.canHide(m.id)
         ? '<button type="button" class="vn-btn vn-mods-hide" data-hide="' + esc(m.id) + '" aria-pressed="' + hide + '">' + (hide ? 'Show in my menu' : 'Hide from my menu') + '</button>' : '';
+      // Build 763: Goods is switched on and off here (goodsSetOn, on a tap).
+      if (m.id === 'goods' && typeof window.goodsSetOn === 'function')
+        btn = '<button type="button" class="' + (on ? 'vn-btn' : 'vn-pri') + ' vn-mods-sw" data-goods="' + (on ? '0' : '1') + '">' + (on ? 'Turn off' : 'Turn on') + '</button>' + btn;
       return '<div class="vn-mods-card' + (on ? '' : ' off') + (hide ? ' hid' : '') + '">'
         + '<div class="vn-mods-hd"><span class="vn-mods-ic" aria-hidden="true">' + modIcon(m.id) + '</span>'
         + '<span class="vn-mods-n">' + esc(m.label) + '</span>'
@@ -207,7 +211,7 @@
         + '</div>';
     }).join('');
     return '<p class="vn-mods-intro">Each module adds a set of tools. Hide the ones you don’t use: they leave your menu on this device, and nothing in them is lost.</p>'
-      + (M.some(m => !modsOn(m.id)) ? '<p class="vn-mods-intro">A module marked Off isn’t part of your plan yet. To add one, ask VENIA to switch it on.</p>' : '')
+      + (M.some(m => m.id !== 'goods' && !modsOn(m.id)) ? '<p class="vn-mods-intro">A module marked Off isn’t part of your plan yet. To add one, ask VENIA to switch it on.</p>' : '')
       + '<div class="vn-mods-grid">' + cards + '</div>'
       + '<button type="button" class="vn-mods-tech" data-tech="1" aria-expanded="' + techOpen + '">'
       + '<span>Technical detail</span><span class="vn-chev" aria-hidden="true">' + (techOpen ? '⌃' : '›') + '</span></button>';
@@ -230,6 +234,7 @@
   function onModsClick(ev){
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.tech) { techOpen = !techOpen; paintModules(); return; }
+    if (b.dataset.goods && typeof window.goodsSetOn === 'function') { window.goodsSetOn(b.dataset.goods === '1'); paintModules(); return; }
     if (b.dataset.hide && VN.setHidden) { VN.setHidden(b.dataset.hide, !VN.isHidden(b.dataset.hide)); paintModules(); }
   }
   /* Open one Settings section from elsewhere (Today's setup list): the same

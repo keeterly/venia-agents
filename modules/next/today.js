@@ -279,14 +279,20 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     try { if (!bank && fn('shopifyConnected') && window.shopifyConnected()) bank = true; } catch(e){}
     let voice = n(S.brTone) > 0;
     try { const d = fn('veniaToneDoc') ? window.veniaToneDoc() : null; if (d && String(d.body || '').trim()) voice = true; } catch(e){}
+    // Build 763: with Goods on, "Add your first product" goes to Goods; the
+    // apparel step stays (as "style") only where Product is on as well.
+    const goodsOn = modOn('goods');
+    let goodsN = 0; try { goodsN = fn('goodsCount') ? +window.goodsCount() || 0 : n(S.goodsItems); } catch(e){}
     const steps = [
-      { id: 'product', mod: 'product', done: styles > 0, t: 'Add your first product', m: 'Anything you sell, from a mug to a serum' },
+      ...(goodsOn ? [{ id: 'goods', mod: 'goods', done: goodsN > 0, t: 'Add your first product', m: 'Anything you make or sell, from a balm to a candle' }] : []),
+      { id: 'product', mod: 'product', done: styles > 0, t: goodsOn ? 'Add your first clothing style' : 'Add your first product', m: goodsOn ? 'Styles, tech packs and sizes' : 'Anything you sell, from a mug to a serum' },
       { id: 'shop', mod: 'sales', done: buyers > 0, t: 'Add a shop you sell to', m: 'A store or stockist that buys from you' },
       { id: 'bank', mod: 'money', done: bank, t: 'Connect your bank or Shopify', m: 'So sales and cash fill in on their own' },
       { id: 'voice', mod: 'brand', done: voice, t: 'Write your brand voice', m: 'So every draft sounds like you' }
     ].filter(x => x.mod === 'brand' || x.id === 'bank' || modOn(x.mod));
     const core = steps.filter(x => x.id !== 'voice' && !x.done).length;
-    return { styles, steps: steps.filter(x => !x.done), core };
+    return goodsOn ? { styles, steps: steps.filter(x => !x.done), core, goodsFirst: goodsN === 0 }
+                   : { styles, steps: steps.filter(x => !x.done), core };
   }
   function setupHtml(su){
     return '<div class="vn-td-list vn-td-setup">' + su.steps.map(x => '<button type="button" class="vn-td-row" data-setup="' + esc(x.id) + '">'
@@ -298,6 +304,7 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
   function runSetup(id){
     const later = (f, ms) => setTimeout(() => { try { f(); } catch(e){ console.warn('[VN today] setup', e); } VN.schedule(); }, ms);
     if (id === 'product') { window.cpGoto('plm'); later(() => window.openStyleModal(), 200); }
+    else if (id === 'goods') { window.goodsOpen(); later(() => window.goodsNewProduct(), 250); }
     else if (id === 'shop') { window.cpGoto('sl'); later(() => { VN.clickNav('sl', "'buyers'"); window.slOpenBuyerModal(null); }, 350); }
     else if (id === 'bank') { if (VN.settingsOpen) VN.settingsOpen('set-connections'); else window.cpGoto('set'); }
     else if (id === 'voice') { const m = (window.VENIA_MODS || []).find(x => x.id === 'brand'); run(m ? m.go : "cpGoto('br')"); }
@@ -318,7 +325,7 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     let head;
     // A new workspace: setup steps in place of "All clear" (or, when the
     // list already has rows but nothing is in the line yet, under them).
-    const setupOn = su.core > 0 && su.steps.length > 0 && ((!count && !M.later.length) || !su.styles);
+    const setupOn = su.core > 0 && su.steps.length > 0 && ((!count && !M.later.length) || !su.styles || !!su.goodsFirst);
     if (!count && !M.later.length && setupOn) head = 'Set up your workspace. <span>' + su.steps.length + (su.steps.length === 1 ? ' step' : ' steps') + ', one tap each.</span>';
     else if (!count && !M.later.length) head = 'All clear: nothing on your list today.';
     else if (!count) head = 'Nothing urgent. <span>' + M.later.length + ' on your list when you have a minute.</span>';
