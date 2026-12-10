@@ -141,6 +141,12 @@
     try { if (curPage() === 'styles') paintStyles(); } catch(e){ console.warn('[VN product] styles', e); }
     try { if (curPage() === 'production') paintProduction(); } catch(e){ console.warn('[VN product] production', e); }
     try { syncPanel(); } catch(e){ console.warn('[VN product] panel', e); }
+    // Build 760: the Tech packs page wears the same checklist card as the
+    // panel's Tech pack tab (techpack.js); its own "Next" is the one primary
+    // there, so "+ Style" steps back on that page (Styles still has it).
+    try { if (VN.techpack && VN.techpack.page) VN.techpack.page(curPage() === 'techpack'); } catch(e){ console.warn('[VN product] techpack page', e); }
+    const tpPage = curPage() === 'techpack';
+    if (H.classList.contains('vn-p-tppage') !== tpPage) H.classList.toggle('vn-p-tppage', tpPage);
   }
 
   /* One primary per view: "+ Style" on Line and Styles, "+ Run" on
