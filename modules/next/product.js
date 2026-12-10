@@ -49,47 +49,62 @@
   /* The range plan's own buttons (Retro, Saved retro, Set or Edit targets),
      clicked where they are; the plan's head row itself is hidden. */
   const rpBtn = re => $$('#dash-rangeplan .rp-head button').find(b => re.test(b.getAttribute('onclick') || '')) || null;
+  /* Build 761: the "…" menu in three groups, plain words first. Every tool
+     is still here; each item still runs the same handler. grp names its
+     heading ('' = the Line's own season tools, listed first, no heading). */
+  const GROUPS = [['', ''], ['item', 'This product'], ['make', 'Making it'], ['out', 'Export and connections']];
   const MORE = [
-    { label: 'Edit season targets', when: () => curPage() === 'dashboard' && !!rpBtn(/^rpOpenModal/), go: () => { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); } },
-    { label: 'Season retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroOpen/), go: () => { const b = rpBtn(/^seasonRetroOpen/); if (b) b.click(); } },
-    { label: 'Saved retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroView/), go: () => { const b = rpBtn(/^seasonRetroView/); if (b) b.click(); } },
+    { grp: '', label: 'Edit season targets', when: () => curPage() === 'dashboard' && !!rpBtn(/^rpOpenModal/), go: () => { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); } },
+    { grp: '', label: 'Season retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroOpen/), go: () => { const b = rpBtn(/^seasonRetroOpen/); if (b) b.click(); } },
+    { grp: '', label: 'Saved retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroView/), go: () => { const b = rpBtn(/^seasonRetroView/); if (b) b.click(); } },
+    { grp: 'item', label: 'Spec sheet', go: () => goPage('techpack'), is: () => curPage() === 'techpack' },
+    { grp: 'item', label: 'Materials list', go: () => goPage('bom'), is: () => curPage() === 'bom' },
+    { grp: 'item', label: 'Measurements', go: () => goPage('pom'), is: () => curPage() === 'pom' },
+    { grp: 'item', label: 'Samples', go: () => goPage('samples'), is: () => curPage() === 'samples' },
+    { grp: 'item', label: 'Fit notes', go: () => goPage('fitnotes'), is: () => curPage() === 'fitnotes' },
+    { grp: 'item', label: 'Costs', go: () => goPage('costs'), is: () => curPage() === 'costs' },
     /* "+ Run" is the primary on Production; these are its other ways in. */
-    { label: 'New purchase order', when: onProd, go: () => call('poNewChoose') },
-    { label: 'Produce one style', when: () => onProd() && !!(VN.production && curPage() === 'production' && VN.production.primary()), go: () => call('rsPickStyle') },
-    { label: 'Start a production run', when: () => !onProd(), go: () => call('rsPickStyle') },
-    { label: 'Tech packs', go: () => goPage('techpack'), is: () => curPage() === 'techpack' },
-    { label: 'Bill of materials', go: () => goPage('bom'), is: () => curPage() === 'bom' },
-    { label: 'Measurements', go: () => goPage('pom'), is: () => curPage() === 'pom' },
-    { label: 'Samples', go: () => goPage('samples'), is: () => curPage() === 'samples' },
-    { label: 'Fit notes', go: () => goPage('fitnotes'), is: () => curPage() === 'fitnotes' },
-    { label: 'Cost sheets', go: () => goPage('costs'), is: () => curPage() === 'costs' },
-    /* Same onclick as the rail's "Line Sheets →" and "Sourcing →" items. */
-    { label: 'Line sheets (Sales)', go: () => { call('cpGoto', 'sl'); setTimeout(() => call('agNavSl', 'linesheets'), 150); } },
-    { label: 'Sourcing', go: () => call('srcOpen') },
-    { label: 'Export styles (CSV)', go: () => call('exportCSV') },
-    { label: 'Activity log', go: () => goPage('activity'), is: () => curPage() === 'activity' },
-    { label: 'Drive and integrations', go: () => goPage('gdrive'), is: () => curPage() === 'gdrive' },
-    { label: 'CLO3D', go: () => goPage('clo3d'), is: () => curPage() === 'clo3d' },
-    { label: 'Care label template', go: () => goPage('carelabel'), is: () => curPage() === 'carelabel' }
+    { grp: 'make', label: 'Start a production run', when: () => !onProd(), go: () => call('rsPickStyle') },
+    { grp: 'make', label: 'Produce one product', when: () => onProd() && !!(VN.production && curPage() === 'production' && VN.production.primary()), go: () => call('rsPickStyle') },
+    { grp: 'make', label: 'New purchase order', when: onProd, go: () => call('poNewChoose') },
+    /* Same onclick as the rail's "Sourcing →" and "Line Sheets →" items. */
+    { grp: 'make', label: 'Sourcing', go: () => call('srcOpen') },
+    { grp: 'make', label: 'Wholesale catalogue', go: () => { call('cpGoto', 'sl'); setTimeout(() => call('agNavSl', 'linesheets'), 150); } },
+    { grp: 'out', label: 'Export products (CSV)', go: () => call('exportCSV') },
+    { grp: 'out', label: 'Activity log', go: () => goPage('activity'), is: () => curPage() === 'activity' },
+    { grp: 'out', label: 'Drive and integrations', go: () => goPage('gdrive'), is: () => curPage() === 'gdrive' },
+    { grp: 'out', label: 'CLO3D', go: () => goPage('clo3d'), is: () => curPage() === 'clo3d' },
+    { grp: 'out', label: 'Care label template', go: () => goPage('carelabel'), is: () => curPage() === 'carelabel' }
   ];
+  /* The same list with its headings, in the frame's more format. */
+  const MORE_HEADED = [].concat(...GROUPS.map(g => {
+    const its = MORE.filter(v => v.grp === g[0]);
+    return g[1] ? [{ head: g[1], when: () => its.some(v => !v.when || v.when()) }].concat(its) : its;
+  }));
 
   VN.module('plm', {
     title: 'Product',
     views: [
       { label: 'Line', go: () => goPage('dashboard'), is: () => curPage() === 'dashboard' },
-      { label: 'Styles', go: () => goPage('styles'), is: () => STYLE_PAGES.indexOf(curPage()) >= 0 },
+      { label: 'Products', go: () => goPage('styles'), is: () => STYLE_PAGES.indexOf(curPage()) >= 0 },
       { label: 'Production', go: () => goPage('production'), is: () => PROD_PAGES.indexOf(curPage()) >= 0 }
     ],
-    more: MORE,
+    more: MORE_HEADED,
     primary: (act, btns) => btns.find(b => b.classList.contains('vn-p-new')) || null,
     after: paintScreen
   });
 
   /* ── the screen around the pages ──────────────────────────────────────── */
   function newStyle(){ call('openStyleModal'); }   // = handleAdd() on Line and Styles
+  const closeMenus = () => $$('.vn-menu').forEach(m => m.parentNode && m.parentNode.removeChild(m));
   function moreItems(){
     const items = [];
-    MORE.filter(v => !v.when || v.when()).forEach(v => items.push({ label: v.label, on: !!(v.is && v.is()), run: () => { v.go(); VN.schedule(); } }));
+    GROUPS.forEach(g => {
+      const its = MORE.filter(v => v.grp === g[0] && (!v.when || v.when()));
+      if (!its.length) return;
+      if (g[1]) items.push({ head: g[1] });
+      its.forEach(v => items.push({ label: v.label, on: !!(v.is && v.is()), run: () => { v.go(); VN.schedule(); } }));
+    });
     items.push('-');
     items.push({ label: 'Draft with Enigma', run: () => VN.askEnigma('') });
     items.push({ label: 'Back to the classic design', run: VN.classic });
@@ -105,11 +120,23 @@
     const act = $('.main > .topbar .topbar-right');
     if (act) {
       if (!$(':scope > .vn-p-new', act)) {
-        const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm vn-p-new'; b.textContent = '+ Style';
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm vn-p-new'; b.textContent = '+ Product';
         b.addEventListener('click', primaryRun);
         act.insertBefore(b, act.firstChild);
       }
       primaryLabel($(':scope > .vn-p-new', act));
+      // Build 761: the title's "…" opens the grouped menu (moreItems), the
+      // same one the phone header's "…" opens.
+      if (!act.__vnMore) {
+        act.__vnMore = true;
+        act.addEventListener('click', ev => {
+          const d = ev.target.closest && ev.target.closest('.vn-dots');
+          if (!d || !act.contains(d)) return;
+          ev.stopPropagation();
+          if ($('.vn-menu')) { closeMenus(); return; }
+          VN.menu(d, moreItems());
+        }, true);
+      }
       $$(':scope > button:not(.vn-p-new):not(.vn-dots)', act).forEach(b => {
         if (!b.classList.contains('vn-p-off')) b.classList.add('vn-p-off');
         if (b.classList.contains('vn-hide')) b.classList.remove('vn-hide');
@@ -123,7 +150,7 @@
       const add = $('#mob-add-btn', mr);
       if (add && !add.classList.contains('vn-p-off')) add.classList.add('vn-p-off');
       if (!$(':scope > .vn-p-mnew', mr)) {
-        const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-pri vn-p-mnew'; b.textContent = '+ Style';
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-pri vn-p-mnew'; b.textContent = '+ Product';
         b.addEventListener('click', primaryRun);
         mr.appendChild(b);
       }
@@ -139,6 +166,7 @@
     try { paintSeason(); } catch(e){ console.warn('[VN product] season', e); }
     try { if (curPage() === 'dashboard') paintLine(); } catch(e){ console.warn('[VN product] line', e); }
     try { if (curPage() === 'styles') paintStyles(); } catch(e){ console.warn('[VN product] styles', e); }
+    try { if (curPage() === 'dashboard' || curPage() === 'styles') paintFirst(curPage()); } catch(e){ console.warn('[VN product] first', e); }
     try { if (curPage() === 'production') paintProduction(); } catch(e){ console.warn('[VN product] production', e); }
     try { syncPanel(); } catch(e){ console.warn('[VN product] panel', e); }
     // Build 760: the Tech packs page wears the same checklist card as the
@@ -157,7 +185,7 @@
   function primaryRun(){ const pp = planPri(); if (pp) pp.run(); else if (onProd()) call('rsPickStyle'); else newStyle(); }
   function primaryLabel(b){
     if (!b) return;
-    const t = planPri() ? 'Plan production' : onProd() ? '+ Run' : '+ Style';
+    const t = planPri() ? 'Plan production' : onProd() ? '+ Run' : '+ Product';
     if (b.textContent !== t) b.textContent = t;
   }
 
@@ -240,11 +268,11 @@
       + '<b class="' + (tone || '') + '">' + val + '</b><span class="vn-pl-s">' + sub + '</span>'
       + (bar != null ? '<span class="vn-pl-bar' + (tone === 'good' ? ' good' : '') + '"><span style="width:' + bar + '%"></span></span>' : '') + '</button>';
     let h = '<div class="vn-pl-figs" role="group" aria-label="' + esc(d.season) + ' at a glance">'
-      + fig('styles', 'Styles', String(a.styles), p.total ? 'of ' + esc(p.total) + ' planned' : 'no target', p.total ? pct(a.styles, p.total) : null, p.total && a.styles >= p.total ? 'good' : '')
+      + fig('styles', 'Products', String(a.styles), p.total ? 'of ' + esc(p.total) + ' planned' : 'no target', p.total ? pct(a.styles, p.total) : null, p.total && a.styles >= p.total ? 'good' : '')
       + fig('margin', 'Margin, landed', mAct == null ? '—' : Math.round(mAct) + '%', mTgt ? esc(mTgt) + '% target' : 'no target', mTgt && mAct != null ? pct(mAct, mTgt) : null, mTone)
       + (a.booked == null ? '' : fig('sellin', 'Sell-in', fmtK(a.booked), p.sellIn ? 'of ' + fmtK(p.sellIn) + ' goal' : 'no goal', p.sellIn ? pct(a.booked, p.sellIn) : null, p.sellIn && a.booked >= p.sellIn ? 'good' : ''))
       + '</div>';
-    if (!d.plan) h += '<button type="button" class="vn-pl-note" data-go="targets"><span>No targets for ' + esc(d.season) + ' yet. Set the styles per category, the margin and the sell-in goal to track the line against them.</span><em>Set targets</em></button>';
+    if (!d.plan) h += '<button type="button" class="vn-pl-note" data-go="targets"><span>No targets for ' + esc(d.season) + ' yet. Set the products per category, the margin and the sell-in goal to track the line against them.</span><em>Set targets</em></button>';
     return h;
   }
   function lineRestHtml(d){
@@ -270,7 +298,7 @@
       let when = ''; try { when = s.updatedAt ? veniaDate(s.updatedAt) : ''; } catch(e){}
       const ph = s.photoUrl ? '<img src="' + esc(s.photoUrl) + '" alt="" loading="lazy">' : '<span class="vn-pl-ph"></span>';
       return '<button type="button" class="vn-row" data-id="' + esc(s.id) + '">' + ph + '<span class="vn-pl-nm"><b>' + esc(s.name || 'Untitled') + '</b><small>' + esc([s.category, STAGE_L[s.status] || s.status].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">' + esc(when) + '</span></button>';
-    }).join('') + '</div>' : '<div class="vn-pl-empty">No styles in ' + esc(season) + ' yet.</div>';
+    }).join('') + '</div>' : '<div class="vn-pl-empty">No products in ' + esc(season) + ' yet.</div>';
     // Palette: every colourway across the season's styles.
     const seen = {}, sw = [];
     pool.forEach(s => (s.colorways || []).forEach(cw => {
@@ -313,6 +341,38 @@
     if (rest.__h !== h2) { rest.__h = h2; rest.innerHTML = h2; }
     const pg = document.getElementById('page-dashboard');
     if (pg && pg.classList.contains('vn-pl-on') !== !!d) pg.classList.toggle('vn-pl-on', !!d);
+  }
+
+  /* ── No products yet (Build 761) ─────────────────────────────────────────
+     Line and Products show one card in place of an empty table: "Add your
+     first product", which is the title's "+ Product" (openStyleModal). The
+     classic page stays in the DOM, hidden by a class while the card shows;
+     Products keeps "Import a list" (the page's own Import line list). */
+  const noProducts = () => !(ST().styles || []).some(x => x);
+  function firstHtml(withImport){
+    return '<div class="vn-first"><div class="vn-first-h">Add your first product</div>'
+      + '<div class="vn-first-s">Everything you sell lives here: what it costs, what it is made of and how it is made.</div>'
+      + '<div class="vn-first-a"><button type="button" class="vn-pri" data-first="add">+ Add a product</button>'
+      + (withImport ? '<button type="button" class="vn-first-link" data-first="import">Import a list</button>' : '') + '</div></div>';
+  }
+  function paintFirst(p){
+    const pg = document.getElementById(p === 'dashboard' ? 'page-dashboard' : 'page-styles'); if (!pg) return;
+    const none = noProducts();
+    let el = $(':scope > .vn-first-wrap', pg);
+    if (!none) { if (el) el.remove(); if (pg.classList.contains('vn-p-none')) pg.classList.remove('vn-p-none'); return; }
+    const imp = p === 'styles' ? $('button[onclick^="llOpenImport"]', pg) : null;
+    if (!el) {
+      el = document.createElement('div'); el.className = 'vn-first-wrap';
+      el.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-first]'); if (!b) return;
+        if (b.dataset.first === 'add') newStyle();
+        else { const i = $('button[onclick^="llOpenImport"]', pg); if (i) i.click(); }
+      });
+    }
+    if (pg.firstElementChild !== el) pg.insertBefore(el, pg.firstChild);
+    const h = firstHtml(!!imp);
+    if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
+    if (!pg.classList.contains('vn-p-none')) pg.classList.add('vn-p-none');
   }
 
   /* ── Styles: fewer columns, one place for view options ─────────────────
@@ -362,7 +422,7 @@
     const archOn = arch && arch.style.display !== 'none';
     let h = '<div class="vn-sec">Gender</div>' + chips(g, 'All');
     if (x && x.options.length > 1) h += '<div class="vn-sec">Show prices in</div>' + chips(x, 'USD') + '<div class="vn-st-note">Display only: every price stays stored in USD.</div>';
-    h += '<div class="vn-sec">Show</div><div class="vn-list"><label class="vn-row vn-st-tog"><span>Flagged styles only</span><input type="checkbox" data-act="flag"' + (ST().flagFilter ? ' checked' : '') + '></label></div>';
+    h += '<div class="vn-sec">Show</div><div class="vn-list"><label class="vn-row vn-st-tog"><span>Flagged products only</span><input type="checkbox" data-act="flag"' + (ST().flagFilter ? ' checked' : '') + '></label></div>';
     let cols = null; try { cols = STYLE_COLS; } catch(e){}
     if (Array.isArray(cols) && !VN.isPhone()) {
       h += '<div class="vn-sec">Columns</div><div class="vn-list vn-st-cols">' + cols.filter(c => !c.lock).map(c => {
@@ -400,6 +460,15 @@
      and the "…" menu's "New purchase order". */
   function paintProduction(){
     const root = document.getElementById('production-content'); if (!root) return;
+    // Build 761: no purchase orders yet reads as one plain sentence; the
+    // classic capitals line stays in the page, hidden.
+    const emp = $(':scope > .empty', root);
+    let pe = $(':scope > .vn-pp-none', root);
+    if (emp) {
+      if (!emp.classList.contains('vn-p-off')) emp.classList.add('vn-p-off');
+      if (!pe) { pe = document.createElement('div'); pe.className = 'vn-pp-none'; pe.textContent = 'No production yet. Start one from an order or a product.'; }
+      if (emp.nextElementSibling !== pe) emp.insertAdjacentElement('afterend', pe);
+    } else if (pe) pe.remove();
     // Build 759: the season's plan in three steps (production.js).
     try { if (VN.production) VN.production.paint(root); } catch(e){ console.warn('[VN product] plan', e); }
     const vals = $$('.stats-row .stat-card', root).map(c => ({ l: ((($('.stat-label', c) || {}).textContent) || '').trim().toLowerCase(), v: ((($('.stat-val', c) || {}).textContent) || '').trim() }));
@@ -442,7 +511,7 @@
   }
 
   /* ── THE STYLE PANEL AS THE CONTAINER ─────────────────────────────────── */
-  const TABS = [['overview', 'Overview'], ['techpack', 'Tech pack'], ['materials', 'Materials'], ['fit', 'Fit'], ['cost', 'Cost']];
+  const TABS = [['overview', 'Overview'], ['techpack', 'Spec sheet'], ['materials', 'Materials'], ['fit', 'Fit'], ['cost', 'Cost']];
   const STAGES = ['concept', 'design', 'sms', 'development', 'production', 'active'];
   const STAGE_L = { concept: 'Concept', design: 'Design', sms: 'SMS', development: 'Development', production: 'Production', active: 'Active', sale: 'On sale', archived: 'Archived' };
   const dp = { tab: 'overview', sid: null, open: false };
@@ -596,7 +665,7 @@
   function showCost(s, pane, head){
     if (head) head.innerHTML = '';
     const el = lend('cost', pane);
-    if (!el) { if (head) head.innerHTML += '<div class="vn-dp-note">The cost sheet opens from Cost sheets in "…".</div>'; return; }
+    if (!el) { if (head) head.innerHTML += '<div class="vn-dp-note">The cost sheet opens from Costs in "…".</div>'; return; }
     const sel = $('#cs-style-sel', el);
     if (sel && ![...sel.options].some(o => o.value === s.id)) call('initCostSheetCalc');
     const p = P(), y = p ? p.scrollTop : 0;

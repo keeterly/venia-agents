@@ -95,6 +95,7 @@
     if (!host) {
       host = document.createElement('div'); host.className = 'vn-src-needs';
       host.addEventListener('click', ev => {
+        if (ev.target.closest('[data-act="add"]')) { call('openMatModal'); return; }
         const b = ev.target.closest('.vn-src-row'); if (!b || !last) return;
         const r = last[+b.dataset.i]; if (r) openFabric(r.m.id);
       });
@@ -104,7 +105,10 @@
     if (!d) { if (host.__h !== '') { host.__h = ''; host.innerHTML = ''; } pane.classList.remove('vn-src-on'); return; }
     last = d.rows;
     let h;
-    if (!d.rows.length) h = '<div class="vn-src-empty">No open production needs fabric yet. Once a style is on a production run or PO, and its BOM has a usage per unit, its fabric adds up here.</div>';
+    // Build 761: one plain line and one action (the Materials tab's own
+    // "+ Add material", openMatModal).
+    if (!d.rows.length) h = '<div class="vn-src-empty"><p>Add a material and the products that use it. What you need to buy adds up here.</p>'
+      + '<button type="button" class="vn-pri" data-act="add">+ Add material</button></div>';
     else h = headline(d.rows) + '<div class="vn-list vn-src-list">' + d.rows.map(rowHtml).join('') + '</div>' + notesHtml();
     if (host.__h !== h) { const open = !!$('.vn-src-how[open]', host); host.__h = h; host.innerHTML = h; if (open) { const dd = $('.vn-src-how', host); if (dd) dd.open = true; } }
     if (!pane.classList.contains('vn-src-on')) pane.classList.add('vn-src-on');
@@ -146,13 +150,13 @@
       const who = r.e.bookedLines.map(l => l.label + ' ' + l.units + 'u').filter((v, i, a) => a.indexOf(v) === i).join(', ');
       h += '<div class="vn-sec">Not on a run yet</div><div class="vn-src-note">Plan production still has ' + esc(who) + ' to plan, which would need about ' + esc(both(r.booked, u).main) + ' more. It isn\'t in To order.</div>';
     }
-    h += '<div class="vn-list vn-src-acts"><button type="button" class="vn-row" data-act="open">' + esc(!r.vendor && (r.noUnit || !(r.cost > 0)) ? 'Add ' + (r.noUnit && !(r.cost > 0) ? 'unit and price' : r.noUnit ? 'unit' : 'price') : 'Open fabric') + '<i class="vn-src-chev"></i></button></div>';
+    h += '<div class="vn-list vn-src-acts"><button type="button" class="vn-row" data-act="open">' + esc(!r.vendor && (r.noUnit || !(r.cost > 0)) ? 'Add ' + (r.noUnit && !(r.cost > 0) ? 'unit and price' : r.noUnit ? 'unit' : 'price') : 'Open material') + '<i class="vn-src-chev"></i></button></div>';
     return h;
   }
   function openFabric(id){
     const d = rows(); const r = d && d.rows.find(x => x.m.id === id); if (!r) return;
     // Same handlers as the classic row's two buttons.
-    const opts = r.vendor ? {} : { action: { label: 'Order fabric', run: () => { VN.closeSheet(); call('poOrderFabric', id); VN.schedule(); } } };
+    const opts = r.vendor ? {} : { action: { label: 'Order this material', run: () => { VN.closeSheet(); call('poOrderFabric', id); VN.schedule(); } } };
     const body = VN.sheet(r.m.name || 'Fabric', fabricHtml(r), opts);
     body.addEventListener('click', ev => {
       const a = ev.target.closest('[data-act="open"]'); if (!a) return;

@@ -75,6 +75,11 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
 .vn-td-mrow .vn-td-m{ white-space:nowrap; }
 .vn-td-bdg{ flex:none; min-width:22px; height:22px; border-radius:11px; background:#c8102e; color:#fff; font-size:12px;
   font-weight:600; display:inline-flex; align-items:center; justify-content:center; padding:0 7px; box-sizing:border-box; }
+/* first run and hidden modules (Build 761) */
+.vn-td-setup{ margin-top:14px; }
+.vn-td-gh + .vn-td-setup{ margin-top:0; }
+html.vn-on .vn-td-hidcol{ display:none !important; }
+.vn-td-moremods{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0 16px; margin-top:6px; }
 /* sheets */
 .vn-td-sh p{ margin:0 0 12px; font-size:15px; line-height:1.45; color:#222; }
 .vn-td-sh .vn-td-k{ font-size:13px; color:#6b6b6b; margin:0 0 6px; }
@@ -91,11 +96,11 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
 .vn-td-tds{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 20px; border-top:1px solid var(--border,#e6e6e6); }
 .vn-td-tds > span{ font-size:13px; color:var(--muted,#6b6b6b); margin-right:2px; }
 .vn-td-form input{ width:100%; box-sizing:border-box; border:1px solid #d6d6d6; border-radius:10px; padding:12px; font:16px inherit; font-family:inherit; }
-@media (max-width:1100px){ .vn-td-cols{ grid-template-columns:repeat(2, minmax(0,1fr)); } }
+@media (max-width:1100px){ .vn-td-cols, .vn-td-moremods{ grid-template-columns:repeat(2, minmax(0,1fr)); } }
 @media (max-width:680px){
   .vn-today{ padding:12px 16px var(--vn-bottom, 150px); }
   .vn-td-head{ font-size:17px; margin-top:20px; }
-  .vn-td-cols{ grid-template-columns:minmax(0,1fr); }
+  .vn-td-cols, .vn-td-moremods{ grid-template-columns:minmax(0,1fr); }
   .vn-td-row{ min-height:56px; }
   .vn-td-w{ display:none; }
   .vn-td-wm{ display:inline; }
@@ -228,31 +233,81 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
     const hot = Object.create(null), wait = Object.create(null);
     M.rows.forEach(r => { const t = r.hot ? hot : wait; t[r.mod] = (t[r.mod] || 0) + 1; });
     const setupN = M.setup.length;
+    const hid = hiddenMods();
+    const modRow = (m) => {
+      const h = hot[m.id] || 0, w = wait[m.id] || 0;
+      const ct = $$('#hm-mods .hm-mod').find(b => b.getAttribute('onclick') === m.go);
+      let st = ct ? (($('.hm-mod-s', ct) || {}).textContent || '').trim() : (m.idle || '');
+      if (h) st = h + ' need' + (h === 1 ? 's' : '') + ' you' + (w ? ', ' + w + ' more' : '');
+      else if (m.id === 'settings' && setupN) st = setupN + ' to set up';
+      else if (w) st = w + ' on your list';
+      else st = st.replace(/(\d+)\s+needs?\s+you/i, '$1 waiting');   // a module's own count, not a Today row
+      if (extra[m.id]) st = st ? st + ' · ' + extra[m.id] : extra[m.id];
+      return '<button type="button" class="vn-td-row vn-td-mrow" data-mod="' + esc(m.id) + '" aria-label="' + esc(m.label + ': ' + st) + '">'
+        + '<span class="vn-td-ic" aria-hidden="true">' + icon(m.id) + '</span>'
+        + '<span class="vn-td-b"><span class="vn-td-t">' + esc(m.label) + '</span><span class="vn-td-m">' + esc(st) + '</span></span>'
+        + (h ? '<span class="vn-td-bdg" aria-hidden="true">' + (h > 9 ? '9+' : h) + '</span>' : '')
+        + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
+    };
     const cols = (window.VENIA_MOD_GROUPS || ['Run', 'Make', 'Core']).map(g => {
       const ms = MODS().filter(m => m.grp === g && modOn(m.id));
       if (!ms.length) return '';
-      return '<div><div class="vn-td-gh">' + esc(g) + '</div><div class="vn-td-list">' + ms.map(m => {
-        const h = hot[m.id] || 0, w = wait[m.id] || 0;
-        const ct = $$('#hm-mods .hm-mod').find(b => b.getAttribute('onclick') === m.go);
-        let st = ct ? (($('.hm-mod-s', ct) || {}).textContent || '').trim() : (m.idle || '');
-        if (h) st = h + ' need' + (h === 1 ? 's' : '') + ' you' + (w ? ', ' + w + ' more' : '');
-        else if (m.id === 'settings' && setupN) st = setupN + ' to set up';
-        else if (w) st = w + ' on your list';
-        else st = st.replace(/(\d+)\s+needs?\s+you/i, '$1 waiting');   // a module's own count, not a Today row
-        if (extra[m.id]) st = st ? st + ' · ' + extra[m.id] : extra[m.id];
-        return '<button type="button" class="vn-td-row vn-td-mrow" data-mod="' + esc(m.id) + '" aria-label="' + esc(m.label + ': ' + st) + '">'
-          + '<span class="vn-td-ic" aria-hidden="true">' + icon(m.id) + '</span>'
-          + '<span class="vn-td-b"><span class="vn-td-t">' + esc(m.label) + '</span><span class="vn-td-m">' + esc(st) + '</span></span>'
-          + (h ? '<span class="vn-td-bdg" aria-hidden="true">' + (h > 9 ? '9+' : h) + '</span>' : '')
-          + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
-      }).join('') + '</div></div>';
+      // A group whose modules are all hidden from the menu steps aside too.
+      const all = ms.every(m => hid.indexOf(m.id) >= 0);
+      return '<div' + (all ? ' class="vn-td-hidcol"' : '') + '><div class="vn-td-gh">' + esc(g) + '</div><div class="vn-td-list">' + ms.map(modRow).join('') + '</div></div>';
     }).join('');
-    return '<div class="vn-td-cols">' + cols + '</div>';
+    // Hidden from the menu (Settings > Modules): still one tap away here.
+    const more = MODS().filter(m => hid.indexOf(m.id) >= 0 && modOn(m.id));
+    const moreHtml = more.length ? '<div class="vn-td-moremods"><div><div class="vn-td-gh">More modules<span>Hidden from your menu</span></div>'
+      + '<div class="vn-td-list">' + more.map(modRow).join('') + '</div></div></div>' : '';
+    return '<div class="vn-td-cols">' + cols + '</div>' + moreHtml;
+  }
+  /* ── first run (Build 761): a new workspace (no products, shops or bank
+     yet) gets "Set up your workspace" in place of "All clear". Each step is
+     one tap on the app's own button, and steps once done (its count above 0)
+     drop off. Counts are read from STATE and the app's own readers only. */
+  function hiddenMods(){ try { return VN.hidden ? VN.hidden() : []; } catch(e){ return []; } }
+  function setupState(){
+    const S = window.STATE || {};
+    const n = (a) => Array.isArray(a) ? a.filter(Boolean).length : 0;
+    let styles = 0;
+    try { styles = fn('veniaStyleCount') ? +window.veniaStyleCount() || 0 : n(S.styles); } catch(e){ styles = n(S.styles); }
+    if (!styles) styles = n(S.styles);
+    const buyers = n(S.slBuyers);
+    const fb = S.finBank || {};
+    let bank = (fb.accounts || []).filter(a => a && a.status !== 'disconnected').length > 0 || n(S.finTxns) > 0;
+    try { if (!bank && fn('shopifyConnected') && window.shopifyConnected()) bank = true; } catch(e){}
+    let voice = n(S.brTone) > 0;
+    try { const d = fn('veniaToneDoc') ? window.veniaToneDoc() : null; if (d && String(d.body || '').trim()) voice = true; } catch(e){}
+    const steps = [
+      { id: 'product', mod: 'product', done: styles > 0, t: 'Add your first product', m: 'Anything you sell, from a mug to a serum' },
+      { id: 'shop', mod: 'sales', done: buyers > 0, t: 'Add a shop you sell to', m: 'A store or stockist that buys from you' },
+      { id: 'bank', mod: 'money', done: bank, t: 'Connect your bank or Shopify', m: 'So sales and cash fill in on their own' },
+      { id: 'voice', mod: 'brand', done: voice, t: 'Write your brand voice', m: 'So every draft sounds like you' }
+    ].filter(x => x.mod === 'brand' || x.id === 'bank' || modOn(x.mod));
+    const core = steps.filter(x => x.id !== 'voice' && !x.done).length;
+    return { styles, steps: steps.filter(x => !x.done), core };
+  }
+  function setupHtml(su){
+    return '<div class="vn-td-list vn-td-setup">' + su.steps.map(x => '<button type="button" class="vn-td-row" data-setup="' + esc(x.id) + '">'
+      + '<span class="vn-td-ic" aria-hidden="true">' + icon(x.mod) + '</span>'
+      + '<span class="vn-td-b"><span class="vn-td-t">' + esc(x.t) + '</span><span class="vn-td-m">' + esc(x.m) + '</span></span>'
+      + '<span class="vn-td-chev" aria-hidden="true">›</span></button>').join('') + '</div>';
+  }
+  // Each step taps the app's own button or route, only on the person's tap.
+  function runSetup(id){
+    const later = (f, ms) => setTimeout(() => { try { f(); } catch(e){ console.warn('[VN today] setup', e); } VN.schedule(); }, ms);
+    if (id === 'product') { window.cpGoto('plm'); later(() => window.openStyleModal(), 200); }
+    else if (id === 'shop') { window.cpGoto('sl'); later(() => { VN.clickNav('sl', "'buyers'"); window.slOpenBuyerModal(null); }, 350); }
+    else if (id === 'bank') { if (VN.settingsOpen) VN.settingsOpen('set-connections'); else window.cpGoto('set'); }
+    else if (id === 'voice') { const m = (window.VENIA_MODS || []).find(x => x.id === 'brand'); run(m ? m.go : "cpGoto('br')"); }
+    VN.schedule();
   }
   function render(force){
     if (!ensure()) return;
+    const su = setupState();
     const sig = [window.__todayItems, claude(), txt('cpl-season'), txt('cpl-stat-orders'), txt('cpl-stat-quotes'), txt('cpl-stat-leads'),
-      (document.getElementById('hm-mods') || {}).__html, laterOpen, JSON.stringify(groupOpen)];
+      (document.getElementById('hm-mods') || {}).__html, laterOpen, JSON.stringify(groupOpen), JSON.stringify(su), hiddenMods().join(',')];
     if (!force && lastSig && root.firstChild && sig.every((v, n) => v === lastSig[n])) return;
     lastSig = sig;
     const M = model();
@@ -261,7 +316,11 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
     const put = (r) => { const id = 'r' + (n++); rowsById[id] = r; return rowHtml(r, id); };
     const cN = claude(), count = M.needs.length;
     let head;
-    if (!count && !M.later.length) head = 'All clear: nothing on your list today.';
+    // A new workspace: setup steps in place of "All clear" (or, when the
+    // list already has rows but nothing is in the line yet, under them).
+    const setupOn = su.core > 0 && su.steps.length > 0 && ((!count && !M.later.length) || !su.styles);
+    if (!count && !M.later.length && setupOn) head = 'Set up your workspace. <span>' + su.steps.length + (su.steps.length === 1 ? ' step' : ' steps') + ', one tap each.</span>';
+    else if (!count && !M.later.length) head = 'All clear: nothing on your list today.';
     else if (!count) head = 'Nothing urgent. <span>' + M.later.length + ' on your list when you have a minute.</span>';
     else head = count + (count === 1 ? ' thing needs you.' : ' things need you.');
     if (cN) head += ' <span>And ' + cN + ' change' + (cN === 1 ? '' : 's') + ' from Claude to look at.</span>';
@@ -282,7 +341,9 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
       + '<span class="vn-td-chev" aria-hidden="true">›</span></button></div>';
     list += groups(needs).map(g => '<div class="vn-td-gh">' + esc(LABEL(g.mod)) + (g.rows.length > 1 ? '<span>' + g.rows.length + '</span>' : '') + '</div>'
       + '<div class="vn-td-list">' + g.rows.map(put).join('') + '</div>').join('');
-    const season = txt('cpl-season');
+    if (setupOn) list += (count || M.later.length ? '<div class="vn-td-gh">Set up your workspace<span>' + su.steps.length + '</span></div>' : '') + setupHtml(su);
+    // No season line before there is a line to have one.
+    const season = su.styles ? txt('cpl-season') : '';
     let html = '<div class="vn-td-bar"><div class="vn-title">Today</div>'
       + '<button type="button" class="vn-pri" data-add="1">+ Add</button>'
       + '<button type="button" class="vn-dots" aria-label="More" aria-haspopup="menu">…</button></div>'
@@ -470,6 +531,7 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
     if (t.classList.contains('vn-dots')) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } openMenu(t); return; }
     if (t.dataset.add) { addSheet(); return; }
     if (t.dataset.claude) { const p = document.getElementById('vci-pill'); if (p) p.click(); else if (window.veniaClaudeInbox) window.veniaClaudeInbox.open(); return; }
+    if (t.dataset.setup) { runSetup(t.dataset.setup); return; }
     if (t.dataset.later) { laterOpen = !laterOpen; render(true); return; }
     if (t.dataset.group) { groupOpen[t.dataset.group] = !groupOpen[t.dataset.group]; render(true); return; }
     if (t.dataset.mod) {

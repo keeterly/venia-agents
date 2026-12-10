@@ -35,8 +35,12 @@
     { k: 'design',  n: 'Design',          secs: [['ov', 'Overview', 'Name, fabric, sizes, factory'], ['sk', 'Flats and callouts', 'Front and back sketches']] },
     { k: 'make',    n: 'Make',            secs: [['con', 'Construction', 'Seams, sewing operations, dye'], ['care', 'Care label and origin', 'Fibre, origin, care symbols']] },
     { k: 'fit',     n: 'Fit and pattern', secs: [['pom', 'Measurements', 'Base size and grading'], ['pat', 'Pattern card', 'Pieces, yield, pattern file']] },
-    { k: 'factory', n: 'Factory',         secs: [['bom', 'Bill of materials', 'Fabric, trims, usage'], ['cost', 'Sign-offs and sending', 'Approvals, notes, revisions']] }
+    { k: 'factory', n: 'Factory',         secs: [['bom', 'Materials list', 'Fabric, trims, how much each uses'], ['cost', 'Sign-offs and sending', 'Approvals, notes, revisions']] }
   ];
+  /* Build 761: the classic check names, in plain words (display only; the
+     checks themselves are the classic tpReadiness). */
+  const LBL = { 'Fabric on the BOM': 'Fabric on the materials list', 'Fabric yield per garment': 'Fabric used per item', 'Fiber content + origin': 'Fibre content and origin' };
+  const lbl = t => LBL[t] || String(t || '').replace(/\bBOM\b/g, 'materials list');
   const SEC_NAME = {}; STEPS.forEach(st => st.secs.forEach(x => { SEC_NAME[x[0]] = x[1]; }));
 
   /* View state for what is on screen only (not stored): which style, and
@@ -48,7 +52,11 @@
      slot, pane = the element that carries data-vn-tp for the CSS. */
   const C = { kind: '', host: null, pane: null };
 
-  function readiness(s){ try { return window.tpReadiness(s); } catch(e){ return { items: [], missing: 0 }; } }
+  function readiness(s){
+    let r; try { r = window.tpReadiness(s); } catch(e){ r = null; }
+    if (!r) return { items: [], missing: 0 };
+    return { missing: r.missing, items: (r.items || []).map(i => Object.assign({}, i, { label: lbl(i.label) })) };
+  }
   function revLine(s){
     let last = null, pend = [];
     try { last = window.tpIssueLast(s); } catch(e){}
@@ -62,15 +70,25 @@
   const issueBtn = () => { const t = tc(); return t ? $('.tpbar button[onclick^="tpIssue"]', t) : null; };
   const onPage = () => C.kind === 'page';
 
+  /* The page and the tab say "Spec sheet"; the fashion word stays as a hint. */
+  const EYE = '<div class="vn-tp-eye">Spec sheet <span>tech pack</span></div>';
+  /* No product picked (or none yet): one line, one action. */
+  function emptyHtml(){
+    const any = ((window.STATE || {}).styles || []).some(x => x && x.status !== 'archived');
+    return '<div class="vn-tp-card vn-tp-none">' + EYE
+      + '<div class="vn-tp-h">Pick a product to see its spec sheet</div>'
+      + '<div class="vn-tp-sub">' + (any ? 'Choose one above. Its materials, measurements and making notes are here.' : 'No products yet. Add one and its spec sheet starts here.') + '</div>'
+      + '<div class="vn-tp-acts">' + (any ? '<button type="button" class="vn-pri" data-a="pick">Pick a product</button>' : '<button type="button" class="vn-pri" data-a="add">Add your first product</button>') + '</div></div>';
+  }
   function cardHtml(s){
     const r = readiness(s), items = r.items || [];
     const total = items.length, ok = items.filter(i => i.ok).length, miss = items.filter(i => !i.ok);
     const mode = tpMode();
     // On the page the filter row has the one "…"; in the panel the card has it.
-    const dots = onPage() ? '' : '<button type="button" class="vn-dots vn-tp-dots" aria-label="More tech pack actions" aria-haspopup="menu" data-a="more">…</button>';
+    const dots = onPage() ? '' : '<button type="button" class="vn-dots vn-tp-dots" aria-label="More spec sheet actions" aria-haspopup="menu" data-a="more">…</button>';
     if (mode === 'print') {
       return '<div class="vn-tp-card vn-tp-print">'
-        + '<div class="vn-tp-top"><div><div class="vn-tp-h">Factory copy</div><div class="vn-tp-sub">What the factory sees. Costs, prices and internal notes are left out. ' + esc(revLine(s)) + '.</div></div></div>'
+        + '<div class="vn-tp-top"><div>' + EYE + '<div class="vn-tp-h">Factory copy</div><div class="vn-tp-sub">What the factory sees. Costs, prices and internal notes are left out. ' + esc(revLine(s)) + '.</div></div></div>'
         + '<div class="vn-tp-acts">' + (btn('tp-print-btn') ? '<button type="button" class="vn-pri" data-a="pdf">Download PDF</button>' : '')
         + (btn('tp-share-btn') ? '<button type="button" class="vn-tp-b" data-a="share">Share link</button>' : '')
         + (onPage() ? '' : '<button type="button" class="vn-tp-b" data-a="work">Back to editing</button>')
@@ -96,7 +114,7 @@
       ? (V.focus === 'all' ? '' : '<button type="button" class="vn-tp-b" data-a="all">Whole pack</button>')
       : '<button type="button" class="vn-tp-b" data-a="preview">Preview</button>';
     let h = '<div class="vn-tp-card">'
-      + '<div class="vn-tp-top"><div><div class="vn-tp-h">' + esc(head) + '</div><div class="vn-tp-sub">' + esc(revLine(s)) + '</div></div></div>'
+      + '<div class="vn-tp-top"><div>' + EYE + '<div class="vn-tp-h">' + esc(head) + '</div><div class="vn-tp-sub">' + esc(revLine(s)) + '</div></div></div>'
       + '<div class="vn-tp-bar' + (miss.length ? '' : ' good') + '"><span style="width:' + pctW + '%"></span></div>'
       + '<div class="vn-tp-acts">' + pri + second + dots + '</div></div>';
     if (V.focus === 'all') {
@@ -129,7 +147,7 @@
     if (btn('tp-import-btn')) items.push({ label: 'Import a pack (Sheet or PDF)', run: () => act('import') });
     if (mode === 'work' || !onPage()) items.push('-');
     if (mode === 'work') items.push(V.focus === 'all' ? { label: 'Back to the checklist', run: () => act('list') } : { label: 'Show the whole pack', run: () => act('all') });
-    if (!onPage()) items.push({ label: 'Readiness of every style', run: () => act('board') });
+    if (!onPage()) items.push({ label: 'Readiness of every product', run: () => act('board') });
     if (btn('tp-save-btn') && mode === 'work') items.push({ label: 'Save now', run: () => act('save') });
     return items;
   }
@@ -148,6 +166,8 @@
   }
 
   function act(a, sec){
+    if (a === 'pick') { const sel = document.getElementById('tp-style-select'); if (sel) { sel.focus(); try { sel.showPicker(); } catch(e){} } return; }
+    if (a === 'add') { call('openStyleModal'); return; }      // = "+ Product" (handleAdd on Styles)
     const s = styleById(V.sid); if (!s) return;
     if (a === 'go' && sec) {
       if (tpMode() !== 'work') { const w = btn('tp-mode-work'); if (w) w.click(); }
@@ -199,14 +219,15 @@
     if (onPage()) { paintTools(); const sid = tpStyleId(); if (sid && V.sid !== sid) { V.sid = sid; V.focus = ''; } }
     const s = styleById(V.sid);
     let el = $(':scope > .vn-tp', host);
-    if (!s || (onPage() && tpMode() === 'board')) { if (el) el.remove(); mark(); return; }
+    const none = !s && onPage() && tpMode() !== 'board';
+    if ((!s && !none) || (onPage() && tpMode() === 'board')) { if (el) el.remove(); mark(); return; }
     if (!el) {
       el = document.createElement('div'); el.className = 'vn-tp';
       el.addEventListener('click', onCardClick);
       host.appendChild(el);
     }
     mark();
-    const h = cardHtml(s);
+    const h = none ? emptyHtml() : cardHtml(s);
     if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
   }
 
@@ -264,9 +285,9 @@
     let tools = $(':scope > .vn-tp-tools', f);
     if (!tools) {
       tools = document.createElement('div'); tools.className = 'vn-tp-tools';
-      tools.innerHTML = '<div class="vn-seg-in vn-tp-seg" role="tablist" aria-label="Tech pack view">'
+      tools.innerHTML = '<div class="vn-seg-in vn-tp-seg" role="tablist" aria-label="Spec sheet view">'
         + MODES.map(m => '<button type="button" role="tab" data-m="' + m[0] + '">' + esc(m[1]) + '</button>').join('') + '</div>'
-        + '<button type="button" class="vn-dots vn-tp-pgdots" aria-label="More tech pack actions" aria-haspopup="menu">…</button>';
+        + '<button type="button" class="vn-dots vn-tp-pgdots" aria-label="More spec sheet actions" aria-haspopup="menu">…</button>';
       tools.addEventListener('click', ev => {
         const d = ev.target.closest('.vn-tp-pgdots');
         if (d) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(d, moreItems()); return; }
