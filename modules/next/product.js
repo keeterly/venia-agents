@@ -55,6 +55,7 @@
     { label: 'Saved retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroView/), go: () => { const b = rpBtn(/^seasonRetroView/); if (b) b.click(); } },
     /* "+ Run" is the primary on Production; these are its other ways in. */
     { label: 'New purchase order', when: onProd, go: () => call('poNewChoose') },
+    { label: 'Produce one style', when: () => onProd() && !!(VN.production && curPage() === 'production' && VN.production.primary()), go: () => call('rsPickStyle') },
     { label: 'Start a production run', when: () => !onProd(), go: () => call('rsPickStyle') },
     { label: 'Tech packs', go: () => goPage('techpack'), is: () => curPage() === 'techpack' },
     { label: 'Bill of materials', go: () => goPage('bom'), is: () => curPage() === 'bom' },
@@ -144,10 +145,13 @@
 
   /* One primary per view: "+ Style" on Line and Styles, "+ Run" on
      Production (the same rsPickStyle as the page's "+ Produce"). */
-  function primaryRun(){ if (onProd()) call('rsPickStyle'); else newStyle(); }
+  /* Build 759: on Production, "Plan production" while styles to make have
+     no run (the page's own Plan production button, ppOpen). */
+  const planPri = () => { try { return curPage() === 'production' && VN.production ? VN.production.primary() : null; } catch(e){ return null; } };
+  function primaryRun(){ const pp = planPri(); if (pp) pp.run(); else if (onProd()) call('rsPickStyle'); else newStyle(); }
   function primaryLabel(b){
     if (!b) return;
-    const t = onProd() ? '+ Run' : '+ Style';
+    const t = planPri() ? 'Plan production' : onProd() ? '+ Run' : '+ Style';
     if (b.textContent !== t) b.textContent = t;
   }
 
@@ -390,6 +394,8 @@
      and the "…" menu's "New purchase order". */
   function paintProduction(){
     const root = document.getElementById('production-content'); if (!root) return;
+    // Build 759: the season's plan in three steps (production.js).
+    try { if (VN.production) VN.production.paint(root); } catch(e){ console.warn('[VN product] plan', e); }
     const vals = $$('.stats-row .stat-card', root).map(c => ({ l: ((($('.stat-label', c) || {}).textContent) || '').trim().toLowerCase(), v: ((($('.stat-val', c) || {}).textContent) || '').trim() }));
     const get = re => (vals.find(x => re.test(x.l)) || {}).v || '';
     const head = $$('.sec-head', root).find(h => /purchase orders/i.test(((($('.sec-title', h) || {}).textContent) || '')));
@@ -540,7 +546,8 @@
     selectFor('tp-style-select', s.id);
     try { if (typeof TP_MODE !== 'undefined' && TP_MODE === 'board') call('setTpMode', 'work'); } catch(e){}
     call('renderTechPack', s.id);
-    paintTpTools(head);
+    // Build 759: the checklist card (techpack.js) when it is loaded.
+    if (VN.techpack) VN.techpack.paint(head, pane, s); else paintTpTools(head);
   }
   /* The tech pack page's own buttons (mode, save, PDF, share, import), one tap
      each: these click the page's buttons, so they run its handlers. */
