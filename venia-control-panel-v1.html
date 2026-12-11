@@ -4415,11 +4415,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') !== '1') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=766';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=768';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=766'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=768'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4427,8 +4427,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=766">
-<script src="/modules/goods/goods.js?b=766" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=768">
+<script src="/modules/goods/goods.js?b=768" defer></script>
 </head>
 <body>
 <script>
@@ -4586,7 +4586,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '766';
+  const BUILD = '768';
   const BUILD_DATE = '2026.12.10';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -9062,9 +9062,10 @@ const MODULE_MANIFEST = {
     tables: ['venia_handoffs'], server: [], edge: ['team'], mcp: [],
   },
   goods: {
-    // Build 763. Phase 2 hooks (not wired yet): Sales reads goods.items for
-    // the wholesale catalogue and quotes; Sourcing reads a batch's materials
-    // for "To buy". Both through VeniaOS.get(), with an empty fallback.
+    // Build 763. Phase 2 (Build 768): Sales' catalogue, line sheets and
+    // quotes, Sourcing's "To buy" and Money's P&L ask goods.js (goodsLink,
+    // goodsLineSheetHtml, goodsToBuyHtml, goodsMoneyHtml), each empty while
+    // Goods is off. Quote and order lines it adds carry source:'goods'.
     tier: 'addon', version: '0.1.0',
     requires: ['core.brand', 'core.files', 'core.activity'],
     uses: ['product.vendors'],
@@ -21024,8 +21025,11 @@ window.fnToggle = function(id, el){ FN_OPEN[id] = !!(el && el.open); };
 window.fnRender = function(){
   const box = document.getElementById('src-needs'); if (!box) return;
   const { rows, noLink } = fnRows();
+  // Build 768: what open Goods batches are short of, in their own units,
+  // above the fabric (modules/goods/goods.js; '' while Goods is off).
+  let gd = ''; try { gd = typeof window.goodsToBuyHtml === 'function' ? (window.goodsToBuyHtml() || '') : ''; } catch(e){ gd = ''; }
   if (!rows.length) {
-    box.innerHTML = '<div class="src-empty">No open production needs fabric yet. Once a style is on a production run or PO, and its BOM has a usage per unit, its fabric adds up here.</div>';
+    box.innerHTML = gd + '<div class="src-empty">No open production needs fabric yet. Once a style is on a production run or PO, and its BOM has a usage per unit, its fabric adds up here.</div>';
     return;
   }
   const ours = rows.filter(r => !r.vendor);
@@ -21088,7 +21092,7 @@ window.fnRender = function(){
   };
   const noLinkHtml = noLink.length ? '<p class="fn-how">BOM lines not linked to a fabric in Materials, so not counted: '
     + esc(Array.from(new Set(noLink.map(n => n.what + ' (' + String(n.lineType).toLowerCase() + ') on ' + n.who))).join('; ')) + '.</p>' : '';
-  box.innerHTML = sum + head + rows.map(row).join('') + noLinkHtml;
+  box.innerHTML = gd + sum + head + rows.map(row).join('') + noLinkHtml;
 };
 // Build 721: what buyers have booked this season. An order is the record once
 // a quote becomes one, so booked = wholesale orders (any status but draft and
@@ -52640,6 +52644,10 @@ function slLsBoardButtons(sheetId, cls){
     + (b ? `<button class="ag-btn ag-btn-ghost ${cls || 'ag-btn-sm'}" onclick="slOpenLinesheetBoard(${arg})" title="Open the board made from this sheet${b.title ? ': ' + slEsc(b.title) : ''}">Open board</button>` : '');
 }
 
+// Build 768: Goods products (modules/goods/goods.js) on the catalogue. Each
+// returns nothing while Goods is off, so a workspace without it is untouched.
+function slGoodsLsHtml(canEdit){ try { return typeof window.goodsLineSheetHtml === 'function' ? (window.goodsLineSheetHtml(canEdit) || '') : ''; } catch(e){ return ''; } }
+function slGoodsLsRows(withCost){ try { return (window.goodsLink && window.goodsLink.lsRows(withCost)) || []; } catch(e){ return []; } }
 function agBuildLineSheetsSection() {
   if (!STATE.slLinesheets) STATE.slLinesheets = [];
   const seasons = (typeof rpSeasons === 'function') ? rpSeasons() : [];
@@ -52715,6 +52723,7 @@ function agBuildLineSheetsSection() {
     </div>
     <div style="font-size:10px;color:var(--muted);margin-bottom:12px">${styles.length} style${styles.length===1?'':'s'} from PLM · wholesale USD${moqDefault?' · default MOQ '+slEsc(moqDefault):' · set a default MOQ in Sales → Settings'}</div>
     ${styleTable}
+    ${slGoodsLsHtml(canEdit)}
     ${snapList}
     ${slPromptCardsHTML('Agent prompts', [`<div class="ag-wf" onclick="agentSend('sl','Build a line sheet for a new European concept store. Focus on our strongest FW26 pieces — lead with the Hamlet Cloak. Include wholesale pricing, style descriptions in VENIA voice, available colors, MOQ, and delivery window.')"><div class="ag-wf-tag">BUILD</div><div class="ag-wf-title">EU Concept Store Sheet</div><div class="ag-wf-desc">Tailored for European concept store buyers.</div></div>`, `<div class="ag-wf" onclick="agentSend('sl','Build a capsule-only line sheet — our top 4 styles, styled as a tight edit. For boutiques with limited buy depth. VENIA voice, short style notes.')"><div class="ag-wf-tag">BUILD</div><div class="ag-wf-title">Capsule Buyer Sheet</div><div class="ag-wf-desc">4-style capsule for small-buy boutiques.</div></div>`, `<div class="ag-wf" onclick="agentSend('sl','Which FW26 styles should lead a line sheet for a Japanese concept store? What order, what angle, and how should each description differ from the standard line sheet notes?')"><div class="ag-wf-tag">ANALYZE</div><div class="ag-wf-title">Market-Specific Order</div><div class="ag-wf-desc">Optimize the style sequence for a specific market.</div></div>`, `<div class="ag-wf" onclick="agentSend('sl','Write style copy for each active FW26 piece — 2 sentences per style, VENIA voice, wholesale context. No fluff, no \"timeless\", no \"elevate\".')"><div class="ag-wf-tag">DRAFT</div><div class="ag-wf-title">Write Style Copy</div><div class="ag-wf-desc">2-sentence wholesale descriptions for each style.</div></div>`])}`;
 }
@@ -53954,7 +53963,8 @@ window.slLsOpen = function(){
 // WHAT IS ABOUT TO BE ON THE PAGE, said before the export rather than after.
 window.slLsCount = function(){
   const el = document.getElementById('sl-ls-count'); if (!el) return;
-  const n = slLsStyles().length;
+  const gN = slGoodsLsRows().length;
+  const n = slLsStyles().length + gN;
   const noPrice = SL_LS_OPT.wholesale === false && SL_LS_OPT.retail === false;
   const wsOff = SL_LS_OPT.wholesale === false && !noPrice;
   const cost = SL_LS_OPT.cogs === true;
@@ -53963,7 +53973,7 @@ window.slLsCount = function(){
   // than to read it off the page.
   const noCost = cost ? slLsStyles().filter(function(s){ return !(slRowCost(s).cost > 0); }).length : 0;
   el.innerHTML = n
-    ? `<b>${n}</b> style${n===1?'':'s'} in one table.`
+    ? `<b>${n}</b> style${n===1?'':'s'} in one table.` + (gN ? ` ${gN} of them ${gN===1?'is a Goods product':'are Goods products'}.` : '')
       + (noPrice ? `<br><span style="color:var(--red)">No prices on this sheet at all — it reads as a lookbook. The footer says "Prices on request".</span>` : '')
       + (wsOff ? `<br><span style="color:var(--muted)">Wholesale is off — the sheet carries the recommended retail and says wholesale is on request.</span>` : '')
       + (cost ? `<br><span style="color:var(--red)"><b>Cost of goods will be on this sheet.</b> It is marked INTERNAL on the page and in the file name. Do not send it to a buyer, a factory or press. The switch clears itself after this export.</span>` : '')
@@ -53983,7 +53993,7 @@ function slPrintLineSheet() {
     : (!o.wholesale && !o.retail ? 'Prices on request' : (o.wholesale ? 'Wholesale' : 'Retail'));
   o.name = seasonLabel;
   const wrote = slLinesheetPrintDoc(seasonLabel + ' Line Sheet — ' + what,
-    slLinesheetFoot('USD', delivery, '', o), slLsStyles().map(slLsRowForList), o);
+    slLinesheetFoot('USD', delivery, '', o), slLsStyles().map(slLsRowForList).concat(slGoodsLsRows(o.cogs)), o);
   // ONE TICK, ONE EXPORT. The cost switch clears itself the moment the document
   // is written, so the next sheet built is the buyer's, clean. A blocked pop-up
   // leaves it on — nothing left the building, so nothing has been spent.
@@ -54000,7 +54010,8 @@ function slPrintLineSheet() {
 window.slFreezeLinesheet = function(){
   if (!STATE.slLinesheets) STATE.slLinesheets = [];
   const styles = slLsStyles();
-  if (!styles.length){ showToast('Nothing to freeze — no styles in this view'); return; }
+  const gRows = slGoodsLsRows();
+  if (!styles.length && !gRows.length){ showToast('Nothing to freeze — no styles in this view'); return; }
   const season = (SL_LS_SEASON && SL_LS_SEASON !== 'all') ? SL_LS_SEASON : '';
   const ver = 1 + (STATE.slLinesheets||[]).filter(l => String(l.season||'') === season)
     .reduce((m,l) => Math.max(m, l.version||0), 0);
@@ -54014,12 +54025,12 @@ window.slFreezeLinesheet = function(){
     name: (season || 'Line sheet') + ' · v' + ver,
     currency: 'USD', frozenAt: now, updatedAt: now,
     delivery: cal.deliveryStart ? cal.deliveryStart + (cal.deliveryEnd ? ' → ' + cal.deliveryEnd : '') : '',
-    styles: styles.map(s => ({ styleId: s.id, ...slLsRowFrom(s) })),
+    styles: styles.map(s => ({ styleId: s.id, ...slLsRowFrom(s) })).concat(gRows),
   });
   save();
   try { logActivity('Line sheet frozen: ' + (season||'all seasons') + ' v' + ver); } catch(e){}
   agNavSl('linesheets');
-  showToast((season||'Line sheet') + ' v' + ver + ' frozen — ' + styles.length + ' styles locked');
+  showToast((season||'Line sheet') + ' v' + ver + ' frozen — ' + styles.length + ' styles' + (gRows.length ? ' and ' + gRows.length + ' Goods product' + (gRows.length === 1 ? '' : 's') : '') + ' locked');
 };
 window.slDeleteLinesheet = function(id){
   const l = (STATE.slLinesheets||[]).find(x => x.id === id); if (!l) return;
@@ -54044,6 +54055,12 @@ window.slLinesheetOrderForm = function(id){
   const empty = document.getElementById('sl-q-empty'); if (empty) empty.remove();
   let missing = 0;
   (snap.styles||[]).forEach(r => {
+    // Build 768: a Goods row comes back as a Goods line at its frozen price.
+    if (r && r.source === 'goods') {
+      if (window.goodsLink && window.goodsLink.find(r.goodsId)) slQuoteAddItem({ source: 'goods', goodsId: r.goodsId, ws: r.wholesale });
+      else missing++;
+      return;
+    }
     const live = (VeniaOS.get('core.catalog')||[]).find(s => s.id === r.styleId);
     if (!live || live.status === 'archived'){ missing++; return; }
     slQuoteAddItem({ styleId: r.styleId, ws: r.wholesale, color: '' });
@@ -54194,8 +54211,66 @@ window.slQuoteStylePick = function(el){
   try { slQuoteSeasonSync(); } catch (e) {}
   slQuoteRecalc();
 };
+// Build 768: a Goods product on a quote (modules/goods/goods.js). Its own
+// line: the product, its wholesale price and a quantity per size (50 ml,
+// 100 ml...) where a style has its size run. Saved on the same item shape,
+// tagged source:'goods' with goodsId; styleId stays empty.
+function slQuoteGoodsOn(){ try { return !!(window.goodsLink && window.goodsLink.on()); } catch(e){ return false; } }
+function slQuoteGoodsRowHTML(it) {
+  const G = window.goodsLink;
+  const cur = (G && G.find(it.goodsId)) || null;
+  const list = ((G && G.ready()) || []).slice();
+  if (cur && list.indexOf(cur) < 0) list.unshift(cur);
+  const opts = '<option value="">Pick a Goods product</option>' + list.map(g => '<option value="' + slEsc(g.id) + '"' + (cur && cur.id === g.id ? ' selected' : '') + '>'
+    + slEsc(G.label(g)) + (G.wholesale(g) ? ' ($' + G.wholesale(g) + ' ws)' : '') + '</option>').join('');
+  const vs = cur ? G.variants(cur) : [];
+  const runs = vs.length ? vs : ['Each'];
+  const vals = it.sizes || {};
+  return `<div class="sl-q-item sl-q-goods" data-styleid="" data-goods="${slEsc(it.goodsId||'')}">
+    <div class="sl-qi-top">
+      <select class="sl-qi-style sl-qi-goodsel" onchange="slQuoteGoodsPick(this)" aria-label="Goods product">${opts}</select>
+      <input type="hidden" class="sl-qi-styleid" value="">
+      <button type="button" class="sl-qi-del" title="Remove line" onclick="this.closest('.sl-q-item').remove();slQuoteRecalc()">✕</button>
+    </div>
+    <div class="sl-qi-mid">
+      <div class="sl-qi-field sl-qi-color-f"><span>Goods</span><div style="font-size:11px;padding:6px 0;color:var(--muted)">${slEsc(cur ? [cur.code, cur.category].filter(Boolean).join(' · ') : (it.goodsId ? 'Not in Goods any more' : 'From Goods'))}</div></div>
+      <label class="sl-qi-field sl-qi-ws-f"><span>WS unit</span><input class="sl-qi-ws" type="number" min="0" step="0.01" value="${it.ws!=null?it.ws:''}" placeholder="0.00" oninput="slQuoteRecalc()"></label>
+      <div class="sl-qi-linetotal"><span>Line</span><b>—</b></div>
+    </div>
+    <div class="sl-qi-sizes-wrap">
+      <span class="sl-qi-sizes-lbl">How many of each</span>
+      <div class="sl-qi-sizes">${runs.map(sz => slQuoteSzCell(sz, vals[sz])).join('')}</div>
+      <span class="sl-qi-units">0 units</span>
+    </div>
+    <label class="sl-qi-field sl-qi-note-f"><span>Note</span><input class="sl-qi-note" type="text"
+      value="${slEsc(it.note||'')}" placeholder="Anything the buyer should see against this line"></label>
+  </div>`;
+}
+window.slQuoteGoodsPick = function(sel){
+  const row = sel.closest('.sl-q-item'); if (!row) return;
+  const G = window.goodsLink, g = G && G.find(sel.value);
+  const changed = (row.dataset.goods || '') !== (g ? g.id : '');
+  row.dataset.goods = g ? g.id : '';
+  const prev = {};
+  row.querySelectorAll('.sl-qi-sz').forEach(i => { if (i.value) prev[i.dataset.size] = i.value; });
+  const note = (row.querySelector('.sl-qi-note') || {}).value || '';
+  let ws = changed ? 0 : (parseFloat((row.querySelector('.sl-qi-ws') || {}).value) || 0);
+  // Priced like a style: the wholesale is USD, converted at the season rate on
+  // a quote in another currency, and left empty if there is no rate.
+  if (g && !ws) {
+    const qcur = slQuoteCurrency(), usd = G.wholesale(g) || 0;
+    if (qcur === 'USD') ws = usd;
+    else if (fxRate(qcur) > 0 || fxEnsureRate(qcur)) ws = slFxFromUsd(usd, qcur) || 0;
+    else { ws = 0; try { showToast('No ' + qcur + ' rate yet — type this price yourself, or set the rate', 'warning'); } catch (e) {} }
+  }
+  const tmp = document.createElement('div');
+  tmp.innerHTML = slQuoteGoodsRowHTML({ source: 'goods', goodsId: g ? g.id : '', ws: ws || '', sizes: prev, note: note });
+  row.replaceWith(tmp.firstElementChild);
+  slQuoteRecalc();
+};
 function slQuoteItemRowHTML(it) {
   it = it || {};
+  if (it.source === 'goods') return slQuoteGoodsRowHTML(it);
   const style = it.styleId ? (VeniaOS.get('core.catalog')||[]).find(s => s.id === it.styleId) : null;
   const sizes = slQuoteSizesFor(style);
   const sizeVals = it.sizes || {};
@@ -54285,6 +54360,14 @@ window.slQuoteAddItem = function(it){
 };
 window.slQuoteReadItems = function(){
   return [...document.querySelectorAll('#sl-q-items .sl-q-item')].map(r => {
+    if (r.classList.contains('sl-q-goods')) {
+      const g = window.goodsLink && window.goodsLink.find(r.dataset.goods);
+      const gsz = {}; let gu = 0;
+      r.querySelectorAll('.sl-qi-sz').forEach(i => { const n = parseInt(i.value,10)||0; if (n>0){ gsz[i.dataset.size]=n; gu+=n; } });
+      const gnote = (r.querySelector('.sl-qi-note') || {}).value;
+      return { styleId: '', name: g ? [g.code, g.name].filter(Boolean).join(' ') : '', note: gnote ? String(gnote).trim() : '', color: '',
+        sizes: gsz, qty: gu, ws: parseFloat(r.querySelector('.sl-qi-ws').value) || 0, source: 'goods', goodsId: r.dataset.goods || '' };
+    }
     const hid = r.querySelector('.sl-qi-styleid');
     const sid = hid ? hid.value : (r.dataset.styleid || '');
     const st = (VeniaOS.get('core.catalog') || []).find(x => x && x.id === sid);
@@ -54453,7 +54536,7 @@ function slOpenQuoteModal(id, prefillBuyer) {
       <div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
           <div style="${lbl};margin:0">Line items — style · colorway · size run · ws unit</div>
-          <button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="slQuoteAddItem()">+ Add style</button>
+          ${slQuoteGoodsOn() ? `<span style="display:flex;gap:6px"><button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="slQuoteAddItem()">+ Add style</button><button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="slQuoteAddItem({source:'goods'})">+ Goods product</button></span>` : `<button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="slQuoteAddItem()">+ Add style</button>`}
         </div>
         <div id="sl-q-items">${items.map(slQuoteItemRowHTML).join('')}</div>
         ${items.length ? '' : '<div id="sl-q-empty" style="padding:14px;text-align:center;color:var(--muted);font-size:10.5px;border:1px dashed var(--border)">No styles yet — “+ Add style” to build the order, size by size.</div>'}
@@ -54851,6 +54934,9 @@ function slSizeRun(it){
   var sz = it && it.sizes;
   if (!sz || typeof sz !== 'object') return '';
   var order = ['XXS','XS','S','M','L','XL','XXL','OS','ONE SIZE','0','2','4','6','8','10','12','14'];
+  // Build 768: a Goods line's sizes (50 ml, 100 ml) print in the product's own order.
+  if (it.source === 'goods') { try { var gp = window.goodsLink && window.goodsLink.find(it.goodsId);
+    if (gp) order = window.goodsLink.variants(gp).map(function(v){ return String(v).toUpperCase(); }); } catch (e) {} }
   var keys = Object.keys(sz).filter(function(k){ return Number(sz[k]) > 0; });
   keys.sort(function(a, b){
     var ia = order.indexOf(String(a).toUpperCase()), ib = order.indexOf(String(b).toUpperCase());
@@ -54863,6 +54949,8 @@ function slSizeRun(it){
 // style RECORD id, so the photo, the code and the real name all come from the
 // one place they are maintained.
 function slDocStyle(it){
+  // Build 768: a Goods line reads its product from Goods.
+  if (it && it.source === 'goods') { try { return (window.goodsLink && window.goodsLink.docStyle(it.goodsId)) || null; } catch (e) { return null; } }
   var id = it && it.styleId;
   return (VeniaOS.get('core.catalog') || []).find(function (s) { return s && s.id === id; }) || null;
 }
@@ -55342,7 +55430,8 @@ window.slCreateOrderFromQuote = function(quoteId) {
     fxBase: q.fxBase || 'USD',
     fxRate: q.fxRate || 1,
     units: q.units || (q.items||[]).reduce((s,it)=>s+(it.qty||0),0),
-    items: (q.items||[]).map(it => ({ styleId: it.styleId, name: it.name, color: it.color||'', qty: it.qty, ws: it.ws, sizes: it.sizes || null, note: it.note || '' })),
+    items: (q.items||[]).map(it => Object.assign({ styleId: it.styleId, name: it.name, color: it.color||'', qty: it.qty, ws: it.ws, sizes: it.sizes || null, note: it.note || '' },
+      it.source === 'goods' ? { source: 'goods', goodsId: it.goodsId || '' } : {})),
     deliveryDate: q.shipStart || '',
     notes: 'From quote ' + q.id + (q.season ? ' · ' + q.season : ''),
     quoteId: q.id,
@@ -61237,7 +61326,7 @@ window.cmdRenderMoney = function() {
     <div style="font-size:10px;color:var(--muted);margin:6px 0 24px">Wholesale is counted on the order, DTC on units sold to date; both carry the landed cost of what moved. Sell-through compares units sold against units ordered from the factory — a season below 60% was bought too deep.</div>` : ''}
     <div class="ag-sec-head"><h2 class="ag-sec-title">Style profitability${d.hasSales ? '' : ' — needs Shopify'}</h2></div>
     ${d.rows.length ? `<div class="ag-list"><div class="ag-list-row ag-list-row-h"><div>Style</div><div>Units</div><div>Revenue</div><div>Gross profit</div></div>${styleRows}</div>`
-      : `<div style="padding:24px;text-align:center;color:var(--muted);font-size:11px">No per-style sales yet — this fills from live Shopify data.</div>`}`;
+      : `<div style="padding:24px;text-align:center;color:var(--muted);font-size:11px">No per-style sales yet — this fills from live Shopify data.</div>`}${(function(){ try { return typeof window.goodsMoneyHtml === 'function' ? (window.goodsMoneyHtml() || '') : ''; } catch(e){ return ''; } })()}`;
 };
 
 // ── CFO FINANCE SNAPSHOT — the volatile context the CFO agent reads every turn.
