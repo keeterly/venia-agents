@@ -3,6 +3,10 @@
 // way back. Nothing here reaches into the shell's code.
 export const inHost = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
 
+// The new design (Build 773): index.html sets class "vn" on <html> when VENIA
+// OS's switch is on. Only what is drawn changes; boards are kept the same way.
+export const vnLook = (() => { try { return document.documentElement.classList.contains('vn'); } catch (e) { return false; } })();
+
 export function tellHost(type, payload) {
   if (!inHost) return;
   try { window.parent.postMessage({ source: 'venia-module', module: 'brainstorm.boards', type, payload }, window.location.origin); } catch (e) {}

@@ -5,7 +5,7 @@ import {
   exportToBlob, viewportCoordsToSceneCoords, sceneCoordsToViewportCoords, newElementWith, FONT_FAMILY,
 } from '@excalidraw/excalidraw';
 import { store, uid, dataURLToBlob } from './store.js';
-import { inHost, tellHost, askHost } from './host.js';
+import { inHost, tellHost, askHost, vnLook } from './host.js';
 import { go, NewBoard, LEGACY_ID } from './App.jsx';
 import { NOTE_COLOURS, note, boardCard, paletteRow, frameAround, legacyCardElements, countItems, loadLibrary, saveLibrary } from './elements.js';
 import { arrange, selectionUnits } from './layout.js';
@@ -145,6 +145,13 @@ export default function Board({ boardId, commentId, find }) {
   const [fmt, setFmt] = useState(null);            // a note open for typing: { id, mode: 'plain' | 'rich' }
   const [fmtOn, setFmtOn] = useState({});          // which styles the cursor is in (styled notes)
   const [photoDraw, setPhotoDraw] = useState(null); // drawing on a photo: { id, colour, width }
+  const [vnMenu, setVnMenu] = useState(false);      // the new design's "…" menu on the top bar (Build 773)
+  useEffect(() => {
+    if (!vnMenu) return;
+    const k = (e) => { if (e.key === 'Escape') setVnMenu(false); };
+    window.addEventListener('keydown', k, true);
+    return () => window.removeEventListener('keydown', k, true);
+  }, [vnMenu]);
   const backRef = useRef(null);
   const doDeleteRef = useRef(() => {});
   const copyCardsRef = useRef(() => {});
@@ -154,7 +161,9 @@ export default function Board({ boardId, commentId, find }) {
   useLayoutEffect(() => {
     const b = selbarRef.current; if (!b || !b.parentElement) return;
     const W = b.parentElement.clientWidth, w = b.offsetWidth, c = parseFloat(b.style.left) || 0;
-    const fixed = Math.max(w / 2 + 8, Math.min(c, W - w / 2 - 8));
+    // the new design's tool column sits at the left on a computer: keep clear of it (Build 773)
+    const L = vnLook && window.innerWidth > 680 && wrapRef.current && wrapRef.current.querySelector('.edit-actions') ? 96 : 8;
+    const fixed = Math.max(w / 2 + L, Math.min(c, W - w / 2 - 8));
     if (Math.abs(fixed - c) > 0.5) b.style.left = fixed + 'px';
   });
   const [busy, setBusy] = useState('');
@@ -2153,7 +2162,7 @@ export default function Board({ boardId, commentId, find }) {
             <button className={'act closes draw-toggle' + (drawing ? ' on' : '')} onClick={() => setDrawing(d => !d)} title={drawing ? 'Hide the drawing tools' : 'Shapes, arrows, pen and text tools'}><Ico d="M4.6 19.4v-3.5L15.5 5a2 2 0 0 1 2.83 2.83L7.4 19.4H4.6Z M13.9 6.6l3.5 3.5" />{drawing ? 'Hide tools' : 'Draw'}</button>
           </div>
         )}
-        {store.canEdit && api && (
+        {store.canEdit && api && !vnLook && (
           <div className="actions phone-only">
             <button className="act" onClick={() => { setTools(false); fileInput.current.click(); }} aria-label="Add photos"><Ico d="M4 6h16v12H4z M4 15l4-4 4 4 3-3 5 5" /></button>
             <button className={'act' + (tools ? ' on' : '')} onClick={() => { setTools(t => !t); setPanel(null); }} aria-label={tools ? 'Close' : 'Add to the board'} aria-expanded={tools}>
@@ -2161,7 +2170,7 @@ export default function Board({ boardId, commentId, find }) {
             </button>
           </div>
         )}
-        {api && (
+        {api && !vnLook && (
           <div className="actions">
             <span className="divider" />
             <button className={'act' + (panel === 'slides' ? ' on' : '')} onClick={() => setPanel(panel === 'slides' ? null : 'slides')} title="Slides: present the board's sections, or save them as a PDF" aria-label="Slides and present"><Ico d="M3 4h18v12H3z M12 16v4 M8 20h8 M10 8l4 2-4 2z" />Present</button>
@@ -2179,6 +2188,47 @@ export default function Board({ boardId, commentId, find }) {
         )}
         <div className={'status' + (!busy && /^(Not saved|Couldn|An image didn|Someone else)/.test(status || '') ? ' err' : '')}
           onClick={() => { if (!busy && /^(Couldn|An image didn)/.test(status || '')) setStatus(''); }}>{busy || status || (live.on ? 'Live' : '')}</div>
+        {vnLook && api && (
+          // the new design (Build 773): comments, one main action, and "…" for the rest
+          <div className="vn-acts">
+            <button className={'vn-ico' + (panel === 'comments' ? ' on' : '')} onClick={() => setPanel(panel === 'comments' ? null : 'comments')} title="All comments on this board" aria-label="Comments">
+              <Ico d="M4 5h16v11H9l-5 4z" />{openCount ? <span className="count">{openCount}</span> : null}
+            </button>
+            {store.mode === 'cloud'
+              ? <button className={'vn-pri' + (panel === 'share' ? ' on' : '')} onClick={() => setPanel(panel === 'share' ? null : 'share')} title="Choose who can see or edit this board, or make a view-only link">Share</button>
+              : <button className={'vn-pri' + (panel === 'slides' ? ' on' : '')} onClick={() => setPanel(panel === 'slides' ? null : 'slides')} aria-label="Slides and present" title="Present the board's sections, or save them as a PDF">Present</button>}
+            <div className="pop-wrap">
+              <button className={'vn-dots' + (vnMenu ? ' on' : '')} onClick={() => setVnMenu(m => !m)} aria-label="More" title="More" aria-expanded={vnMenu}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
+              </button>
+              {vnMenu && <>
+                <div className="vn-scrim" onClick={() => setVnMenu(false)} />
+                <div className="vn-menu" role="menu" onClick={() => setVnMenu(false)}>
+                  {store.mode === 'cloud' && <button onClick={() => setPanel('slides')}><Ico d="M3 4h18v12H3z M12 16v4 M8 20h8 M10 8l4 2-4 2z" />Present</button>}
+                  <button onClick={() => { setAdding(true); setOpenId(null); }}><Ico d="M4 5h16v11H9l-5 4z" />Add a comment</button>
+                  <button onClick={() => setFinding(true)}><Ico d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M16 16l5 5" />Find on this board</button>
+                  <span className="vn-menu-sep" />
+                  <button onClick={() => { saveImage(api, meta && meta.title).catch(() => setStatus('Couldn\u2019t make the image')); }}><Ico d="M4 5h16v14H4z M4 15l5-5 4 4 3-3 4 4 M15 9h.01" />Save as image</button>
+                  <button onClick={() => { printBoard(api, meta && meta.title).catch(() => setStatus('Couldn\u2019t make the PDF')); }}><Ico d="M7 8V3h10v5 M7 17H4V8h16v9h-3 M7 14h10v7H7z" />Print or save as PDF</button>
+                  <button onClick={() => { printDeck(api, meta && meta.title).then(ok => { if (!ok) setStatus('Add a slide first: open Present, then Add a slide'); }).catch(() => setStatus('Couldn\u2019t make the PDF')); }}><Ico d="M7 8V3h10v5 M7 17H4V8h16v9h-3 M7 14h10v7H7z" />Save slides as PDF</button>
+                  <span className="vn-menu-sep" />
+                  <button className="vn-menu-keys" onClick={() => { try { api.updateScene({ appState: { openDialog: { name: 'help' } } }); } catch (e) {} }}><Ico d="M3 7h18v11H3z M7 11h.01 M11 11h.01 M15 11h.01 M8 15h8" />Keyboard shortcuts</button>
+                  <button onClick={() => { save(); go('/'); }}><Ico d="M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z" />All boards</button>
+                </div>
+              </>}
+            </div>
+          </div>
+        )}
+        {vnLook && store.canEdit && api && (
+          // phones in the new design: what you reach for most, at the bottom where a thumb is (Build 773)
+          <div className="vn-dock" onPointerDown={e => e.stopPropagation()}>
+            <button className="vn-dock-undo" onClick={() => { const b = wrapRef.current && wrapRef.current.querySelector('.excalidraw .undo-button-container button, .excalidraw button[aria-label="Undo"]'); if (b) b.click(); }} aria-label="Undo" title="Undo"><Ico d="M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></button>
+            <button onClick={() => { setTools(false); addNote(); }} title="Add a note and start typing"><Ico d="M5 4h14v11l-5 5H5z M14 20v-5h5" />Note</button>
+            <button onClick={() => { setTools(false); fileInput.current.click(); }} title="Add photos"><Ico d="M4 6h16v12H4z M4 15l4-4 4 4 3-3 5 5" />Photos</button>
+            <button className={drawing ? 'on' : ''} onClick={() => { setTools(false); setDrawing(d => !d); }} title={drawing ? 'Hide the drawing tools' : 'Shapes, arrows, pen and text tools'}><Ico d="M4.6 19.4v-3.5L15.5 5a2 2 0 0 1 2.83 2.83L7.4 19.4H4.6Z M13.9 6.6l3.5 3.5" />{drawing ? 'Done' : 'Draw'}</button>
+            <button className={tools ? 'on' : ''} onClick={() => { setTools(t => !t); setPanel(null); }} aria-expanded={tools} aria-label={tools ? 'Close' : 'Add to the board'}><Ico d={tools ? 'M6 6l12 12 M18 6L6 18' : 'M12 5v14 M5 12h14'} />{tools ? 'Close' : 'More'}</button>
+          </div>
+        )}
       </header>
       {meta && meta.trashed_at && (
         <div className="note-bar warn">This board is in Trash. <button className="link" onClick={async () => {
