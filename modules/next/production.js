@@ -127,7 +127,7 @@
       // Build 772: runs whose product is no longer on file fold into one row
       // (each still opens its run page once the row is open).
       const gone = all.filter(x => !x.s), list = all.filter(x => x.s);
-      h += '<div class="vn-sec vn-pp-sec ' + st + '">' + esc(ST_L[st]) + ' · ' + all.length + '</div><div class="vn-list">';
+      h += secH(ST_L[st], all.length, st) + '<div class="vn-list">';
       list.forEach(x => { h += runRow(x, st); });
       if (gone.length) {
         h += '<button type="button" class="vn-row vn-pp-allrow vn-pp-gone" data-a="gone"><span class="vn-pp-sn"><b>' + gone.length + ' run' + (gone.length === 1 ? '' : 's') + ' for products no longer in the line</b>'
@@ -204,7 +204,12 @@
      The season is the title's pill (the page's own season pills); the season
      calendar's Edit and the whole classic page (chart, every step, the drop
      date boxes) are one row each. */
-  const TV = { more: false, nodate: false };
+  /* Build 774: the owner's overview is back. Timeline opens on the classic
+     time-and-action calendar (#gantt-container: the runs' chart, the season's
+     key dates, the products by drop date with their drop date boxes), worn in
+     the new design by production.css; the list above is one tap away. The
+     choice is kept in memory only, for this visit (no storage). */
+  const TV = { view: 'cal', nodate: false };
   const today = () => { try { return window.rsIso(new Date()); } catch(e){ return new Date().toISOString().slice(0, 10); } };
   const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); try { return window.rsIso(d); } catch(e){ return d.toISOString().slice(0, 10); } };
   const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
@@ -214,6 +219,10 @@
   const dayN = iso => new Date(iso + 'T12:00:00').getDate();
   const wkd = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' });
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  /* Build 774: a list's heading, as Sales and Money write theirs: the words
+     17 semibold, the count after them in grey, the state as a small dot. */
+  const secH = (label, n, tone, id) => '<div class="vn-sec vn-pp-sec' + (tone ? ' ' + tone : '') + '"' + (id ? ' id="' + id + '"' : '') + '><span>' + esc(label) + '</span>'
+    + (n != null && n !== '' ? '<b>' + esc(String(n)) + '</b>' : '') + '</div>';
   function runName(po){
     const s = fn('rsStyle') ? window.rsStyle(po) : null;
     let nm = (s && s.name) || (((po.items || [])[0] || {}).name) || 'Production run', code = (s && s.styleId) || '';
@@ -326,15 +335,19 @@
     if (soon) bits.push(soon + ' due in the next 2 weeks');
     if (nod.length) bits.push(nod.length + ' with no dates yet');
     let h = '<div class="vn-pp-h">' + (sea ? esc(sea) + ' timeline' : 'Timeline, every season') + '</div>'
-      + '<div class="vn-pp-line">' + esc(bits.length ? bits.join(' · ') : 'Nothing is on the calendar yet.') + '</div>';
-    if (late.length) h += '<div class="vn-sec vn-pp-sec bad">Late · ' + late.length + '</div><div class="vn-list">' + late.map(x => tlRow(x, t)).join('') + '</div>';
-    h += '<div class="vn-sec vn-pp-sec">Coming up</div><div class="vn-list vn-tl-up"><div class="vn-tl-today"><span>Today</span>' + esc(new Date(t + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })) + '</div>';
+      + '<div class="vn-pp-line">' + esc(bits.length ? bits.join(' · ') : 'Nothing is on the calendar yet.') + '</div>'
+      + '<div class="vn-tl-view" role="tablist" aria-label="Show the timeline as">'
+      + ['cal', 'list'].map(v => '<button type="button" role="tab" data-a="tl-v-' + v + '" aria-selected="' + (TV.view === v) + '" class="' + (TV.view === v ? 'on' : '') + '">' + (v === 'cal' ? 'Calendar' : 'List') + '</button>').join('')
+      + '</div>';
+    if (TV.view === 'cal') return h;
+    if (late.length) h += secH('Late', late.length, 'bad') + '<div class="vn-list">' + late.map(x => tlRow(x, t)).join('') + '</div>';
+    h += secH('Coming up') + '<div class="vn-list vn-tl-up"><div class="vn-tl-today"><span>Today</span>' + esc(new Date(t + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })) + '</div>';
     if (!up.length) h += '<div class="vn-tl-none">Nothing dated ahead. A run gets dates when its calendar is filled in.</div>';
     let mon = '';
     up.forEach(x => { const m = monthL(x.when); if (m !== mon) { mon = m; h += '<div class="vn-tl-mon">' + esc(m) + '</div>'; } h += tlRow(x, t); });
     h += '</div>';
     if (nod.length) {
-      h += '<div class="vn-sec vn-pp-sec">No dates yet · ' + nod.length + '</div><div class="vn-list">'
+      h += secH('No dates yet', nod.length) + '<div class="vn-list">'
         + '<button type="button" class="vn-row vn-pp-allrow" data-a="tl-nodate"><span class="vn-pp-sn"><b>' + esc(plural(nod.length, 'run') + (nod.length === 1 ? ' has' : ' have') + ' no calendar yet') + '</b><small>'
         + esc(nod.slice(0, 3).map(x => x.name).join(', ') + (nod.length > 3 ? ' and ' + (nod.length - 3) + ' more' : '')) + '</small></span><span class="vn-rt">' + (TV.nodate ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>'
         + (TV.nodate ? nod.map(x => tlRow(x, t)).join('') : '') + '</div>';
@@ -343,8 +356,8 @@
     h += '<div class="vn-list vn-tl-tools">';
     if (d.calSeason) h += '<button type="button" class="vn-row vn-pp-allrow" data-a="tl-cal"><span class="vn-pp-sn"><b>' + esc(d.calSeason) + ' key dates</b><small>'
       + esc(d.cal ? (d.nextKey ? 'Next: ' + d.nextKey.l + ', ' + vDate(d.nextKey.iso) : 'Every key date has passed') : 'Market week, order close and factory commit, so deadlines show on Today') + '</small></span><span class="vn-rt">' + (d.cal ? 'Edit' : 'Set dates') + '</span><i aria-hidden="true">›</i></button>';
-    h += '<button type="button" class="vn-row vn-pp-allrow" data-a="tl-more"><span class="vn-pp-sn"><b>Chart and every step</b><small>'
-      + esc('The time and action chart and drop dates' + (d.undated ? ', with ' + plural(d.undated, 'product') + ' that have no drop date' : '')) + '</small></span><span class="vn-rt">' + (TV.more ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>';
+    h += '<button type="button" class="vn-row vn-pp-allrow" data-a="tl-v-cal"><span class="vn-pp-sn"><b>Calendar and drop dates</b><small>'
+      + esc('Every run on one calendar, and each product\u2019s drop date' + (d.undated ? ', with ' + plural(d.undated, 'product') + ' that have no drop date' : '')) + '</small></span><span class="vn-rt">Open</span><i aria-hidden="true">›</i></button>';
     return h + '</div>';
   }
   function hostIn(pg, cls, before){
@@ -365,7 +378,8 @@
   }
   function tAct(a){
     if (a === 'tl-nodate') { TV.nodate = !TV.nodate; tmemo = null; timeline(true); return; }
-    if (a === 'tl-more') { TV.more = !TV.more; timeline(true); if (TV.more) { const c = document.getElementById('gantt-container'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); } return; }
+    if (a === 'tl-v-cal' || a === 'tl-v-list') { const v = a.slice(5); if (TV.view !== v) { TV.view = v; timeline(true); } const pg = document.getElementById('page-timeline'); if (pg && pg.getBoundingClientRect().top < 0) pg.scrollIntoView({ block: 'start' }); return; }
+    if (a === 'tl-nolist') { TV.view = 'list'; TV.nodate = true; tmemo = null; timeline(true); const t = $('#page-timeline [data-a="tl-nodate"]'); if (t) t.scrollIntoView({ block: 'center' }); return; }
     if (a === 'tl-cal') { const b = $('#gantt-container button[onclick^="scOpenModal"]'); if (b) b.click(); else { const d = tlData(); if (d.calSeason) call('scOpenModal', d.calSeason); } return; }
     if (a === 'iv-shop') { IV.shop = !IV.shop; inventory(true); return; }
     if (a === 'sk-full') { SK.open = !SK.open; stock(); return; }
@@ -377,12 +391,34 @@
   function timeline(fresh){
     const pg = document.getElementById('page-timeline'); if (!pg) return;
     if (fresh) tmemo = null;
-    if (!document.getElementById('gantt-container')) return;
+    const gc = document.getElementById('gantt-container'); if (!gc) return;
     const flag = (k, on) => { if (pg.classList.contains(k) !== on) pg.classList.toggle(k, on); };
-    flag('vn-tl-on', true); flag('vn-tl-more', TV.more);
+    const cal = TV.view === 'cal';
+    flag('vn-tl-on', true); flag('vn-tl-cal', cal);
+    const d = tlData();
     const el = hostIn(pg, 'vn-tl', 'first');
-    const h = tlHtml(tlData());
+    const h = tlHtml(d);
     if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
+    // Under the calendar: the runs it can't draw (no dates yet), one row.
+    const foot = hostIn(pg, 'vn-tl-foot', null);
+    if (gc.nextElementSibling !== foot) gc.insertAdjacentElement('afterend', foot);
+    const nod = d.items.filter(x => x.st === 'nodate');
+    const h2 = cal && nod.length ? '<div class="vn-list vn-tl-tools"><button type="button" class="vn-row vn-pp-allrow" data-a="tl-nolist"><span class="vn-pp-sn"><b>'
+      + esc(plural(nod.length, 'run') + (nod.length === 1 ? ' has' : ' have') + ' no dates yet') + '</b><small>' + esc('Not on the calendar until its steps have dates: ' + nod.slice(0, 3).map(x => x.name).join(', ') + (nod.length > 3 ? ' and ' + (nod.length - 3) + ' more' : ''))
+      + '</small></span><span class="vn-rt">Show</span><i aria-hidden="true">›</i></button></div>' : '';
+    if (foot.__h !== h2) { foot.__h = h2; foot.innerHTML = h2; }
+    if (cal) calToday(gc);
+  }
+  /* On a narrow screen the chart scrolls sideways; open it on today, as the
+     classic does after it draws (its own timer finds the chart hidden when
+     the list was showing). Once per drawn chart. */
+  function calToday(gc){
+    const c = $('.rs-cal', gc); if (!c || c.__vnToday || c.scrollWidth <= c.clientWidth + 1) return;
+    const line = $('.rs-cal-in span[title="Today"]', c), inner = $('.rs-cal-in', c); if (!line || !inner) return;
+    c.__vnToday = true;
+    const lw = parseFloat(getComputedStyle(c).getPropertyValue('--rc-lw')) || 160;
+    const x = line.getBoundingClientRect().left - inner.getBoundingClientRect().left;
+    c.scrollLeft = Math.max(0, x - lw - (c.clientWidth - lw) / 3);
   }
 
   /* ── Inventory (Build 771) ─────────────────────────────────────────────
@@ -435,13 +471,13 @@
     const out = hit.filter(x => x.out).sort(byName), low = hit.filter(x => x.low).sort((a, b) => a.units - b.units || byName(a, b));
     const ok = hit.filter(x => !x.out && !x.low);
     let h = '';
-    if (out.length) h += '<div class="vn-sec vn-pp-sec bad" id="vn-iv-out">Out of stock · ' + out.length + '</div><div class="vn-list">' + out.map(ivRow).join('') + '</div>';
-    if (low.length) h += '<div class="vn-sec vn-pp-sec warn" id="vn-iv-low">Low · ' + low.length + '</div><div class="vn-list">' + low.map(ivRow).join('') + '</div>';
+    if (out.length) h += secH('Out of stock', out.length, 'bad', 'vn-iv-out') + '<div class="vn-list">' + out.map(ivRow).join('') + '</div>';
+    if (low.length) h += secH('Low', low.length, 'warn', 'vn-iv-low') + '<div class="vn-list">' + low.map(ivRow).join('') + '</div>';
     const cats = {};
     ok.forEach(x => { const c = String(x.s.category || '').trim() || 'Other'; (cats[c] = cats[c] || []).push(x); });
     const names = Object.keys(cats).sort((a, b) => a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b));
     names.forEach((c, i) => {
-      h += '<div class="vn-sec vn-pp-sec"' + (i === 0 ? ' id="vn-iv-ok"' : '') + '>' + esc(c) + ' · ' + cats[c].length + '</div><div class="vn-list">' + cats[c].sort(byName).map(ivRow).join('') + '</div>';
+      h += secH(c, cats[c].length, '', i === 0 ? 'vn-iv-ok' : '') + '<div class="vn-list">' + cats[c].sort(byName).map(ivRow).join('') + '</div>';
     });
     return h;
   }
