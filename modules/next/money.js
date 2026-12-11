@@ -150,6 +150,9 @@
       if (/^bank data from/i.test(a.text) || /uncategori[sz]ed|unfiled|not sorted/i.test(a.text)) return;   // said above
       out.push({ k: 'alert' + i, text: cap(plain(a.text)), sub: '', label: 'Open', late: a.high, run: () => clickAlert(i) });
     });
+    // Build 794: receipts whose bank line has now arrived.
+    const rm = safe(() => window.vnReceipts ? window.vnReceipts.matchable() : 0, 0);
+    if (rm) out.push({ k: 'receipts', text: rm === 1 ? 'A receipt can be matched to its bank line' : rm + ' receipts can be matched to their bank lines', sub: 'Their bank lines have come in. Check each and tap Match.', label: 'Match', run: () => window.vnReceipts.open() });
     if (c.brief && c.brief.btn) {
       const b = c.brief;
       if (b.stale) out.push({ k: 'brief', text: 'This week’s money summary is out of date', sub: cap(plain(b.text.replace(/^The money brief for the week of [^:]+ is out of date:\s*/i, ''))), label: 'Write it again', disabled: b.disabled, run: clickBrief });
@@ -583,7 +586,23 @@
   }
 
   /* ── the one main action ──────────────────────────────────────────────── */
+  /* Build 794: "Receipt" sits beside the main action on every Money page, so
+     a receipt can be snapped the moment it's in hand. */
+  function receiptBtn(act){
+    // Wrapped, so the frame's one-action rule leaves it showing.
+    let w = $(':scope > .vn-cmd-rcpt-w', act);
+    if (!window.vnReceipts) { if (w) w.remove(); return; }
+    if (!w) {
+      w = document.createElement('span'); w.className = 'vn-cmd-rcpt-w';
+      const r = document.createElement('button'); r.type = 'button'; r.className = 'ag-btn ag-btn-ghost ag-btn-sm vn-cmd-rcpt';
+      r.textContent = 'Add receipt'; r.title = 'Snap or upload a receipt; it is read, itemized and matched to its bank line';
+      r.addEventListener('click', () => window.vnReceipts.capture());
+      w.appendChild(r);
+      act.insertBefore(w, act.firstChild);
+    }
+  }
   function primary(act){
+    receiptBtn(act);
     const n = unfiled();
     let b = $(':scope > .vn-cmd-file', act);
     if (!n) { if (b) b.remove(); return null; }
@@ -591,7 +610,7 @@
       b = document.createElement('button'); b.type = 'button'; b.className = 'ag-btn ag-btn-primary ag-btn-sm vn-cmd-file';
       b.title = 'Group every unsorted bank line by who it was paid to, and sort each one in a tap';
       b.addEventListener('click', () => { if (has('finReviewOpen')) finReviewOpen(); });
-      act.insertBefore(b, act.firstChild);
+      act.insertBefore(b, $(':scope > .vn-cmd-rcpt-w', act) || act.firstChild);
     }
     const t = 'Sort ' + n.toLocaleString() + ' transaction' + (n === 1 ? '' : 's');
     if (b.textContent !== t) b.textContent = t;
@@ -639,6 +658,9 @@
       cashMore('Sort them with the assistant', /ask the cfo/i),
       { label: 'Ask about your money', when: () => !!$('#cmd-cfo-body .ag-wf'), go: cfoSheet },
       { label: 'Connect your bank', when: () => has('bankConnect') && !bankOn(), go: connectBank },
+      /* Build 794: receipts for expensing (receipts.js). */
+      { label: 'Add a receipt', when: () => !!window.vnReceipts, go: () => window.vnReceipts.capture() },
+      { get label(){ const n = window.vnReceipts ? window.vnReceipts.count() : 0; return 'Receipts' + (n ? ' (' + n + ')' : ''); }, when: () => !!window.vnReceipts, go: () => window.vnReceipts.open() },
       { head: 'Pages' },
       { label: 'Past summaries and plans', nav: "'cmd-briefs'" },
       { label: 'Online orders', nav: "'cmd-orders'" }
