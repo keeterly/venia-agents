@@ -4418,11 +4418,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') !== '1') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=795';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=796';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=795'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=796'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4556,8 +4556,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=795">
-<script src="/modules/goods/goods.js?b=795" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=796">
+<script src="/modules/goods/goods.js?b=796" defer></script>
 </head>
 <body>
 <script>
@@ -4715,7 +4715,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '795';
+  const BUILD = '796';
   const BUILD_DATE = '2026.12.11';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -14378,7 +14378,7 @@ function styleDuplicate(id){
   const c = JSON.parse(JSON.stringify(s));
   const now = new Date().toISOString();
   ['shareToken','issued','rev','shopifyProductIds','shopifySkus','shopifyStock','shopifyAt','fromShopify','sampleLog',
-   'comments','checklist','stock','prevStyleId','builtFrom','planExtra','carryOver','carryover','bestSeller','flag','drop',
+   'comments','checklist','stock','prevStyleId','builtFrom','planExtra','planExtraSizes','carryOver','carryover','bestSeller','flag','drop',
    'reorderPoint','reorderQty','fitPhotos','tpProdStatus'].forEach(k => { delete c[k]; });
   c.id = 'STY' + Date.now() + Math.random().toString(36).slice(2,6);
   c.name = (s.name || 'Style') + ' (copy)';
@@ -21479,6 +21479,9 @@ function ppRows(season){
 function ppSetExtraQuiet(s, v){
   const t = String(v == null ? '' : v).trim();
   if (t === '') delete s.planExtra; else s.planExtra = Math.max(0, parseInt(t,10)||0);
+  // Build 796: Extra typed as one number that no longer matches its sizes
+  // drops them; the size curve (or buyers' mix) spreads the new number.
+  if (s.planExtraSizes && Math.round(ppSumSizes(s.planExtraSizes)) !== (ppHasExtra(s) ? s.planExtra : -1)) delete s.planExtraSizes;
   // Build 722: a draft run follows the plan, so its units and sizes change
   // with Extra. A run already placed with a factory is never changed here.
   try {
@@ -21532,6 +21535,125 @@ function ppSpreadByMix(mix, list, total){
   return out;
 }
 window.ppSpreadByMix = ppSpreadByMix;
+// ── Build 796: size breaks ──────────────────────────────────────────────
+// Keeter: "Forecast doesn't break down by size which is a huge issue for
+// apparel cutting, selling and planning." A style can carry a size curve
+// (sizeCurve: ratios by size, e.g. XS 4 · S 4 · M 4 · L 6 · XL 4) that fills
+// any total by size, and Extra can be set by size (planExtraSizes). planExtra
+// stays the sum, so everything that reads the one number reads the same.
+// Runs drafted from the plan, or following it, take Extra's sizes. A style
+// with neither set works exactly as before (buyers' mix, else even).
+function ppCleanSizes(o){
+  const out = {};
+  Object.entries(o || {}).forEach(([k, v]) => { const n = parseFloat(v); if (k && isFinite(n) && n > 0) out[k] = n; });
+  return out;
+}
+function ppSumSizes(o){ return Object.values(o || {}).reduce((a, b) => a + (parseFloat(b) || 0), 0); }
+function ppCurveOf(s){ const c = ppCleanSizes(s && s.sizeCurve); return Object.keys(c).length ? c : null; }
+function ppHasSizeBreak(s){ return !!(ppCurveOf(s) || (s && s.planExtraSizes && ppSumSizes(s.planExtraSizes) > 0)); }
+// Extra by size: as typed, while it still adds up to Extra; otherwise Extra
+// spread by the curve, else by the buyers' mix, else evenly.
+function ppExtraSizesFor(s, ord, extra){
+  extra = parseInt(extra, 10) || 0;
+  if (extra <= 0) return {};
+  const set = ppCleanSizes(s && s.planExtraSizes);
+  if (Object.keys(set).length && Math.round(ppSumSizes(set)) === extra){
+    const o = {}; Object.keys(set).forEach(k => { const n = Math.round(set[k]); if (n > 0) o[k] = n; }); return o;
+  }
+  const list = rsSizesFor(s);
+  return ppSpreadByMix(ppCurveOf(s) || ppSizeMix(ord), list.length ? list : Object.keys((ord && ord.sizes) || {}), extra);
+}
+// The size mix a run follows when only part of the plan moves: buyers' sizes
+// plus Extra's. Unchanged for a style with no size break.
+function ppMixFor(r){
+  const base = ppSizeMix(r.ord);
+  if (!ppHasSizeBreak(r.s)) return base;
+  const mix = Object.assign({}, base);
+  const ex = ppExtraSizesFor(r.s, r.ord, r.extra);
+  Object.keys(ex).forEach(k => { mix[k] = (mix[k] || 0) + ex[k]; });
+  return Object.keys(mix).length ? mix : (ppCurveOf(r.s) || {});
+}
+// Reads sizes given as {S:1, M:2} (any case) or as "4/4/4/6/4" in the size
+// run's own order. Returns null when they don't fit the style's size run.
+function ppParseSizes(s, v){
+  const list = rsSizesFor(s);
+  if (v == null || v === '') return null;
+  if (typeof v === 'object' && !Array.isArray(v)){
+    const out = {};
+    for (const [k, n] of Object.entries(v)){
+      const key = list.find(x => x.toLowerCase() === String(k).trim().toLowerCase()) || (list.length ? null : String(k).trim());
+      const q = parseFloat(n);
+      if (!key || !isFinite(q) || q < 0) return null;
+      if (q > 0) out[key] = q;
+    }
+    return out;
+  }
+  const parts = Array.isArray(v) ? v : String(v).split(/[\/,:\s]+/).filter(Boolean);
+  if (!list.length || parts.length !== list.length) return null;
+  const out = {};
+  for (let i = 0; i < list.length; i++){ const q = parseFloat(parts[i]); if (!isFinite(q) || q < 0) return null; if (q > 0) out[list[i]] = q; }
+  return out;
+}
+function ppSizesText(s, o){
+  const list = rsSizesFor(s), keys = list.length ? list.concat(Object.keys(o || {}).filter(k => !list.includes(k))) : Object.keys(o || {});
+  return keys.filter(k => (o || {})[k]).map(k => k + ' ' + Math.round(o[k] * 100) / 100).join(' · ');
+}
+// Extra by size on a style (whole units), then the same run-follow as Extra.
+function ppSetExtraSizesQuiet(s, sizes){
+  const c = {}; Object.entries(ppCleanSizes(sizes)).forEach(([k, v]) => { const n = Math.round(v); if (n > 0) c[k] = n; });
+  if (Object.keys(c).length) s.planExtraSizes = c; else delete s.planExtraSizes;
+  return ppSetExtraQuiet(s, Object.keys(c).length ? Object.values(c).reduce((a, b) => a + b, 0) : 0);
+}
+// Same units, new split: a draft run that is the whole plan (nothing else on
+// order, nothing in stock, nothing received) takes the plan's sizes again.
+// Returns the run's id when its sizes changed. A placed run never changes.
+function ppResplitRun(s){
+  try {
+    const r = ppRows(String(s.season||'').trim()).find(x => x.s.id === s.id);
+    if (!r || !r.run || (r.run.status || 'draft') !== 'draft' || r.gap) return '';
+    const it = (r.run.items || [])[0]; if (!it || (it.receivedQty || 0) > 0) return '';
+    const qty = it.qty || 0;
+    if (r.stock || r.onPo !== qty || qty !== r.toMake - (r.shipped || 0)) return '';
+    const sz = {};
+    Object.entries(r.ord.sizes || {}).forEach(([k, v]) => { const n = parseInt(v,10)||0; if (n) sz[k] = n; });
+    const ex = ppExtraSizesFor(s, r.ord, r.extra); Object.keys(ex).forEach(k => { sz[k] = (sz[k] || 0) + ex[k]; });
+    if (Object.values(sz).reduce((a, b) => a + b, 0) !== qty) return '';
+    const was = it.sizes || {};
+    const keys = Object.keys(sz).concat(Object.keys(was));
+    if (keys.every(k => (parseInt(was[k],10)||0) === (sz[k] || 0))) return '';
+    it.sizes = sz; r.run.updatedAt = new Date().toISOString();
+    return r.run.id || 'run';
+  } catch(e){ return ''; }
+}
+window.ppExtraSizesFor = ppExtraSizesFor; window.ppCurveOf = ppCurveOf; window.ppParseSizes = ppParseSizes;
+// The size sheet's Save: the curve (optionally for other styles too) and
+// Extra by size. Nothing else on the style changes.
+window.ppSetSizeBreak = function(id, o){
+  o = o || {};
+  const s = (STATE.styles||[]).find(x => x.id === id); if (!s) return false;
+  const bits = [];
+  if (o.curve !== undefined){
+    const c = ppCleanSizes(o.curve);
+    const ids = [id].concat(Array.isArray(o.curveFor) ? o.curveFor : []);
+    let n = 0;
+    ids.forEach(sid => { const t = (STATE.styles||[]).find(x => x.id === sid); if (!t) return;
+      if (Object.keys(c).length) t.sizeCurve = Object.assign({}, c); else delete t.sizeCurve; n++; });
+    bits.push(Object.keys(c).length ? 'size curve ' + ppSizesText(s, c) + (n > 1 ? ' on ' + n + ' styles' : '') : 'size curve cleared');
+  }
+  let moved = 0;
+  if (o.extraSizes !== undefined){
+    moved = ppSetExtraSizesQuiet(s, o.extraSizes);
+    bits.push('Extra ' + (parseInt(s.planExtra,10)||0) + (s.planExtraSizes ? ' (' + ppSizesText(s, s.planExtraSizes) + ')' : ''));
+  }
+  const split = !moved && ppResplitRun(s);
+  if (split) bits.push('draft run ' + split + ' split again by size');
+  try { logActivity('Sizes for ' + (s.name||s.styleId||'style') + ': ' + bits.join(', ')); } catch(e){}
+  save();
+  try { renderProduction(); } catch(e){}
+  try { buildTodayFocus(); } catch(e){}
+  showToast(moved ? 'Sizes saved · run updated to ' + moved + ' units' : split ? 'Sizes saved · the draft run’s sizes follow' : 'Sizes saved', 'success');
+  return true;
+};
 function ppResize(sizes, list, delta, mix){
   const out = {};
   Object.entries(sizes || {}).forEach(([k, v]) => { const n = parseInt(v, 10) || 0; if (n > 0) out[k] = n; });
@@ -21559,10 +21681,10 @@ function ppApplyRun(r){
   // difference moves.
   const runOut = Math.max(0, was - (it.receivedQty || 0));
   let fresh = null;
-  const mix = ppSizeMix(r.ord);
+  const mix = ppMixFor(r);
   if (target === r.toMake - (r.shipped || 0) && r.onPo === runOut && !r.stock){
-    const list = rsSizesFor(r.s), sz = Object.assign({}, r.ord.sizes || {});
-    if (r.extra > 0){ const sp = ppSpreadByMix(mix, list.length ? list : Object.keys(sz), r.extra); Object.keys(sp).forEach(k => { sz[k] = (sz[k] || 0) + sp[k]; }); }
+    const sz = Object.assign({}, r.ord.sizes || {});
+    if (r.extra > 0){ const sp = ppExtraSizesFor(r.s, r.ord, r.extra); Object.keys(sp).forEach(k => { sz[k] = (sz[k] || 0) + sp[k]; }); }
     if (Object.values(sz).reduce((a, b) => a + (b || 0), 0) === target) fresh = sz;
   }
   it.sizes = fresh || ppResize(it.sizes, rsSizesFor(r.s), target - was, mix);
@@ -21676,11 +21798,11 @@ function ppDraft(r, season, buffer){
   const d = rsNewDraft(s);
   d.qty = r.toPlan;
   const sizes = rsSizesFor(s);
-  const mix = ppSizeMix(r.ord);
+  const mix = ppMixFor(r);
   let sz = {};
   if (r.onPo + r.stock === 0){
     sz = Object.assign({}, r.ord.sizes);
-    if (r.extra > 0){ const sp = ppSpreadByMix(mix, sizes.length ? sizes : Object.keys(sz), r.extra); Object.keys(sp).forEach(k => { sz[k] = (sz[k]||0) + sp[k]; }); }
+    if (r.extra > 0){ const sp = ppExtraSizesFor(s, r.ord, r.extra); Object.keys(sp).forEach(k => { sz[k] = (sz[k]||0) + sp[k]; }); }
   }
   const sum = Object.values(sz).reduce((a,b) => a + (b||0), 0);
   // Build 727: when the run covers only part of the plan, its sizes follow the
@@ -21822,7 +21944,7 @@ window.ppStart = function(season){
   const ids = []; let cant = 0;
   picked.forEach(({ r, q }) => {
     const d = ppDraft(r, season, PP_BUFFER);
-    if (q !== d.qty){ d.qty = q; const sz = rsSizesFor(r.s), mix = ppSizeMix(r.ord); d.sizes = (sz.length || Object.keys(mix).length) ? ppSpreadByMix(mix, sz, q) : {}; }
+    if (q !== d.qty){ d.qty = q; const sz = rsSizesFor(r.s), mix = ppMixFor(r); d.sizes = (sz.length || Object.keys(mix).length) ? ppSpreadByMix(mix, sz, q) : {}; }
     RS_DRAFT = d;
     const id = rsCommit({ keepStyleBom: true });
     ids.push(id);
@@ -43293,7 +43415,7 @@ function agentOpsActionSpec() { return agentSpecChunks([
     + '```venia:action\n'
     + '{"type":"set_forecast","forecasts":[{"style":"Exact style name or code","units":120}]}\n'
     + '```\n'
-    + '"units" is the TOTAL to make for the season, orders included; Extra becomes units minus what buyers have ordered (never below 0). To give units on top of orders instead, send "extra" in place of "units". Only when the user states quantities or clearly asks you to set them — NEVER invent numbers. "units":0 or "extra":0 sets Extra to 0. A draft run for the style follows the new plan; a placed run is never changed. Up to 20 styles per block.\n'
+    + '"units" is the TOTAL to make for the season, orders included; Extra becomes units minus what buyers have ordered (never below 0). To give units on top of orders instead, send "extra" in place of "units". Only when the user states quantities or clearly asks you to set them — NEVER invent numbers. "units":0 or "extra":0 sets Extra to 0. A draft run for the style follows the new plan; a placed run is never changed. Up to 20 styles per block. SIZES: when the user gives Extra by size, send "sizes" (units on top of orders) as {"XS":1,"S":1,"M":1} or "1/1/1/1/1" in the style\'s size run order, in place of units/extra; to give a style a size curve that spreads any total (e.g. 4/4/4/6/4), send "curve" the same way (alone, or with units/extra/sizes). Never split sizes the user didn\'t give; with no sizes, Extra is spread by the style\'s size curve, else the buyers\' mix.\n'
     + '\nACTION — save_season_calendar: set a season\'s key commercial dates (the spine every deadline reads — market, order close, line-sheet freeze, factory commit, delivery window).\n'
     + '```venia:action\n'
     + '{"type":"save_season_calendar","season":"FW26","dates":{"marketStart":"","marketEnd":"","orderClose":"","linesheetFreeze":"","factoryCommit":"","deliveryStart":"","deliveryEnd":""},"notes":""}\n'
@@ -45148,17 +45270,26 @@ function agentRunSetForecast(action, chatBody){
   const applied = [], missed = [], prev = {};
   list.forEach(f => {
     const s = agentFindStyle(f && f.style);
+    // Build 796: Extra can come by size ("sizes", units on top of orders,
+    // as {"S":1} or "1/1/1/1/1" in the size run's order), and a style can be
+    // given a size curve ("curve", ratios) that spreads any total.
+    const sizes = (s && f && f.sizes != null && f.sizes !== '') ? ppParseSizes(s, f.sizes) : undefined;
+    const curve = (s && f && f.curve != null && f.curve !== '') ? ppParseSizes(s, f.curve) : undefined;
+    if (s && (sizes === null || curve === null)) { missed.push(String(f.style) + ' (sizes don\'t fit its size run ' + (s.sizes || 'none') + ')'); return; }
     const hasExtra = f && f.extra !== undefined && f.extra !== null && f.extra !== '';
-    const n = parseInt(hasExtra ? f.extra : (f && f.units), 10);
-    if (!s || isNaN(n) || n < 0) { missed.push(String((f && f.style) || '?')); return; }
+    const n = sizes ? Math.round(ppSumSizes(sizes)) : parseInt(hasExtra ? f.extra : (f && f.units), 10);
+    if (!s || ((isNaN(n) || n < 0) && !curve)) { missed.push(String((f && f.style) || '?')); return; }
     const season = String(s.season||'').trim();
     const ordered = (typeof ppOrderedFor === 'function') ? ppOrderedFor(s.id, season).units : 0;
-    const extra = hasExtra ? n : Math.max(0, n - ordered);
-    if (!(s.id in prev)) prev[s.id] = ppHasExtra(s) ? s.planExtra : null;
-    const run = ppSetExtraQuiet(s, extra);
-    applied.push({ s, n: ordered + extra, extra, ordered, run });
+    if (!(s.id in prev)) prev[s.id] = { extra: ppHasExtra(s) ? s.planExtra : null, sizes: s.planExtraSizes ? Object.assign({}, s.planExtraSizes) : null, curve: s.sizeCurve ? Object.assign({}, s.sizeCurve) : null };
+    if (curve) { if (Object.keys(curve).length) s.sizeCurve = curve; else delete s.sizeCurve; }
+    const keep = isNaN(n) || n < 0;
+    const extra = keep ? (ppHasExtra(s) ? parseInt(s.planExtra,10)||0 : 0) : (sizes || hasExtra ? n : Math.max(0, n - ordered));
+    const run = keep ? ppSetExtraQuiet(s, ppHasExtra(s) ? s.planExtra : '') : sizes ? ppSetExtraSizesQuiet(s, sizes) : ppSetExtraQuiet(s, extra);
+    const ex = ppExtraSizesFor(s, ppOrderedFor(s.id, season), extra);
+    applied.push({ s, n: ordered + extra, extra, ordered, run, by: Object.keys(ex).length > 1 ? ppSizesText(s, ex) : '', curve: curve ? ppSizesText(s, curve) : '' });
   });
-  if (!applied.length) { appendAgentNote(chatBody, 'None of those styles matched the line, so nothing was set.'); return; }
+  if (!applied.length) { appendAgentNote(chatBody, missed.some(m => / \(sizes /.test(m)) ? 'Nothing was set: ' + missed.join(', ') + '.' : 'None of those styles matched the line, so nothing was set.'); return; }
   save();
   try { if (document.getElementById('production-content')) renderProduction(); } catch(e){}
   try { buildTodayFocus(); } catch(e){}
@@ -45167,7 +45298,7 @@ function agentRunSetForecast(action, chatBody){
   window.__agForecastUndo[undoId] = prev;
   try { logActivity('Plan set by agent: ' + applied.map(a => (a.s.styleId||a.s.name) + ' ' + a.n + 'u (' + a.extra + ' extra)').join(', ')); } catch(e){}
   agentActionCard(chatBody, 'Plan production updated',
-    '<div style="font-size:11px;margin-top:2px">' + applied.map(a => escHtml(a.s.name||a.s.styleId) + ' → <b>' + a.n + ' to make</b> <span style="color:var(--muted)">(' + a.ordered + ' ordered + ' + a.extra + ' extra' + (a.run ? ', draft run now ' + a.run : '') + ')</span>').join('<br>') + '</div>'
+    '<div style="font-size:11px;margin-top:2px">' + applied.map(a => escHtml(a.s.name||a.s.styleId) + ' → <b>' + a.n + ' to make</b> <span style="color:var(--muted)">(' + a.ordered + ' ordered + ' + a.extra + ' extra' + (a.by ? ': ' + escHtml(a.by) : '') + (a.curve ? ', size curve ' + escHtml(a.curve) : '') + (a.run ? ', draft run now ' + a.run : '') + ')</span>').join('<br>') + '</div>'
     + (missed.length ? '<div style="font-size:10px;color:var(--amber);margin-top:4px">Not found (skipped): ' + escHtml(missed.join(', ')) + '</div>' : ''),
     'agentUndoForecast(\'' + undoId + '\', this)');
 }
@@ -45175,7 +45306,10 @@ window.agentUndoForecast = function(undoId, btn){
   const prev = (window.__agForecastUndo||{})[undoId]; if (!prev) return;
   Object.keys(prev).forEach(id => {
     const s = (STATE.styles||[]).find(x => x.id === id); if (!s) return;
-    ppSetExtraQuiet(s, prev[id] == null ? '' : prev[id]);
+    // Build 796: older Undo entries are plain numbers; newer ones carry sizes and curve.
+    const p = (prev[id] && typeof prev[id] === 'object') ? prev[id] : { extra: prev[id], sizes: null, curve: undefined };
+    if (p.curve !== undefined) { if (p.curve) s.sizeCurve = p.curve; else delete s.sizeCurve; }
+    if (p.sizes) ppSetExtraSizesQuiet(s, p.sizes); else { delete s.planExtraSizes; ppSetExtraQuiet(s, p.extra == null ? '' : p.extra); }
   });
   delete window.__agForecastUndo[undoId];
   save();
