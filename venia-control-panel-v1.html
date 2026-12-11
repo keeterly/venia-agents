@@ -162,6 +162,9 @@
   text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255,255,255,.25);
 }
 .vag-link:hover { color: #fff; }
+.vag-link:disabled { opacity: .4; cursor: default; }
+.vag-link:disabled:hover { color: inherit; }
+#vsi-forgot:disabled { opacity: .4; cursor: default; }
 .vag-codeswitch { margin-top: 18px; margin-bottom: 10px; font-size: 10px; color: rgba(255,255,255,.35); }
 @media (max-width: 420px) { .vag-si, .vag-continue, .vag-msg, .vag-links, .vag-faceid, .vag-divider { width: 90%; } }
 .vag-enroll-no { background: none; color: rgba(255,255,255,.5); border: 1px solid rgba(255,255,255,.15); }
@@ -4605,8 +4608,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
   </form>
   <div class="vag-msg" id="vag-si-msg" role="status" aria-live="polite"></div>
   <div class="vag-links" id="vag-si-links">
-    <button class="vag-link" type="button" onclick="vagForgot()">Forgot password?</button>
-    <button class="vag-link" type="button" onclick="vagEmailLink()">Email me a sign-in link</button>
+    <button class="vag-link" type="button" id="vag-forgot" onclick="vagForgot()">Forgot password?</button>
+    <button class="vag-link" type="button" id="vag-emaillink" onclick="vagEmailLink()">Email me a sign-in link</button>
   </div>
   <button class="vag-link vag-codeswitch" id="vag-codeswitch" type="button" onclick="vagShowCode()">Use access code instead</button>
 
@@ -4712,7 +4715,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '783';
+  const BUILD = '784';
   const BUILD_DATE = '2026.12.11';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -4906,6 +4909,29 @@ window.veniaYmd = veniaYmd;
     e.textContent = t || ''; e.style.color = bad ? '#e0736a' : 'rgba(255,255,255,.6)';
   }
   window.vagMsg = vagMsg;
+  // Build 784: one wording for a wrong password everywhere, and one minute's
+  // wait between emails, so a second tap can't hit Supabase's hourly limit
+  // and show its own "email rate limit exceeded".
+  window.VENIA_WRONG_PW = 'That password didn’t work. Tap Forgot password to set a new one.';
+  window.veniaWrongPw = function(m){ return /invalid|credential|password/i.test(String(m || '')); };
+  window.veniaEmailWait = function(){
+    try { const t = Number(localStorage.getItem('venia_auth_email_at') || 0); return Math.max(0, Math.ceil((t + 60000 - Date.now()) / 1000)); } catch (e) { return 0; }
+  };
+  window.veniaEmailSent = function(){ try { localStorage.setItem('venia_auth_email_at', String(Date.now())); } catch (e) {} };
+  window.veniaRateMsg = function(m){
+    return /rate|too many|seconds|limit/i.test(String(m || ''))
+      ? 'Too many emails in a short time. Wait a few minutes, then try again.' : '';
+  };
+  // Grey out the email buttons until the minute is up, with the wait in words.
+  window.veniaEmailCooldown = function(ids, onTick){
+    const tick = function(){
+      const left = window.veniaEmailWait();
+      ids.forEach(function(id){ const b = document.getElementById(id); if (b) b.disabled = left > 0; });
+      if (onTick) onTick(left);
+      if (left > 0) setTimeout(tick, 1000);
+    };
+    tick();
+  };
   function vagHideForms(){
     ['vag-si','vag-si-links','vag-codeswitch','vag-divider','vag-faceid'].forEach(function(id){ const e = $(id); if (e) e.style.display = 'none'; });
     const c = $('vag-continue'); if (c) c.classList.remove('show');
@@ -4945,9 +4971,8 @@ window.veniaYmd = veniaYmd;
       if (!c || !c.auth) { vagMsg('Still connecting. Try again in a moment.', true); return; }
       const r = await c.auth.signInWithPassword({ email: email, password: pw });
       if (r.error) {
-        vagMsg(/invalid/i.test(r.error.message || '')
-          ? 'That email and password don’t match. Try again, or tap Forgot password.'
-          : (r.error.message || 'Could not sign in.'), true);
+        vagMsg(window.veniaWrongPw(r.error.message) ? window.VENIA_WRONG_PW
+          : (window.veniaRateMsg(r.error.message) || r.error.message || 'Could not sign in.'), true);
         return;
       }
       $('vag-si-pw').value = '';
@@ -4960,21 +4985,33 @@ window.veniaYmd = veniaYmd;
   window.vagForgot = async function(){
     const email = emailIn();
     if (!okEmail(email)) { vagMsg('Enter your email first, then tap Forgot password.', true); try { $('vag-si-email').focus(); } catch (e) {} return; }
+    if (window.veniaEmailWait() > 0) { gateCooldown(); return; }
     vagMsg('Sending…');
+    const fb = $('vag-forgot'); if (fb) fb.disabled = true;
     try {
       const c = await waitClient(8000);
-      if (!c || !c.auth) { vagMsg('Still connecting. Try again in a moment.', true); return; }
+      if (!c || !c.auth) { vagMsg('Still connecting. Try again in a moment.', true); if (fb) fb.disabled = false; return; }
       const r = await c.auth.resetPasswordForEmail(email, { redirectTo: base() + '/?reset=1' });
       if (r && r.error) {
-        vagMsg(/rate|too many|seconds/i.test(r.error.message || '') ? 'Too many tries. Wait a few minutes, then try again.' : ('The email could not be sent: ' + r.error.message), true);
+        vagMsg(window.veniaRateMsg(r.error.message) || ('The email could not be sent: ' + r.error.message), true);
+        if (fb) fb.disabled = false;
         return;
       }
-      vagMsg('If ' + email + ' has a VENIA OS account, a reset link is on its way. It lasts an hour.');
-    } catch (e) { vagMsg('The email could not be sent — ' + (e.message || e), true); }
+      window.veniaEmailSent();
+      gateCooldown('Reset link sent. If ' + email + ' has a VENIA OS account, it arrives in a minute or two and lasts an hour.');
+    } catch (e) { vagMsg('The email could not be sent — ' + (e.message || e), true); if (fb) fb.disabled = false; }
   };
+  // Build 784: after an email goes out, both email buttons rest for a minute.
+  function gateCooldown(sent){
+    window.veniaEmailCooldown(['vag-forgot', 'vag-emaillink'], function(left){
+      if (left > 0) vagMsg((sent ? sent + ' ' : '') + 'You can ask for another in ' + left + ' second' + (left === 1 ? '' : 's') + '.');
+      else if (sent) vagMsg(sent);
+    });
+  }
   window.vagEmailLink = async function(){
     const email = emailIn();
     if (!okEmail(email)) { vagMsg('Enter your email first, then tap Email me a sign-in link.', true); try { $('vag-si-email').focus(); } catch (e) {} return; }
+    if (window.veniaEmailWait() > 0) { gateCooldown(); return; }
     vagMsg('Sending…');
     try {
       const c = await waitClient(8000);
@@ -4982,10 +5019,11 @@ window.veniaYmd = veniaYmd;
       // Never makes an account: a sign-in link only opens one that exists.
       const r = await c.auth.signInWithOtp({ email: email, options: { shouldCreateUser: false, emailRedirectTo: base() + '/' } });
       if (r && r.error && !/signup|not allowed|not found|no user/i.test(r.error.message || '')) {
-        vagMsg(/rate|too many|seconds/i.test(r.error.message || '') ? 'Too many tries. Wait a few minutes, then try again.' : ('The email could not be sent: ' + r.error.message), true);
+        vagMsg(window.veniaRateMsg(r.error.message) || ('The email could not be sent: ' + r.error.message), true);
         return;
       }
-      vagMsg('If ' + email + ' has a VENIA OS account, a sign-in link is on its way. Open it on this device.');
+      window.veniaEmailSent();
+      gateCooldown('Sign-in link sent. If ' + email + ' has a VENIA OS account, it arrives in a minute or two. Open it on this device.');
     } catch (e) { vagMsg('The email could not be sent — ' + (e.message || e), true); }
   };
   window.vagShowCode = function(){
@@ -71592,14 +71630,10 @@ window.veniaModulesRender = async function(){
     try {
       var res = await c.auth.signInWithPassword({ email: email, password: pw });
       if (res.error) {
-        // No account yet? Create it (the DB guard restricts + auto-confirms), then sign in.
-        var su = await c.auth.signUp({ email: email, password: pw });
-        if (su.error) {
-          showToast(/already regist/i.test(su.error.message) ? 'That account exists — check your password' : su.error.message, 'error');
-          return;
-        }
-        res = await c.auth.signInWithPassword({ email: email, password: pw });
-        if (res.error) { showToast(res.error.message, 'error'); return; }
+        // Build 784: say the password was wrong; never try to make an account.
+        var m = res.error.message || '';
+        showToast((window.veniaWrongPw && window.veniaWrongPw(m)) ? (window.VENIA_WRONG_PW || 'That password didn’t work.') : ((window.veniaRateMsg && window.veniaRateMsg(m)) || m), 'error');
+        return;
       }
       window.veniaAuthUser = res.data.user;
       render();
@@ -71745,12 +71779,16 @@ window.veniaModulesRender = async function(){
     if (pw.length < 6){ if (err) err.textContent = 'Password must be at least 6 characters.'; return; }
     if (err) err.textContent = 'Signing in…';
     try {
+      // Build 784: a wrong password says so. It no longer tries to make a new
+      // account for the address, which only ever ended in a second, vaguer
+      // "Invalid login credentials". Accounts come from Team & Access.
       var res = await c.auth.signInWithPassword({ email: email, password: pw });
       if (res.error){
-        var su = await c.auth.signUp({ email: email, password: pw });   // first time: guard restricts + auto-confirms
-        if (su.error){ if (err) err.textContent = /already regist/i.test(su.error.message) ? 'That account exists — check your password.' : su.error.message; return; }
-        res = await c.auth.signInWithPassword({ email: email, password: pw });
-        if (res.error){ if (err) err.textContent = res.error.message; return; }
+        var m = res.error.message || '';
+        if (err) err.textContent = (window.veniaWrongPw && window.veniaWrongPw(m))
+          ? (window.VENIA_WRONG_PW || 'That password didn’t work. Tap Forgot password to set a new one.')
+          : ((window.veniaRateMsg && window.veniaRateMsg(m)) || m);
+        return;
       }
       window.veniaAuthUser = res.data.user;
       if (window.veniaAuthRefresh) window.veniaAuthRefresh();
@@ -71776,15 +71814,31 @@ window.veniaModulesRender = async function(){
     if (!email){ if (err) err.textContent = 'Enter your VENIA email first, then tap Forgot password.'; return; }
     // Build 755: anyone with an account can reset; the answer is the same
     // whether or not the account exists, so the form reveals nothing.
+    // Build 784: one minute between emails, with the wait in words.
+    var cool = function(sent){
+      if (!window.veniaEmailCooldown) return;
+      window.veniaEmailCooldown(['vsi-forgot'], function(left){
+        if (!err) return;
+        if (left > 0) err.textContent = (sent ? sent + ' ' : '') + 'You can ask for another in ' + left + ' second' + (left === 1 ? '' : 's') + '.';
+        else if (sent) err.textContent = sent;
+      });
+    };
+    if (window.veniaEmailWait && window.veniaEmailWait() > 0){ cool(); return; }
+    var fb = document.getElementById('vsi-forgot'); if (fb) fb.disabled = true;
     if (err) err.textContent = 'Sending…';
     try {
       // Pinned to the canonical host — never location.origin. A link built from
       // a .netlify.app or github.io address 404s for whoever opens it.
       var back = (window.VENIA_PUBLIC_BASE || location.origin) + '/?reset=1';
       var r = await c.auth.resetPasswordForEmail(email, { redirectTo: back });
-      if (r && r.error){ if (err) err.textContent = r.error.message; return; }
-      if (err) err.textContent = 'If ' + email + ' has a VENIA OS account, a reset link is on its way. It lasts an hour.';
-    } catch(e){ if (err) err.textContent = 'Could not send — ' + (e.message||e); }
+      if (r && r.error){
+        if (err) err.textContent = (window.veniaRateMsg && window.veniaRateMsg(r.error.message)) || ('The email could not be sent: ' + r.error.message);
+        if (fb) fb.disabled = false;
+        return;
+      }
+      if (window.veniaEmailSent) window.veniaEmailSent();
+      cool('Reset link sent. If ' + email + ' has a VENIA OS account, it arrives in a minute or two and lasts an hour.');
+    } catch(e){ if (err) err.textContent = 'Could not send — ' + (e.message||e); if (fb) fb.disabled = false; }
   };
 
   // ── THE RECOVERY SCREEN ────────────────────────────────────────────────
