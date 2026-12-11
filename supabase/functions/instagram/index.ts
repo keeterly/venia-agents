@@ -21,7 +21,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 // Actions (POST JSON, founder JWT required):
 //   {action:'status'}      -> connected?, username, when the token expires
 //   {action:'authurl'}     -> the URL to send the founder to, with fresh state
-//   {action:'feed', limit} -> published media, refreshing the token if needed
+//   {action:'feed', limit, max} -> published media, newest first: `limit` per
+//                          page (24), paged up to `max` (90, at most 150)
 //   {action:'disconnect'}  -> forget the account and the token
 //
 // And one action with no founder behind it (Build 701):
@@ -66,6 +67,11 @@ const KEEPALIVE_WHEN_DAYS_LEFT = 50;
 const IG_AUTH = "https://www.instagram.com/oauth/authorize";
 const IG_TOKEN = "https://api.instagram.com/oauth/access_token";
 const IG_GRAPH = "https://graph.instagram.com";
+// Build 783: how much of the account the grid reads. FEED_MAX by default,
+// FEED_CAP whatever a caller asks; at the app's page size of 24 that is at
+// most four or five calls to Instagram per refresh.
+const FEED_MAX = 90;
+const FEED_CAP = 150;
 
 function admin() {
   return createClient(
@@ -247,7 +253,14 @@ Deno.serve(async (req: Request) => {
       try { token = await liveToken(db, row); }
       catch (e) { return json({ connected: true, expired: true, items: [], error: String((e as Error).message) }); }
 
+      // Build 783: the grid is the profile, so it pages. `limit` is still the
+      // page size asked of Instagram (the app sends 24); the function now
+      // follows `paging.next` until it holds FEED_MAX items or Instagram has
+      // no more, instead of stopping at the first page. A caller that wants
+      // the old single page sends `max` equal to `limit`. Read only, same
+      // scope, same endpoint: only more of the account's own media.
       const limit = Math.max(1, Math.min(Number(b.limit) || 24, 50));
+      const max = Math.max(limit, Math.min(Number(b.max) || FEED_MAX, FEED_CAP));
       const fields = [
         "id", "caption", "media_type", "media_product_type", "media_url", "permalink",
         "thumbnail_url", "timestamp", "like_count", "comments_count", "is_shared_to_feed",
@@ -256,14 +269,30 @@ Deno.serve(async (req: Request) => {
       u.searchParams.set("fields", fields);
       u.searchParams.set("limit", String(limit));
       u.searchParams.set("access_token", token);
-      const r = await fetch(u.toString());
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        const msg = String(j?.error?.message || "Instagram refused the request");
-        await db.from("venia_instagram").update({ last_error: msg, updated_at: new Date().toISOString() })
-          .eq("id", "venia");
-        return json({ connected: true, items: [], error: msg }, 200);
+      const raw: Record<string, unknown>[] = [];
+      let next: string | null = u.toString(), pages = 0, partial = "";
+      while (next && raw.length < max && pages < Math.ceil(FEED_CAP / limit) + 1) {
+        const r: Response = await fetch(next);
+        // deno-lint-ignore no-explicit-any
+        const j: any = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          const msg = String(j?.error?.message || "Instagram refused the request");
+          if (!pages) {
+            await db.from("venia_instagram").update({ last_error: msg, updated_at: new Date().toISOString() })
+              .eq("id", "venia");
+            return json({ connected: true, items: [], error: msg }, 200);
+          }
+          // A later page failing keeps what came back; the grid is shorter,
+          // not empty, and says so without calling it an error.
+          partial = msg; break;
+        }
+        pages++;
+        raw.push(...((j.data || []) as Record<string, unknown>[]));
+        const n: string = String(j?.paging?.next || "");
+        // Only ever follow Instagram's own link: it carries the token.
+        next = n.startsWith(IG_GRAPH + "/") ? n : null;
       }
+      const more = !!next || raw.length > max;
       await db.from("venia_instagram").update({
         last_sync_at: new Date().toISOString(), last_error: "", updated_at: new Date().toISOString(),
       }).eq("id", "venia");
@@ -272,22 +301,36 @@ Deno.serve(async (req: Request) => {
       // that EXPIRES and must never be stored as a permanent asset — the app
       // keeps the id and the permalink and asks for the picture again. That is
       // why this function exists rather than a one-off import.
-      const items = (j.data || []).map((m: Record<string, unknown>) => ({
-        id: String(m.id),
-        caption: String(m.caption || ""),
-        kind: m.media_type === "VIDEO"
-          ? (m.media_product_type === "REELS" ? "reel" : "video")
-          : m.media_type === "CAROUSEL_ALBUM" ? "carousel" : "single",
-        surface: String(m.media_product_type || "FEED"),
-        mediaUrl: String(m.thumbnail_url || m.media_url || ""),
-        permalink: String(m.permalink || ""),
-        at: String(m.timestamp || ""),
-        likes: m.like_count ?? null,
-        comments: m.comments_count ?? null,
-      }));
+      const items = raw.slice(0, max).map((m: Record<string, unknown>) => {
+        // Build 783: every video Instagram makes now is a reel. A video with no
+        // product type (the field is documented for Facebook Login) is drawn
+        // as one; only a video Instagram itself calls FEED stays "video".
+        const isVideo = m.media_type === "VIDEO";
+        const reel = isVideo && m.media_product_type !== "FEED";
+        const shared = typeof m.is_shared_to_feed === "boolean" ? m.is_shared_to_feed : null;
+        return {
+          id: String(m.id),
+          caption: String(m.caption || ""),
+          kind: isVideo ? (reel ? "reel" : "video")
+            : m.media_type === "CAROUSEL_ALBUM" ? "carousel" : "single",
+          surface: String(m.media_product_type || (reel ? "REELS" : "FEED")),
+          mediaUrl: String(m.thumbnail_url || m.media_url || ""),
+          permalink: String(m.permalink || ""),
+          at: String(m.timestamp || ""),
+          likes: m.like_count ?? null,
+          comments: m.comments_count ?? null,
+          // Additive (Build 783). A reel with "also share to feed" off lives
+          // in the Reels tab only, so it is not on the profile grid.
+          sharedToFeed: reel ? shared : null,
+          onGrid: !(reel && shared === false),
+        };
+      });
       return json({
         connected: true, items,
         fetchedAt: new Date().toISOString(),
+        // Build 783: Instagram had more than `max`; and a later page that
+        // failed, said plainly rather than as an error.
+        more, pages, ...(partial ? { partial } : {}),
         // The picture links die; say when, so nothing downstream treats them as
         // storable. One hour is conservative — Meta does not publish the TTL.
         mediaUrlsExpire: true,
