@@ -112,6 +112,42 @@
       + '</div>';
     return '<div class="vn-set-cols"><div>' + left + '</div><div>' + right + '</div></div>';
   }
+  /* Build 772: Media contacts and Care label only point to where they live
+     now, so each reads as one row that goes there (a tap clicks the
+     section's own "Open …" button, setOpenContacts / setOpenCareLabel). */
+  const GO = {
+    'set-contacts': { btn: 'set-contacts-go', name: 'Media contacts', sub: 'They live in Press, under Contacts' },
+    'set-carelabel': { btn: 'set-carelabel-go', name: 'Care label template', sub: 'It lives in Product, beside the spec sheets' }
+  };
+  function paintGo(id){
+    const g = GO[id], sec = document.getElementById(id), c = sec && $(':scope > .ag-content', sec);
+    if (!g || !c) return;
+    let box = $(':scope > .vn-set-go', c);
+    if (!box) {
+      box = document.createElement('div'); box.className = 'vn-set-go';
+      box.innerHTML = '<div class="vn-list">' + row('data-go="1"', g.name, g.sub, '') + '</div>';
+      box.addEventListener('click', ev => { if (!ev.target.closest('[data-go]')) return; const b = document.getElementById(g.btn); if (b) b.click(); });
+      c.insertBefore(box, c.firstChild);
+    }
+  }
+  /* Data and backup: plain words on the classic cards (text only, and only
+     when it differs). */
+  const DATA_WORD = [
+    ['Export All Data', 'Export all data'], ['Download complete Command Center database as JSON', 'Download everything as one JSON file'],
+    ['Import Data', 'Import data'], ['Clear Command Center Data', 'Clear press and sales data'],
+    ['Clears leads, hits, pitches, watchlist — not PLM data', 'Clears leads, press hits, pitches and the watchlist. Your products stay.'],
+    ['People & access', 'People and access'], ['Adding a person, team or sales-agent portal, now happens in one place: Team & Access.', 'Add a person, a team or a sales agent in Team and access.'],
+    ['Open Team & Access →', 'Open Team and access'], ['↓ Export JSON', 'Export'], ['↑ Import JSON', 'Import'], ['⚠ Clear Data', 'Clear']
+  ];
+  function paintData(){
+    const sec = document.getElementById('set-data'); if (!sec) return;
+    $$('.ag-content div, .ag-content button', sec).forEach(el => {
+      if (el.children.length) return;
+      const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      const w = DATA_WORD.find(x => x[0] === t);
+      if (w && el.textContent !== w[1]) el.textContent = w[1];
+    });
+  }
   let lastHome = '';
   function paintSettings(sc){
     hook();
@@ -139,6 +175,8 @@
       } else if (home && back) back.remove();
     }
     if (!home && shown() === 'set-modules') paintModules();
+    if (!home && GO[shown()]) paintGo(shown());
+    if (!home && shown() === 'set-data') paintData();
   }
   function onHomeClick(ev){
     const b = ev.target.closest('button'); if (!b) return;

@@ -25,7 +25,7 @@
   const ST = () => window.STATE || {};
 
   /* view state (not stored): which folded parts are open */
-  const V = { qty: false, all: false };
+  const V = { qty: false, all: false, gone: false };
 
   const ACTION = [
     [/^no factory/, 'Pick a factory'],
@@ -108,23 +108,32 @@
       + '</div>';
     return h;
   }
+  function runRow(x, st){
+    let nm = (x.s && x.s.name) || (((x.po.items || [])[0] || {}).name) || x.po.id, code = (x.s && x.s.styleId) || '';
+    // A line named "VN-SS27-UB01 HORDEUM SHORTS": the code reads under the name.
+    const mm = !x.s && /^([A-Z]{2,}-[A-Z0-9-]+)\s+(.+)$/.exec(nm); if (mm) { code = mm[1]; nm = mm[2]; }
+    const col = x.po.colour || (x.s && x.s.colors) || '';
+    const sub = [col, x.units + ' unit' + (x.units === 1 ? '' : 's'), x.who, code].filter(Boolean).join(' · ');
+    const why = st === 'bad' ? (x.dc.short || ST_L.bad) : st === 'warn' && x.miss.length > 1 ? x.miss.length + ' things to settle' : '';
+    return '<button type="button" class="vn-row vn-pp-run" data-run="' + esc(x.po.id) + '"><span class="vn-pp-dot ' + st + '" aria-hidden="true"></span>'
+      + '<span class="vn-pp-sn"><b>' + esc(nm) + '</b><small>' + esc(sub) + '</small></span>'
+      + '<span class="vn-pp-nx"><b class="' + st + '">' + esc(x.next) + '</b>' + (why ? '<small>' + esc(why) + '</small>' : '') + '</span><i aria-hidden="true">›</i></button>';
+  }
   function runsHtml(d){
     let h = '<div class="vn-pp-h2" id="vn-pp-runs-h">' + esc(d.sea) + ' runs</div>';
     if (!d.info.length) return h + '<div class="vn-pp-empty">No open runs for ' + esc(d.sea) + '. Start them from step 2.</div>';
     ['bad', 'warn', 'ok'].forEach(st => {
-      const list = d.info.filter(x => x.st === st); if (!list.length) return;
-      h += '<div class="vn-sec vn-pp-sec ' + st + '">' + esc(ST_L[st]) + ' · ' + list.length + '</div><div class="vn-list">';
-      list.forEach(x => {
-        let nm = (x.s && x.s.name) || (((x.po.items || [])[0] || {}).name) || x.po.id, code = (x.s && x.s.styleId) || '';
-        // A line named "VN-SS27-UB01 HORDEUM SHORTS": the code reads under the name.
-        const mm = !x.s && /^([A-Z]{2,}-[A-Z0-9-]+)\s+(.+)$/.exec(nm); if (mm) { code = mm[1]; nm = mm[2]; }
-        const col = x.po.colour || (x.s && x.s.colors) || '';
-        const sub = [col, x.units + ' unit' + (x.units === 1 ? '' : 's'), x.who, code].filter(Boolean).join(' · ');
-        const why = st === 'bad' ? (x.dc.short || ST_L.bad) : st === 'warn' && x.miss.length > 1 ? x.miss.length + ' things to settle' : '';
-        h += '<button type="button" class="vn-row vn-pp-run" data-run="' + esc(x.po.id) + '"><span class="vn-pp-dot ' + st + '" aria-hidden="true"></span>'
-          + '<span class="vn-pp-sn"><b>' + esc(nm) + '</b><small>' + esc(sub) + '</small></span>'
-          + '<span class="vn-pp-nx"><b class="' + st + '">' + esc(x.next) + '</b>' + (why ? '<small>' + esc(why) + '</small>' : '') + '</span><i aria-hidden="true">›</i></button>';
-      });
+      const all = d.info.filter(x => x.st === st); if (!all.length) return;
+      // Build 772: runs whose product is no longer on file fold into one row
+      // (each still opens its run page once the row is open).
+      const gone = all.filter(x => !x.s), list = all.filter(x => x.s);
+      h += '<div class="vn-sec vn-pp-sec ' + st + '">' + esc(ST_L[st]) + ' · ' + all.length + '</div><div class="vn-list">';
+      list.forEach(x => { h += runRow(x, st); });
+      if (gone.length) {
+        h += '<button type="button" class="vn-row vn-pp-allrow vn-pp-gone" data-a="gone"><span class="vn-pp-sn"><b>' + gone.length + ' run' + (gone.length === 1 ? '' : 's') + ' for products no longer in the line</b>'
+          + '<small>Their product is no longer on file. Open one to see its factory and code.</small></span><span class="vn-rt">' + (V.gone ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>';
+        if (V.gone) gone.forEach(x => { h += runRow(x, st); });
+      }
       h += '</div>';
     });
     return h;
@@ -155,6 +164,7 @@
     if (a === 'produce') { call('rsPickStyle'); return; }
     if (a === 'runs') { const t = document.getElementById('vn-pp-runs-h'); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
     if (a === 'all') { V.all = !V.all; paint(root, true); return; }
+    if (a === 'gone') { V.gone = !V.gone; paint(root, true); return; }
   }
 
   function paint(root, fresh){
@@ -358,6 +368,8 @@
     if (a === 'tl-more') { TV.more = !TV.more; timeline(true); if (TV.more) { const c = document.getElementById('gantt-container'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); } return; }
     if (a === 'tl-cal') { const b = $('#gantt-container button[onclick^="scOpenModal"]'); if (b) b.click(); else { const d = tlData(); if (d.calSeason) call('scOpenModal', d.calSeason); } return; }
     if (a === 'iv-shop') { IV.shop = !IV.shop; inventory(true); return; }
+    if (a === 'sk-full') { SK.open = !SK.open; stock(); return; }
+    if (a && a.indexOf('sk:') === 0) { skSheet(a.slice(3)); return; }
     if (a === 'iv-full') { IV.full = !IV.full; inventory(true); if (IV.full) { const c = document.getElementById('inv-filters'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); } return; }
     if (a === 'iv-sync') { const b = document.getElementById('inv-sync-btn'); if (b) b.click(); return; }
     if (a && a.indexOf('iv-go-') === 0) { const t = document.getElementById('vn-iv-' + a.slice(6)); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
@@ -505,5 +517,102 @@
     });
   }
 
-  VN.production = { paint, primary, timeline, inventory };
+  /* ── Stock (Build 772) ──────────────────────────────────────────────────
+     Product > Production > Stock was every SKU in one table (a row per size
+     and colour). It reads as one row per product: its colours, how many
+     sizes, the factory and its stage; a tap shows its sizes and SKU codes.
+     The rows are read from the classic table itself (#art-table, as the
+     classic renderArticles drew it for the chosen filter), so what is listed
+     is exactly the classic page's; the filter is the classic pill (tapped),
+     and the classic table, filters and "Add SKU" form stay in the page,
+     one row away ("Every SKU, one by one"). */
+  const SK = { q: '', open: false };
+  function skRows(){
+    return $$('#art-table > tr').map(tr => {
+      const td = tr.children; if (td.length < 6) return null;
+      const t = i => (td[i].textContent || '').replace(/\s+/g, ' ').trim();
+      const sg = t(5), stage = /^sms$/i.test(sg) ? 'SMS' : sg.charAt(0).toUpperCase() + sg.slice(1);
+      return { sku: t(0), style: t(1), color: t(2), size: t(3), vendor: t(4) === '—' ? '' : t(4), stage };
+    }).filter(Boolean);
+  }
+  function skGroups(){
+    const by = new Map();
+    skRows().forEach(x => {
+      const k = x.style || 'Untitled';
+      if (!by.has(k)) by.set(k, { style: k, rows: [], colors: [], vendors: [], stages: [] });
+      const g = by.get(k); g.rows.push(x);
+      if (x.color && g.colors.indexOf(x.color) < 0) g.colors.push(x.color);
+      if (x.vendor && g.vendors.indexOf(x.vendor) < 0) g.vendors.push(x.vendor);
+      if (x.stage && g.stages.indexOf(x.stage) < 0) g.stages.push(x.stage);
+    });
+    return [...by.values()];
+  }
+  const skFilterBtns = () => $$('#art-filters .pill');
+  function skTopHtml(groups, shown){
+    const on = skFilterBtns().find(b => b.classList.contains('active'));
+    const n = shown.reduce((a, g) => a + g.rows.length, 0);
+    return '<div class="vn-sk-bar"><input type="search" placeholder="Search stock" aria-label="Search products, colours or SKU codes" autocomplete="off" value="' + esc(SK.q) + '">'
+      + '<button type="button" class="vn-btn vn-sk-filter" data-a="sk-filter">' + esc(on ? (on.textContent || '').trim() : 'All SKUs') + ' <span aria-hidden="true">▾</span></button></div>'
+      + '<div class="vn-sk-count">' + plural(shown.length, 'product') + ' · ' + plural(n, 'SKU') + '</div>';
+  }
+  function skListHtml(shown){
+    if (!shown.length) return '<div class="vn-pp-empty">' + (SK.q ? 'Nothing matches “' + esc(SK.q) + '”.' : 'No SKUs yet. They are made from a product’s colours and sizes.') + '</div>';
+    return '<div class="vn-list">' + shown.map(g => {
+      const sizes = []; g.rows.forEach(x => { if (x.size && sizes.indexOf(x.size) < 0) sizes.push(x.size); });
+      const sub = [g.colors.length === 1 ? g.colors[0] : g.colors.length ? plural(g.colors.length, 'colour') : '', plural(sizes.length, 'size'), g.vendors.join(', ')].filter(Boolean).join(' · ');
+      return '<button type="button" class="vn-row vn-sk-row" data-a="sk:' + esc(g.style) + '"><span class="vn-pp-sn"><b>' + esc(g.style) + '</b><small>' + esc(sub) + '</small></span>'
+        + '<span class="vn-rt">' + esc(g.stages.join(', ')) + '</span><i aria-hidden="true">›</i></button>';
+    }).join('') + '</div>';
+  }
+  function skSheet(style){
+    const g = skGroups().find(x => x.style === style); if (!g) return;
+    let h = '<p class="vn-sk-p">' + esc([plural(g.rows.length, 'SKU'), g.vendors.join(', '), g.stages.join(', ')].filter(Boolean).join(' · ')) + '</p>';
+    const cols = g.colors.length ? g.colors : [''];
+    cols.forEach(c => {
+      const rows = g.rows.filter(x => x.color === c || (!c && !x.color));
+      if (!rows.length) return;
+      h += '<div class="vn-sec">' + esc(c || 'No colour') + '</div><div class="vn-list">' + rows.map(x =>
+        '<div class="vn-row vn-sk-size"><span><b>' + esc(x.size || '—') + '</b></span><span class="vn-rt">' + esc(x.sku) + '</span></div>').join('') + '</div>';
+    });
+    const sty = (ST().styles || []).find(s => s && String(s.name || '').trim().toLowerCase() === style.toLowerCase());
+    if (sty) h += '<div class="vn-iv-acts"><button type="button" class="vn-btn" data-k="open">Open product</button></div>';
+    const body = VN.sheet(style, h);
+    body.addEventListener('click', ev => { const b = ev.target.closest('button[data-k="open"]'); if (b && sty) { VN.closeSheet(); call('openDp', sty.id); } });
+  }
+  function stock(){
+    const pg = document.getElementById('page-articles'); if (!pg || !document.getElementById('art-table')) return;
+    const flag = (k, on) => { if (pg.classList.contains(k) !== on) pg.classList.toggle(k, on); };
+    flag('vn-sk-on', true); flag('vn-sk-full', SK.open);
+    const groups = skGroups(), q = SK.q.trim().toLowerCase();
+    const shown = q ? groups.filter(g => (g.style + ' ' + g.rows.map(x => x.sku + ' ' + x.color + ' ' + x.size + ' ' + x.vendor).join(' ')).toLowerCase().indexOf(q) >= 0) : groups;
+    let top = $(':scope > .vn-sk-top', pg);
+    if (!top) {
+      top = document.createElement('div'); top.className = 'vn-sk-top';
+      top.addEventListener('input', ev => { if (ev.target.tagName === 'INPUT') { SK.q = ev.target.value || ''; stock(); } });
+      top.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-a="sk-filter"]'); if (!b) return;
+        ev.stopPropagation();
+        VN.menu(b, skFilterBtns().map(p => ({ label: (p.textContent || '').trim(), on: p.classList.contains('active'), run: () => { p.click(); setTimeout(stock, 30); } })));
+      });
+      pg.insertBefore(top, pg.firstChild);
+    }
+    const lst = hostIn(pg, 'vn-sk-list', null); if (top.nextElementSibling !== lst) top.insertAdjacentElement('afterend', lst);
+    const foot = hostIn(pg, 'vn-sk-foot', null); if (lst.nextElementSibling !== foot) lst.insertAdjacentElement('afterend', foot);
+    const h1 = skTopHtml(groups, shown);
+    if (top.__h !== h1) {
+      // keep the search box (and its caret) while typing; redraw the rest
+      const inp = $('input', top), cnt = $('.vn-sk-count', top), fb = $('.vn-sk-filter', top);
+      if (inp && cnt && fb) {
+        const tmp = document.createElement('div'); tmp.innerHTML = h1;
+        cnt.textContent = $('.vn-sk-count', tmp).textContent; fb.innerHTML = $('.vn-sk-filter', tmp).innerHTML;
+      } else top.innerHTML = h1;
+      top.__h = h1;
+    }
+    const h2 = skListHtml(shown);
+    if (lst.__h !== h2) { lst.__h = h2; lst.innerHTML = h2; }
+    const h3 = '<div class="vn-list vn-tl-tools"><button type="button" class="vn-row vn-pp-allrow" data-a="sk-full"><span class="vn-pp-sn"><b>Every SKU, one by one</b><small>The full table, and adding a SKU by hand</small></span><span class="vn-rt">' + (SK.open ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button></div>';
+    if (foot.__h !== h3) { foot.__h = h3; foot.innerHTML = h3; }
+  }
+
+  VN.production = { paint, primary, timeline, inventory, stock };
 })();

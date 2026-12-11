@@ -144,7 +144,7 @@
       return row({ open: 'quote', id: x.id, name: x.buyerName || 'Unnamed account',
         sub: [n ? n + ' styles' : '', x.season, x.orderId ? 'order #' + x.orderId : '', x.status === 'declined' ? 'not taken: ' + (x.declinedReason || 'no reason recorded') : ''].filter(Boolean).join(' · '),
         rtHtml: esc(money(x.total, x.currency)) + '<br>' + safe(() => slStatusChip('quote', x.status), esc(x.status || '')), dots: 'quote' });
-    })) : quiet('No quotes yet. Start one with + New Quote.');
+    })) : quiet('No quotes yet. Start one with + New quote.');
     const os = orders();
     h += sec('Orders', os.filter(o => !['delivered', 'cancelled'].includes(o.status)).length || '');
     h += os.length ? list(os.map(o => { const n = (o.items || []).length; const ship = safe(() => slOrderShipDate(o), '') || o.deliveryDate;
@@ -269,6 +269,9 @@
      Text only, under html.vn-on, only when it differs (so no repaint loop);
      the classic design never runs this file. */
   const setTxt = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
+  /* Build 772: which folded Buyers groups are open (view state, not stored). */
+  const SL_OPEN = Object.create(null);
+  const setCls = (el, k, on) => { if (el && el.classList.contains(k) !== !!on) el.classList.toggle(k, !!on); };
   function relabel(sc, s){
     const c = $(':scope .ag-work > .ag-content', sc); if (!c) return;
     if (s === 'buyers') {
@@ -278,6 +281,41 @@
       $$('.sl-pipe-stat[title]', c).forEach(el => { const t = el.getAttribute('title'), w = t.replace(/Stockist/, 'Stocks us').replace(/Dormant/, 'Not now'); if (w !== t) el.setAttribute('title', w); });
       // fit tags (Dream / Strong / Reach) are a guess at fit, not a stage
       $$('#sl-buyers-list .ag-lr-name > span[style]', c).forEach(el => { if (/^(dream|strong|reach)$/i.test((el.textContent || '').trim()) && el.title !== FIT_HINT) el.title = FIT_HINT; });
+      // Build 772: "Not now" and empty stages fold to one line that opens on
+      // a tap; the stage word leaves rows already under that stage; the
+      // country is not said twice; "last 2026-09-11" reads "Last contact Sep 11".
+      const bl = $('#sl-buyers-list', c);
+      if (bl) {
+        if (!bl.__vnFold) {
+          bl.__vnFold = true;
+          bl.addEventListener('click', ev => {
+            const hd = ev.target.closest('.vn-sl-fold > div:first-child'); if (!hd || !bl.contains(hd)) return;
+            const k = (hd.firstElementChild && hd.firstElementChild.textContent || '').trim();
+            SL_OPEN[k] = !SL_OPEN[k]; relabel(sc, 'buyers');
+          });
+        }
+        $$(':scope > div', bl).forEach(g => {
+          const hd = g.firstElementChild, box = $(':scope > .ag-list', g); if (!hd || !box || !hd.firstElementChild) return;
+          const lab = (hd.firstElementChild.textContent || '').trim();
+          const n = parseInt((hd.children[1] && hd.children[1].textContent) || '0', 10) || 0;
+          const fold = n === 0 || /^not now$/i.test(lab);
+          setCls(g, 'vn-sl-fold', fold); setCls(g, 'vn-sl-shut', fold && !SL_OPEN[lab]);
+          if (fold && hd.getAttribute('aria-expanded') !== String(!!SL_OPEN[lab])) { hd.setAttribute('role', 'button'); hd.setAttribute('aria-expanded', String(!!SL_OPEN[lab])); }
+          $$('.ag-list-row > div:nth-child(2) > span', box).forEach(sp => setCls(sp, 'vn-sl-same', (sp.textContent || '').trim().toLowerCase() === lab.toLowerCase()));
+        });
+        $$('.ag-list-row .ag-lr-sub', bl).forEach(el => {
+          if (el.children.length) return;
+          const t = el.textContent || '', parts = t.split(' · ');
+          if (parts.length < 2) return;
+          const last = parts[parts.length - 1].trim(), before = parts.slice(0, -1).join(' · ');
+          if (last && new RegExp('(^|[\\s,·])' + last.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i').test(before)) setTxt(el, before);
+        });
+        $$('.ag-list-row > div:nth-child(3) > span', bl).forEach(sp => {
+          if (sp.children.length) return;
+          const m = /^last (\d{4}-\d{2}-\d{2})$/.exec((sp.textContent || '').trim());
+          if (m) { let d = m[1]; try { d = window.veniaDate(m[1]); } catch(e){} setTxt(sp, 'Last contact ' + d); }
+        });
+      }
     } else if (s === 'linesheets') {
       $$('.ag-list-row-h > div', c).forEach(el => { if ((el.textContent || '').trim() === 'MOQ') setTxt(el, 'Minimum order'); });
       $$('.ag-sec-title', c).forEach(el => { if (el.children.length) return; const t = el.textContent, w = t.replace(/ Line Sheet Preview$/, ' wholesale catalogue').replace(/^Frozen Line Sheets$/, 'Frozen catalogues'); if (w !== t) setTxt(el, w); });
@@ -388,10 +426,10 @@
         return ownBtn(act, 'vn-sl-addshop', '+ Add a shop', 'Add a shop or stockist you sell to, or want to', () => slOpenBuyerModal(null));
       }
       drop(act, 'vn-sl-addshop');
-      if (classicAdd) { drop(act, 'vn-sl-newquote'); setTxt(classicAdd, '+ Add Buyer'); return classicAdd; }
+      if (classicAdd) { drop(act, 'vn-sl-newquote'); setTxt(classicAdd, '+ Add buyer'); return classicAdd; }
       let keep = btns.find(b => /new quote/i.test(b.textContent || '') && !b.classList.contains('vn-sl-newquote')) || null;
       // The classic Orders page has no bar button; Orders still offers + New Quote.
-      if (!keep && onOrders() && has('slOpenQuoteModal')) keep = ownBtn(act, 'vn-sl-newquote', '+ New Quote', '', () => slOpenQuoteModal(null));
+      if (!keep && onOrders() && has('slOpenQuoteModal')) keep = ownBtn(act, 'vn-sl-newquote', '+ New quote', '', () => slOpenQuoteModal(null));
       else if (keep) drop(act, 'vn-sl-newquote');
       if (keep && showNewOrder()) {
         let w = $(':scope > .vn-sl-also', act);

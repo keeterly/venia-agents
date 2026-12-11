@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '771',
+    version: '772',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -184,6 +184,8 @@
   document.addEventListener('click', ev => { if (!ev.target.closest('.vn-menu, .vn-dots')) closeMenu(); });
 
   /* ── the frame: title, one action, "…", segmented views ──────────────── */
+  const SENT = /^(\+\s*)?(New|Add|Log|Mark|Send|Start|Plan)\s+(Quote|Buyer|Coverage|Contact|Pitch|Post|Order|Run|Material|Supplier|Product|Sent|Samples|Pull|Item|Campaign|Launch|Brief)$/;
+  function sentence(t){ const m = SENT.exec(String(t || '').trim()); return m ? (m[1] || '') + m[2] + ' ' + m[3].toLowerCase() : t; }
   function label(b){ return (b.textContent || '').replace(/\s+/g, ' ').replace(/^[+＋]\s*/, '+ ').trim() || b.getAttribute('title') || b.getAttribute('aria-label') || 'Action'; }
   function globalItems(key){
     const out = [];
@@ -212,6 +214,9 @@
     else keep = btns.find(b => b.classList.contains('ag-btn-primary') || b.classList.contains('btn-primary')) || null;
     btns.forEach(b => { const h = b !== keep; if (b.classList.contains('vn-hide') !== h) b.classList.toggle('vn-hide', h); });
     if (keep && !keep.classList.contains('vn-keep')) keep.classList.add('vn-keep');
+    // Build 772: the kept button in sentence case ("+ New Quote" reads
+    // "+ New quote"), text only, on a button that is plain text.
+    if (keep && !keep.children.length) { const t = keep.textContent, w = sentence(t); if (w !== t) keep.textContent = w; }
     let dots = $(':scope > .vn-dots', act);
     if (!dots) {
       dots = document.createElement('button'); dots.type = 'button'; dots.className = 'vn-dots';
@@ -415,9 +420,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=771';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=772';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=771'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=772'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
