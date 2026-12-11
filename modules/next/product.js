@@ -61,7 +61,7 @@
     { grp: '', label: 'Edit season targets', when: () => curPage() === 'dashboard' && !!rpBtn(/^rpOpenModal/), go: () => { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); } },
     { grp: '', label: 'Season retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroOpen/), go: () => { const b = rpBtn(/^seasonRetroOpen/); if (b) b.click(); } },
     { grp: '', label: 'Saved retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroView/), go: () => { const b = rpBtn(/^seasonRetroView/); if (b) b.click(); } },
-    { grp: 'item', label: 'Samples', go: () => goPage('samples'), is: () => curPage() === 'samples' },
+    { grp: 'item', label: 'Sample rounds', go: () => goPage('samples'), is: () => curPage() === 'samples' },
     { grp: 'item', label: 'Fit notes', go: () => goPage('fitnotes'), is: () => curPage() === 'fitnotes' },
     /* "+ Run" is the primary on Production; these are its other ways in. */
     { grp: 'make', label: 'Start a production run', when: () => !onProd(), go: () => call('rsPickStyle') },
@@ -293,6 +293,12 @@
     const a = d.a, p = d.p, season = d.season;
     const cats = [...new Set([...Object.keys(p.cats || {}).filter(k => p.cats[k] > 0), ...Object.keys(a.cats || {})])];
     let h = '';
+    // Build 777: where the line is, by stage. Each count opens Products on
+    // that stage for this season (the classic dashOpenSeasonStyles).
+    const inSeason = (ST().styles || []).filter(s => s && s.status !== 'archived' && String(s.season || '').trim() === season);
+    const byStage = STAGES.concat(['sale']).map(k => ({ k, n: inSeason.filter(s => s.status === k).length })).filter(x => x.n);
+    if (byStage.length) h += '<div class="vn-pl-h">By stage</div><div class="vn-pl-stages" role="group" aria-label="Products by stage">'
+      + byStage.map(x => '<button type="button" data-go="stage:' + esc(x.k) + '"' + (x.k === 'sms' ? ' title="SMS: salesman samples"' : '') + '><b>' + x.n + '</b><span>' + esc(STAGE_L[x.k] || x.k) + '</span></button>').join('') + '</div>';
     if (cats.length) {
       const overs = [];
       h += '<div class="vn-pl-h">By category</div><div class="vn-list vn-pl-cats">' + cats.map(c => {
@@ -326,6 +332,7 @@
   }
   function lineGo(g){
     if (g === 'styles') call('dashOpenSeasonStyles');
+    else if (/^stage:/.test(g)) call('dashOpenSeasonStyles', g.slice(6));
     else if (g === 'margin') goPage('costs');
     else if (g === 'sellin') { call('cpGoto', 'sl'); setTimeout(() => call('agNavSl', 'quotes'), 150); }
     else if (g === 'targets') { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); }
@@ -355,6 +362,22 @@
     if (rest.__h !== h2) { rest.__h = h2; rest.innerHTML = h2; }
     const pg = document.getElementById('page-dashboard');
     if (pg && pg.classList.contains('vn-pl-on') !== !!d) pg.classList.toggle('vn-pl-on', !!d);
+    attentionWords();
+  }
+  /* Build 777: "Needs attention" in plain words. The rows are the classic
+     list (renderDashboard), each still runs its own onclick. */
+  const ATTN = [
+    [/^(\d+) styles? missing COGS$/, n => n === 1 ? '1 product has no cost to make yet' : n + ' products have no cost to make yet'],
+    [/^(\d+) styles? missing BOM$/, n => n === 1 ? '1 product has no materials list' : n + ' products have no materials list'],
+    [/^(\d+) styles? past drop date$/, n => n === 1 ? '1 product is past its drop date' : n + ' products are past their drop date'],
+    [/^(\d+) styles? missing label content/, n => n === 1 ? '1 product needs fibre content or origin for its care label' : n + ' products need fibre content or origin for the care label']
+  ];
+  function attentionWords(){
+    $$('#dash-quick-actions > div:not(.qa-nav) > div > div:nth-child(2)').forEach(el => {
+      if (el.children.length) return;
+      const t = (el.textContent || '').trim();
+      for (const [re, fn] of ATTN) { const m = re.exec(t); if (m) { setTxt(el, fn(+m[1])); if (el.title !== t) el.title = t; return; } }
+    });
   }
 
   /* ── No products yet (Build 761) ─────────────────────────────────────────
@@ -367,7 +390,11 @@
     return '<div class="vn-first"><div class="vn-first-h">Add your first product</div>'
       + '<div class="vn-first-s">Everything you sell lives here: what it costs, what it is made of and how it is made.</div>'
       + '<div class="vn-first-a"><button type="button" class="vn-pri" data-first="add">+ Add a product</button>'
-      + (withImport ? '<button type="button" class="vn-first-link" data-first="import">Import a list</button>' : '') + '</div></div>';
+      + (withImport ? '<button type="button" class="vn-first-link" data-first="import">Import a list</button>' : '') + '</div>'
+      // Build 777: what happens after the first product, in order.
+      + '<ol class="vn-first-steps"><li><b>Add a product</b><span>A name, season and category to start.</span></li>'
+      + '<li><b>Give it a price and a materials list</b><span>The margin works itself out from what it costs.</span></li>'
+      + '<li><b>Make its spec sheet</b><span>Everything a maker needs, ready to send.</span></li></ol></div>';
   }
   function paintFirst(p){
     const pg = document.getElementById(p === 'dashboard' ? 'page-dashboard' : 'page-styles'); if (!pg) return;
@@ -405,8 +432,32 @@
     cols.forEach(c => { if (NEXT_OFF.indexOf(c.key) >= 0 && !c.lock) c.def = false; });
     if (curPage() === 'styles') call('renderStyles');
   }
+  /* Build 777: Products in plain words: "Samples" for the SMS stage (as the
+     Sales catalogue says it; SMS stays as the hint), "On sale", a search
+     that says what it finds, the check's line without "line sheet". The
+     classic pills and table are redrawn by renderStyles; this runs again. */
+  function stylesWords(){
+    const pg = document.getElementById('page-styles'); if (!pg) return;
+    $$('#styles-filters .pill', pg).forEach(b => {
+      const oc = b.getAttribute('onclick') || '';
+      if (/'sms'/.test(oc)) { setNodeText(b, /^\s*Sms\b/i, 'Samples', true); if (b.title !== SMS_HINT) b.title = SMS_HINT; }
+      else if (/'sale'/.test(oc)) setNodeText(b, /^\s*Sale\b/, 'On sale', true);
+    });
+    samplesBadges(pg);
+    const q = document.getElementById('styles-search');
+    const ph = 'Search products';
+    if (q && q.placeholder !== ph) q.placeholder = ph;
+    const ck = $('#styles-check > div > div:first-child > span:nth-child(2)', pg);
+    if (ck && !ck.children.length) {
+      const m = /^(\d+) styles? to fix before they reach a line sheet$/.exec((ck.textContent || '').trim());
+      if (m) setTxt(ck, +m[1] === 1 ? '1 product to fix before it goes in the wholesale catalogue' : m[1] + ' products to fix before they go in the wholesale catalogue');
+    }
+    $$('.mob-margin', pg).forEach(el => { if (el.children.length) return; const m = /^(\d+)% margin \/ (\d+)%$/.exec((el.textContent || '').trim()); if (m) setTxt(el, m[1] + '% margin, ' + m[2] + '% target'); });
+    $$('#styles-head th', pg).forEach(th => { setNodeText(th, /^\s*Style ID(?=\s*(↕|$))/, 'Code', true); setNodeText(th, /^\s*Style(?=\s*(↕|$))/, 'Product', true); });
+  }
   function paintStyles(){
     nextColumns();
+    stylesWords();
     const f = document.getElementById('styles-filters'); if (!f) return;
     let b = $(':scope > .vn-st-opt', f);
     if (!b) {
@@ -527,7 +578,7 @@
   /* ── THE STYLE PANEL AS THE CONTAINER ─────────────────────────────────── */
   const TABS = [['overview', 'Overview'], ['techpack', 'Spec sheet'], ['materials', 'Materials'], ['fit', 'Fit'], ['cost', 'Cost']];
   const STAGES = ['concept', 'design', 'sms', 'development', 'production', 'active'];
-  const STAGE_L = { concept: 'Concept', design: 'Design', sms: 'SMS', development: 'Development', production: 'Production', active: 'Active', sale: 'On sale', archived: 'Archived' };
+  const STAGE_L = { concept: 'Concept', design: 'Design', sms: 'Samples', development: 'Development', production: 'Production', active: 'Active', sale: 'On sale', archived: 'Archived' };
   const dp = { tab: 'overview', sid: null, open: false };
 
   /* Lent page containers. home = where each lives on its classic page. */
@@ -591,8 +642,46 @@
       else if (/^sample rounds/.test(t)) k = 'fit';
       else if (/^bom\b/.test(t) || /^pom\b/.test(t)) k = 'none'; // the full sheets are the tabs
       else if (/^colorways/.test(t)) k = 'materials';
+      if (/^dev checklist/.test(t)) ch.dataset.vnCl = '1';
       ch.dataset.vnIn = k;
     });
+    relabelPanel();
+  }
+  /* Build 777: plain words in the panel (display only; the classic panel is
+     redrawn on every open, so this runs on each sync and changes nothing the
+     second time). */
+  const setTxt = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
+  /* The last text node of an element (a button with an icon, a pill with its
+     count): only that text changes, the icon or count stays. */
+  function setNodeText(el, re, to, first){
+    if (!el) return;
+    const nodes = [...el.childNodes].filter(n => n.nodeType === 3 && n.nodeValue.trim());
+    const n = first ? nodes[0] : nodes[nodes.length - 1];
+    if (!n) return;
+    const v = n.nodeValue.replace(re, to);
+    if (v !== n.nodeValue) n.nodeValue = v;
+  }
+  const SMS_HINT = 'SMS: salesman samples';
+  function samplesBadges(root){
+    if (!root) return;
+    $$('.badge.b-sms', root).forEach(el => { if (el.children.length) return; setTxt(el, 'Samples'); if (el.title !== SMS_HINT) el.title = SMS_HINT; });
+  }
+  const SEC_T = { 'Style Specs': 'Details', 'Dev Checklist': 'Checklist', 'Factory Thread': 'Factory messages', 'Costing': 'Price and cost' };
+  function relabelPanel(){
+    const p = P(); if (!p) return;
+    samplesBadges(p);
+    setNodeText($('#dp-advance-btn', p), /Advance\s*$/, 'Move on');
+    setNodeText($('#dp-back-btn', p), /Back\s*$/, 'Move back');
+    const adv = $('#dp-advance-btn', p); if (adv && adv.title !== 'Move this product to the next stage') adv.title = 'Move this product to the next stage';
+    const bk = $('#dp-back-btn', p); if (bk && bk.title !== 'Move this product back one stage') bk.title = 'Move this product back one stage';
+    setNodeText($('#dp-meta .dp-hero-add', p), /Add style photo\s*$/, 'Add a photo');
+    $$('#dp-body > * > .dp-sec-title', p).forEach(t => {
+      const el = t.children.length ? t.firstElementChild : t;
+      const w = SEC_T[(el.textContent || '').trim()]; if (w) setTxt(el, w);
+    });
+    const cl = $('#dp-body > [data-vn-cl]', p);
+    if (cl) $$('div', cl).forEach(d => { if (d.children.length || !/complete · [A-Z]+ stage$/.test(d.textContent || '')) return;
+      setTxt(d, d.textContent.replace(/complete · ([A-Z]+) stage$/, (m, k) => 'done, ' + (STAGE_L[k.toLowerCase()] || k).toLowerCase() + ' stage')); });
   }
 
   function setTab(t){
@@ -765,19 +854,48 @@
     let tm = null; try { tm = typeof styleRetTarget === 'function' ? styleRetTarget(s) : null; } catch(e){}
     return { m, tm };
   }
+  /* Build 777: ONE next step per product, the way Sales shows one on each
+     buyer, quote and order. Read only: the basics first (a picture, a price,
+     a materials list, the spec sheet, the cost to make, the care label), then
+     the stage's own checklist, then moving on to the next stage. `act` names
+     what the button does on a tap: a tab of this panel, or the panel's own
+     classic button (the photo slot, Edit, Advance). Nothing here writes. */
+  const hasBom = s => { try { return ((ST().bom || {})[s.id] || []).length > 0; } catch(e){ return false; } };
+  const tpReady = s => { try { const r = window.tpReadiness(s); return r && r.items ? r : null; } catch(e){ return null; } };
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  function nextStep(s){
+    const st = s.status || 'concept', i = STAGES.indexOf(st);
+    const at = k => i >= STAGES.indexOf(k);
+    if (st === 'archived') return { text: 'Archived', sub: 'Restore it from More to work on it again.' };
+    if (!s.photoUrl && !at('sms')) return { text: 'Add a photo or sketch', sub: 'It shows on the line, the spec sheet and the wholesale catalogue.', act: 'photo', label: 'Add photo' };
+    if (!(+s.retail > 0)) return { text: 'Set a price', sub: 'The retail and wholesale price. The margin works itself out.', act: 'cost', label: 'Set price' };
+    if (at('design') && !hasBom(s)) return { text: 'Add a materials list', sub: 'Fabric, trims and labels, and what each costs.' + (s.fabric ? ' Its fabric goes in first.' : ''), act: 'materials', label: 'Open materials' };
+    const r = tpReady(s);
+    if (r && r.items.length) {
+      const miss = r.items.filter(x => !x.ok).length, ok = r.items.length - miss;
+      if (st === 'design' && miss > r.items.length / 2) return { text: 'Start the spec sheet', sub: ok + ' of ' + r.items.length + ' things a factory needs are in.', act: 'techpack', label: 'Open spec sheet' };
+      if ((st === 'sms' || st === 'development') && miss) return { text: 'Finish the spec sheet', sub: plural(miss, 'thing', 'things') + ' a factory still needs.', act: 'techpack', label: 'Open spec sheet' };
+      if (at('production') && r.items.some(x => /fib|fiber/i.test(x.label) && !x.ok)) return { text: 'Add fibre content and origin', sub: 'Needed on the care label before it ships.', act: 'techpack', label: 'Open spec sheet' };
+    }
+    if (at('development') && !(+s.cogs > 0)) return { text: 'Add the cost to make', sub: 'What one costs you to make, so the margin is real.', act: 'cost', label: 'Open cost' };
+    const cl = checklist(s), nx = cl.find(c => !c.done);
+    if (nx) { const t = tabFor(nx.text); return { text: nx.text, sub: 'Next on the ' + (STAGE_L[st] || st).toLowerCase() + ' checklist. Tick it when it is done.', act: t || 'checklist', label: t === 'techpack' ? 'Open spec sheet' : t === 'materials' ? 'Open materials' : t === 'fit' ? 'Open fit' : t === 'cost' ? 'Open cost' : 'See checklist' }; }
+    if (i >= 0 && i < STAGES.length - 1) return { text: 'Move it to ' + STAGE_L[STAGES[i + 1]], sub: 'Everything for ' + (STAGE_L[st] || st).toLowerCase() + ' is done.', act: 'advance', label: 'Move to ' + STAGE_L[STAGES[i + 1]] };
+    return { text: st === 'sale' ? 'On sale' : 'Ready to sell', sub: 'Nothing left to do on this product.' };
+  }
+  function nextHtml(s){
+    const n = nextStep(s);
+    return '<div class="vn-p-next"><div class="vn-p-next-t"><span>Next step</span><b>' + esc(n.text) + '</b>' + (n.sub ? '<small>' + esc(n.sub) + '</small>' : '') + '</div>'
+      + (n.act ? '<button type="button" class="vn-p-next-b" data-go="' + esc(n.act) + '">' + esc(n.label) + '</button>' : '') + '</div>';
+  }
   function summaryHtml(s){
     const i = STAGES.indexOf(s.status);
-    const stage = i >= 0 ? 'Stage ' + (i + 1) + ' of ' + STAGES.length + ', ' + (STAGE_L[s.status] || s.status) : (STAGE_L[s.status] || s.status || 'No stage');
-    const cl = checklist(s), done = cl.filter(c => c.done).length, nx = cl.find(c => !c.done);
-    let next = '', nextTab = '';
-    if (s.status === 'archived') next = 'Archived. Restore it from More to work on it.';
-    else if (nx) { next = nx.text; nextTab = tabFor(nx.text) || 'checklist'; }
-    else if (i >= 0 && i < STAGES.length - 1) next = 'Checklist done. Advance to ' + STAGE_L[STAGES[i + 1]] + '.';
+    const stage = (STAGE_L[s.status] || s.status || 'No stage') + (i >= 0 ? '<small>stage ' + (i + 1) + ' of ' + STAGES.length + '</small>' : '');
+    const cl = checklist(s), done = cl.filter(c => c.done).length;
     const mg = marginOf(s);
     const mCls = mg.m == null ? '' : mg.tm ? (mg.m >= mg.tm ? 'good' : mg.m < mg.tm - 5 ? 'bad' : 'warn') : '';
-    return '<div class="vn-dp-sum">'
-      + '<div class="vn-dp-stage">' + esc(stage) + (cl.length ? '<span>' + done + ' of ' + cl.length + ' done</span>' : '') + '</div>'
-      + (next ? '<button type="button" class="vn-dp-next" data-go="' + esc(nextTab) + '"><span>Next</span><em>' + esc(next) + '</em>' + (nextTab ? '<i>›</i>' : '') + '</button>' : '')
+    return nextHtml(s) + '<div class="vn-dp-sum">'
+      + '<button type="button" class="vn-dp-stage" data-go="checklist" title="' + esc(s.status === 'sms' ? 'SMS: salesman samples' : '') + '"><span>Stage</span><em>' + stage + '</em>' + (cl.length ? '<small class="vn-dp-cl">' + done + ' of ' + cl.length + ' done</small>' : '') + '<i>›</i></button>'
       + '<button type="button" class="vn-dp-margin" data-go="cost"><span>Margin, landed</span><em><b class="' + mCls + '">' + (mg.m == null ? 'Not costed' : mg.m + '%') + '</b>'
       + (mg.tm ? ' <small>' + esc(mg.tm) + '% target</small>' : '') + '</em><i>›</i></button>'
       + '</div>';
@@ -801,13 +919,17 @@
       if (top && sumEl.parentNode !== top) top.appendChild(sumEl);
     }
   }
+  /* The panel's own classic buttons, clicked where they are. */
+  const panelBtn = sel => { const p = P(); return p ? $(sel, p) : null; };
+  function runNext(g){
+    if (g === 'checklist') { const c = $$('#dp-body > [data-vn-cl]')[0]; if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+    if (g === 'photo') { const b = panelBtn('#dp-meta .dp-hero-add'); if (b) b.click(); else call('dpUploadHero', dp.sid || ST().currentStyleId); return; }
+    if (g === 'advance') { const b = panelBtn('#dp-advance-btn'); if (b) b.click(); return; }
+    if (g) setTab(g);
+  }
   function wireSummary(el){
     if (!el) return;
-    $$('[data-go]', el).forEach(b => b.addEventListener('click', () => {
-      const g = b.dataset.go;
-      if (g === 'checklist') { const c = $$('#dp-body > [data-vn-in]').find(x => /dev checklist/i.test(x.textContent || '')); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
-      if (g) setTab(g);
-    }));
+    $$('[data-go]', el).forEach(b => b.addEventListener('click', () => runNext(b.dataset.go)));
   }
 
   /* Open, redraw, close: follow the panel. */
@@ -859,18 +981,43 @@
   let pageMo = null;
   function watchPages(){
     if (pageMo) return;
-    const ids = ['production-content', 'dash-rangeplan', 'styles-check', 'gantt-container', 'inv-content'];
+    const ids = ['production-content', 'dash-rangeplan', 'styles-check', 'gantt-container', 'inv-content', 'styles-table', 'styles-head', 'dash-quick-actions', 'page-styles'];
     const els = ids.map(i => document.getElementById(i)).filter(Boolean);
     if (!els.length) return;
     pageMo = new MutationObserver(() => VN.schedule());
     els.forEach(el => pageMo.observe(el, { childList: true }));
   }
+  /* Build 777: the "+ Product" form says product. Words only: every field,
+     its id and saveStyle() are the classic ones. Runs when the form opens. */
+  function styleFormWords(){
+    const m = document.getElementById('style-modal');
+    if (!m || !m.classList.contains('open') || !H.classList.contains('vn-on')) return;
+    const t = document.getElementById('style-modal-title');
+    if (t) { const w = { 'New Style': 'New product', 'Edit Style': 'Edit product' }[(t.textContent || '').trim()]; if (w) setTxt(t, w); }
+    setTxt($('.sm-quick-hint-title', m), 'Start in seconds');
+    setTxt($('.sm-quick-hint-sub', m), 'A name, season and category are enough. The price, materials, sizes, colours and files come after you save: open the product to add them.');
+    const sec = $('#sm-tab-identity .form-section-title', m); if (sec && /^style identity$/i.test(sec.textContent.trim())) setTxt(sec, 'The basics');
+    const lab = f => $('label.fl[for="' + f + '"]', m);
+    if (lab('sm-name') && /^Style Name/.test(lab('sm-name').textContent)) setTxt(lab('sm-name'), 'Name *');
+    if (lab('sm-sid') && /^Style ID/.test(lab('sm-sid').textContent)) setTxt(lab('sm-sid'), 'Code (made for you)');
+    $$('label.fl', m).forEach(l => { if (/^Line sheet flags$/.test(l.textContent.trim())) setTxt(l, 'Wholesale catalogue tags'); });
+    const o = $('#sm-status option[value="sms"]', m); if (o && o.textContent !== 'Samples (SMS)') o.textContent = 'Samples (SMS)';
+    const sv = $('button[onclick="saveStyle()"]', m); if (sv && /^Save Style$/.test(sv.textContent.trim())) setTxt(sv, 'Save product');
+  }
+  let formMo = null;
+  function watchForm(){
+    const m = document.getElementById('style-modal'); if (!m || formMo) return;
+    formMo = new MutationObserver(() => { try { styleFormWords(); } catch(e){} });
+    formMo.observe(m, { attributes: true, attributeFilter: ['class'] });
+    const t = document.getElementById('style-modal-title'); if (t) formMo.observe(t, { childList: true });
+  }
+
   /* Build 764: the spec sheet's own buttons open these tabs (techpack.js). */
   VN.product = Object.assign(VN.product || {}, { setTab: t => { if (P() && P().classList.contains('open')) setTab(t); } });
 
   function boot(){
     if (!H.classList.contains('vn-on')) { setTimeout(boot, 200); return; }
-    wrapClose(); watchPanel(); watchPages();
+    wrapClose(); watchPanel(); watchPages(); watchForm();
     setTimeout(wrapClose, 1500);
     try { syncPanel(); } catch(e){}
   }
