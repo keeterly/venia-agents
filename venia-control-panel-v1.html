@@ -4415,11 +4415,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') !== '1') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=764';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=765';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=764'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=765'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4427,8 +4427,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=764">
-<script src="/modules/goods/goods.js?b=764" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=765">
+<script src="/modules/goods/goods.js?b=765" defer></script>
 </head>
 <body>
 <script>
@@ -4586,7 +4586,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '764';
+  const BUILD = '765';
   const BUILD_DATE = '2026.12.10';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -25081,6 +25081,9 @@ function tpFamilyCopy(from, to, replace){
     if (!to.sketchUrls) to.sketchUrls = {};
     if (!replace && to.sketchUrls[v]) return;
     if (to.sketchUrls[v] !== src) { to.sketchUrls[v] = src; fields++; }
+    // Build 765: the flat's markup goes with it (arrows, lines, circles).
+    const mk = ((from.sketchAnno||{})[v]);
+    if (mk && mk.length && (replace || !((to.sketchAnno||{})[v]||[]).length)) { to.sketchAnno = Object.assign({}, to.sketchAnno||{}, { [v]: JSON.parse(JSON.stringify(mk)) }); }
   });
   if ((from.callouts||[]).length && (replace || !(to.callouts||[]).length)) {
     to.callouts = JSON.parse(JSON.stringify(from.callouts)); fields++;
@@ -25227,6 +25230,13 @@ function tpIssueDiff(prev, cur){
   });
   const co = (x) => JSON.stringify((x.style.callouts||[]).map(c => [c.num, c.text||'', c.type||'', Math.round(c.x||0), Math.round(c.y||0)]));
   if (co(prev) !== co(cur)) out.push('Callouts changed (' + (prev.style.callouts||[]).length + ' → ' + (cur.style.callouts||[]).length + ')');
+  // Build 765: markup on the flats and the pack's other photos.
+  const mk = (x) => JSON.stringify((x.style.sketchAnno||{}).front||[]) + JSON.stringify((x.style.sketchAnno||{}).back||[]);
+  if (mk(prev) !== mk(cur)) out.push('Markup on the flats changed');
+  const im = (x) => (x.style.tpImages||[]).filter(i => i && i.url);
+  const ia = im(prev), ib = im(cur);
+  if (JSON.stringify(ia.map(i => [i.sec, i.url])) !== JSON.stringify(ib.map(i => [i.sec, i.url]))) out.push('Photos changed (' + ia.length + ' → ' + ib.length + ')');
+  else if (JSON.stringify(ia.map(i => [i.caption||'', i.annotations||[]])) !== JSON.stringify(ib.map(i => [i.caption||'', i.annotations||[]]))) out.push('Photo notes or markup changed');
   const ops = (x) => JSON.stringify((x.style.sewOps||[]).map(o => [o.loc||'', o.ins||'', o.stitch||'']));
   if (ops(prev) !== ops(cur)) out.push('Sewing operations changed');
   // BOM, by material
@@ -26126,7 +26136,7 @@ function renderTechPackWork(s) {
     ${secHead('sk','Flat sketch &amp; callouts')}
     ${secBody('sk')}
       <div class="tp-co-legend">
-        <span style="letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:700">Click to drop a callout · drag a pin to move it →</span>
+        <span class="tp-co-how" style="letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:700">${tpaCoarse() ? 'Tap a flat to mark it up →' : 'Click a flat to drop a numbered note · Mark up for arrows, lines and circles →'}</span>
         ${Object.entries(TP_CO_TYPES).map(([k,t])=>`<span><span class="dot" style="background:${t.color}"></span>${t.label}</span>`).join('')}
       </div>
       <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-bottom:16px">
@@ -26134,21 +26144,24 @@ function renderTechPackWork(s) {
           const sketchUrl = (s.sketchUrls||{})[v]||'';
           const pins = (s.callouts||[]).map((c,i)=>({c,i})).filter(o=>o.c.view===v && o.c.x!=null);
           return `<div>
-            <div class="tp-sketch-wrap" onclick="tpSketchClick(event,'${s.id}','${v}')" style="border:1px dashed #c8c8c8;aspect-ratio:4/5;width:100%;max-width:380px;margin:0 auto;display:flex;align-items:center;justify-content:center;background:#fafafa;position:relative;flex-direction:column;overflow:hidden">
+            <div class="tp-sketch-wrap" data-sid="${s.id}" data-v="${v}" onclick="tpFlatTap(event,'${s.id}','${v}')" style="cursor:${sketchUrl?'crosshair':'pointer'};border:1px dashed #c8c8c8;aspect-ratio:4/5;width:100%;max-width:380px;margin:0 auto;display:flex;align-items:center;justify-content:center;background:#fafafa;position:relative;flex-direction:column;overflow:hidden">
               ${sketchUrl ? `<img src="${sketchUrl}" alt="${v}" style="width:100%;height:100%;object-fit:contain;position:absolute;inset:0;pointer-events:none" onerror="this.style.display='none'">` : ''}
               ${s.cloLink&&!sketchUrl?`<div style="text-align:center;padding:10px;z-index:1;pointer-events:none"><div style="font-size:10px;color:#27ae60;margin-bottom:4px;letter-spacing:1px">● CLO3D linked</div><div style="font-family:'DM Mono',monospace;font-size:7px;color:#666;word-break:break-all">${s.cloFile||''}</div><div style="font-size:10px;color:var(--muted);margin-top:6px">Paste a CLO snapshot below to annotate</div></div>`:
-              !sketchUrl?`<div style="text-align:center;color:#ccc;z-index:1;pointer-events:none"><div style="font-size:26px;margin-bottom:6px">◻</div><div style="font-size:10px;letter-spacing:1px;text-transform:uppercase">${v.toUpperCase()}</div><div style="font-size:10px;color:#ddd;margin-top:4px">Add a CLO or sketch image below</div></div>`:''}
+              !sketchUrl?`<div style="text-align:center;color:#999;z-index:1;pointer-events:none"><div style="font-size:26px;margin-bottom:6px;color:#ccc">+</div><div style="font-size:10px;letter-spacing:1px;text-transform:uppercase">${v === 'front' ? 'Front flat' : 'Back flat'}</div><div style="font-size:11px;color:#aaa;margin-top:4px">${tpaCoarse() ? 'Tap to add a sketch or photo' : 'Click, drop or paste a sketch'}</div></div>`:''}
+              ${sketchUrl ? tpAnnoSVG(((s.sketchAnno||{})[v])||[], 0.8) : ''}
               ${pins.map(({c,i})=>`<div class="tp-pin" style="left:${c.x}%;top:${c.y}%;background:${tpCoColor(c)}" title="${(c.text||'').replace(/"/g,'&quot;')} — drag to reposition" onpointerdown="tpPinDrag(event,'${s.id}',${i})">${c.num}</div>`).join('')}
               <div style="position:absolute;bottom:4px;right:6px;font-size:7px;color:#bbb;letter-spacing:1px;z-index:1;pointer-events:none">${v.toUpperCase()}</div>
             </div>
-            <div style="display:flex;gap:6px;align-items:center;margin-top:4px">
-              <input style="flex:1;font-size:10px;border:none;border-bottom:1px solid #e0e0e0;outline:none;font-family:'Helvetica Neue',sans-serif;background:transparent;padding:3px 0" value="${sketchUrl}" placeholder="Upload, or paste a CLO snapshot / image URL" onchange="tpUpdateSketch('${s.id}','${v}',this.value)">
-              <button onclick="tpUploadPhoto('${s.id}','${v}')" style="background:none;border:1px solid #e0e0e0;color:#666;font-size:10px;letter-spacing:1px;padding:3px 8px;cursor:pointer;white-space:nowrap;flex-shrink:0">↑ Upload</button>
-              ${sketchUrl?`<button onclick="tpUpdateSketch('${s.id}','${v}','')" style="background:none;border:none;color:#c0392b;font-size:14px;cursor:pointer;flex-shrink:0;padding:0">×</button>`:''}
+            <div class="tp-flat-acts">
+              ${sketchUrl?`<button type="button" onclick="tpAnnoOpen('${s.id}','flat','${v}')">Mark up</button>`:''}
+              <button type="button" onclick="tpUploadPhoto('${s.id}','${v}')">${sketchUrl?'Replace':'Upload'}</button>
+              <button type="button" class="tp-flat-link" onclick="tpFlatLink('${s.id}','${v}')" title="Paste a link to a CLO snapshot or an image">Link</button>
+              ${sketchUrl?`<button type="button" class="tp-flat-x" aria-label="Remove the ${v} flat" title="Remove" onclick="tpFlatRemove('${s.id}','${v}')">×</button>`:''}
             </div>
           </div>`;
         }).join('')}
       </div>
+      ${tpImgGalleryHTML(s,'sk')}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
         <div class="tpl">Callouts (${callouts.length}) — say what fabric goes where &amp; what construction goes with what</div>
         <button class="btn btn-ghost btn-sm" onclick="tpAddCallout('${s.id}')">+ Add (unplaced)</button>
@@ -26172,18 +26185,7 @@ function renderTechPackWork(s) {
       </div>
       ${tpFabricMap(s)}
       <div class="tp-fitphotos">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin:4px 0 6px">
-        <div class="tpl">Fit Photos (${fitPhotos.length})</div>
-        <button class="btn btn-ghost btn-sm" onclick="tpUploadFitPhoto('${s.id}')">↑ Upload photo</button>
-      </div>
-      ${fitPhotos.length?`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:6px;margin-bottom:12px">
-        ${fitPhotos.map((p,pi)=>`<div style="border:1px solid #e0e0e0;position:relative">
-          <a href="${p.url}" target="_blank"><img src="${p.url}" alt="${p.label}" style="width:100%;aspect-ratio:3/4;object-fit:cover;display:block;background:#f7f7f7" onerror="this.style.background='#f0f0f0'"></a>
-          <button onclick="tpRemoveFitPhoto('${s.id}',${pi})" style="position:absolute;top:3px;right:3px;background:rgba(0,0,0,.6);color:#fff;border:none;width:18px;height:18px;border-radius:50%;font-size:11px;line-height:1;cursor:pointer">×</button>
-          <div style="padding:5px 7px;font-size:10px;font-weight:600;color:#000">${p.label}</div>
-          <div style="padding:0 7px 5px;font-size:7.5px;color:var(--muted)">${p.round}</div>
-        </div>`).join('')}
-      </div>`:'<div style="font-size:10px;color:#c8c8c8;font-style:italic;margin-bottom:12px">No fit photos yet — upload sample shots to track fit rounds.</div>'}
+      ${tpImgGalleryHTML(s,'fit')}
       </div>
       ${ta('Design Brief / Direction for Manufacturer','desc','Design intent, silhouette notes, fit references, important details for the factory…',3)}
     </div>
@@ -26228,6 +26230,7 @@ function renderTechPackWork(s) {
       </table></div>` : `<div style="font-size:10px;color:var(--muted);font-style:italic;margin-bottom:8px">No operations yet — itemize each seam location the way the factory sews it.</div>`}
       <datalist id="tp-sew-locs"><option>All self seams</option><option>All lining seams</option><option>Side seams</option><option>Shoulder seams</option><option>Armhole</option><option>Sleeve hem</option><option>Body hem</option><option>CF / placket</option><option>CB seam</option><option>Neckline / collar</option><option>Waistband</option><option>Pocket join</option><option>Strap join</option><option>Topstitch — edge</option></datalist>
       <button class="btn btn-ghost btn-sm" style="margin-bottom:6px" onclick="tpSewAdd('${s.id}')">+ Add operation</button>
+      ${tpImgGalleryHTML(s,'con')}
       <div class="tp-subhead" style="margin-top:20px">Dyeing &amp; Finishing</div>
       <div class="tpg">
         ${ef('Fabric State','fabricState','',['finished','pfd','greige'])}
@@ -26246,6 +26249,7 @@ function renderTechPackWork(s) {
       </div>
       ${foldFlush('tpg2')}
       ${ta('Packaging Instructions','packaging','e.g. Fold flat, tissue wrap, VENIA dust bag…',2)}
+      ${tpImgGalleryHTML(s,'lab')}
     </div>
   </div>
 
@@ -26275,7 +26279,8 @@ function renderTechPackWork(s) {
           </tr>`).join('')}</tbody>
         </table>
       </div>
-      <div style="padding:0 18px 12px"><button class="btn btn-ghost btn-sm" onclick="goTo('pom',document.querySelector('[data-page=pom]'));setTimeout(()=>{document.getElementById('pom-style-select').value='${s.id}';pomSelectStyle('${s.id}');},50)">Manage POM →</button></div>`}
+      <div style="padding:0 18px 12px"><button class="btn btn-ghost btn-sm" onclick="goTo('pom',document.querySelector('[data-page=pom]'));setTimeout(()=>{document.getElementById('pom-style-select').value='${s.id}';pomSelectStyle('${s.id}');},50)">Manage POM →</button></div>
+      <div style="padding:0 18px 4px">${tpImgGalleryHTML(s,'pom')}</div>`}
     </div>
   </div>` : `
   <div class="tps tps-slim" data-sec="pom">
@@ -26604,7 +26609,8 @@ function renderTechPackWork(s) {
       <div style="padding:10px 18px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button class="btn btn-ghost btn-sm" onclick="goTo('bom',document.querySelector('[data-page=bom]'));setTimeout(()=>{document.getElementById('bom-style-select').value='${s.id}';bomSelectStyle('${s.id}');},50)">Manage BOM →</button>
         <span style="font-size:10px;color:var(--muted)">Fabrics sync from Pattern Card · Labels & trims → add via BOM page</span>
-      </div>`}
+      </div>
+      <div style="padding:0 18px 4px">${tpImgGalleryHTML(s,'bom')}</div>`}
     </div>
   </div>` : `
   <div class="tps tps-slim" data-sec="bom">
@@ -26954,6 +26960,796 @@ function tpUpdateSketch(styleId, view, url) {
   save();
   renderTechPack(styleId);
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  Build 765: TECH PACK PHOTOS AND MARKUP
+//  One photo slot for every place on the pack (more views, construction,
+//  labels and packaging, trims and materials, how to measure, fit photos):
+//  tap, drop, paste or camera, several at once, drag to reorder, replace,
+//  remove with undo, caption. One markup editor opens full screen on any of
+//  them and on the front and back flats: numbered notes, arrows, measuring
+//  lines labelled with a measurement point, circles, boxes and text.
+//
+//  DATA (all additive; nothing existing is moved, renamed or re-uploaded):
+//   - s.tpImages = [{ id, sec, url, caption, ar, at, annotations:[...] }]
+//     sec: 'sk' more views · 'con' construction · 'lab' labels and packaging
+//          · 'bom' trims and materials · 'pom' how to measure
+//   - s.fitPhotos rows (existing) may gain `annotations` and `ar`.
+//   - s.sketchAnno = { front:[...], back:[...] } holds the flats' shapes; the
+//     flats' numbered notes stay where they always were, in s.callouts.
+//   - an annotation is a vector record, never burned into the photo:
+//     {t:'pin',x,y,text,type} {t:'arrow'|'line'|'circle'|'box',x1,y1,x2,y2,c,label}
+//     {t:'text',x,y,text,c}. x and y are percent of the picture's frame.
+//  Writes happen only on a person's tap, through save(). Removing a photo
+//  drops the reference only (the stored file is never deleted) and offers Undo.
+// ═══════════════════════════════════════════════════════════════════════════
+const TP_IMG_SECS = {
+  sk:  { t:'More views', hint:'Side, detail, inside, close-up or a colour reference', sug:['Side','Detail','Inside','Close-up','Print / colour','Back detail'] },
+  con: { t:'Construction photos', hint:'Seams, finishes and how it goes together', sug:['Seam finish','Hem','Closure','Pocket','Inside finish'] },
+  lab: { t:'Labels and packaging photos', hint:'Where labels sit, hang tag, folding and bag', sug:['Main label','Care label','Hang tag','Folding','Polybag'] },
+  bom: { t:'Trims and materials photos', hint:'Zips, buttons, swatches and colour references', sug:['Main fabric','Lining','Zip','Button','Thread colour'] },
+  pom: { t:'How to measure', hint:'Draw a line for each point and label it', sug:['How to measure: front','How to measure: back'] },
+  fit: { t:'Fit photos', hint:'Sample shots from each fitting', sug:['Front','Back','Side','Fit issue'] }
+};
+const TPA_COLOURS = [['#d0021b','Red'],['#111111','Black'],['#2563a8','Blue'],['#ffffff','White']];
+const tpaEsc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tpaNum = (v, d) => { const n = parseFloat(v); return isFinite(n) ? n : (d == null ? 0 : d); };
+const tpaCoarse = () => { try { return matchMedia('(pointer:coarse)').matches; } catch(e){ return false; } };
+
+function tpImgList(s, sec){ return sec === 'fit' ? (s.fitPhotos || []) : (s.tpImages || []).filter(i => i && i.sec === sec); }
+// Where image i of a section lives: the real array and its index there.
+function tpImgRef(s, sec, i){
+  if (sec === 'fit') return { arr: s.fitPhotos || [], idx: i };
+  const arr = s.tpImages || []; let n = -1;
+  for (let k = 0; k < arr.length; k++) { if (arr[k] && arr[k].sec === sec && ++n === i) return { arr, idx: k }; }
+  return { arr, idx: -1 };
+}
+function tpImgCaption(sec, it){ if (!it) return ''; return sec === 'fit' ? (it.label === 'Fit photo' ? '' : (it.label || '')) : (it.caption || ''); }
+
+// The markup as an SVG laid over a frame of aspect `ar` (width / height).
+// withPins draws the numbered notes too (tiles, print); the editor draws
+// pins as HTML so they are big enough for a thumb.
+function tpAnnoSVG(list, ar, opts){
+  list = Array.isArray(list) ? list : [];
+  opts = opts || {};
+  const draw = list.filter(a => a && (a.t !== 'pin' || opts.pins));
+  if (!draw.length) return '';
+  const W = 1000, Hh = Math.round(W / (ar > 0 ? ar : 1));
+  const X = v => Math.round(tpaNum(v) * W) / 100, Y = v => Math.round(tpaNum(v) * Hh) / 100;
+  const sw = opts.sw || 6;
+  let n = 0;
+  const out = draw.map((a, i) => {
+    const c = a.c || '#d0021b', hit = opts.hit ? ` data-s="${opts.idx ? opts.idx[i] : i}"` : '';
+    const sel = opts.sel != null && opts.idx && opts.idx[i] === opts.sel;
+    if (a.t === 'pin') {
+      n++;
+      const col = tpCoColor(a), x = X(a.x), y = Y(a.y);
+      const pr = opts.pr || 27;
+      return `<g><circle cx="${x}" cy="${y}" r="${pr}" fill="${col}" stroke="#fff" stroke-width="${pr / 5.4}"/><text x="${x}" y="${y + pr * 0.4}" text-anchor="middle" font-size="${pr * 1.15}" font-weight="700" font-family="DM Mono,monospace" fill="#fff">${opts.nums ? opts.nums[n-1] : n}</text></g>`;
+    }
+    if (a.t === 'text') {
+      const x = X(a.x), y = Y(a.y);
+      return `<g${hit}>${opts.hit ? `<rect x="${x - 8}" y="${y - 40}" width="${Math.max(80, String(a.text||'').length * 19 + 16)}" height="54" fill="transparent" class="tpa-hit"/>` : ''}<text x="${x}" y="${y}" font-size="36" font-weight="700" font-family="Helvetica Neue,Arial,sans-serif" fill="${c}" stroke="${c === '#ffffff' ? '#000' : '#fff'}" stroke-width="7" paint-order="stroke" stroke-linejoin="round">${tpaEsc(a.text || (opts.hit ? 'Text' : ''))}</text>${sel ? `<rect x="${x - 8}" y="${y - 40}" width="${Math.max(80, String(a.text||'').length * 19 + 16)}" height="54" fill="none" stroke="#1d6ff2" stroke-width="3" stroke-dasharray="10 8"/>` : ''}</g>`;
+    }
+    const x1 = X(a.x1), y1 = Y(a.y1), x2 = X(a.x2), y2 = Y(a.y2);
+    const halo = c === '#ffffff' ? '#000' : '#fff';
+    let body = '', hitEl = '';
+    if (a.t === 'circle' || a.t === 'box') {
+      const l = Math.min(x1, x2), t = Math.min(y1, y2), w = Math.abs(x2 - x1), h = Math.abs(y2 - y1);
+      const shape = (stroke, wd) => a.t === 'circle'
+        ? `<ellipse cx="${l + w/2}" cy="${t + h/2}" rx="${w/2}" ry="${h/2}" fill="none" stroke="${stroke}" stroke-width="${wd}"/>`
+        : `<rect x="${l}" y="${t}" width="${w}" height="${h}" fill="none" stroke="${stroke}" stroke-width="${wd}"/>`;
+      body = shape(halo, sw + 4) + shape(c, sw);
+      if (opts.hit) hitEl = a.t === 'circle'
+        ? `<ellipse cx="${l + w/2}" cy="${t + h/2}" rx="${w/2}" ry="${h/2}" fill="none" stroke="transparent" stroke-width="40" class="tpa-hit"/>`
+        : `<rect x="${l}" y="${t}" width="${w}" height="${h}" fill="none" stroke="transparent" stroke-width="40" class="tpa-hit"/>`;
+    } else {
+      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+      if (a.t === 'arrow') {
+        const hl2 = 34, hw = 18, bx = x2 - ux * hl2, by = y2 - uy * hl2;
+        const head = `${x2},${y2} ${bx - uy * hw},${by + ux * hw} ${bx + uy * hw},${by - ux * hw}`;
+        body = `<line x1="${x1}" y1="${y1}" x2="${bx}" y2="${by}" stroke="${halo}" stroke-width="${sw + 4}" stroke-linecap="round"/><polygon points="${head}" fill="${halo}" stroke="${halo}" stroke-width="4" stroke-linejoin="round"/>`
+          + `<line x1="${x1}" y1="${y1}" x2="${bx}" y2="${by}" stroke="${c}" stroke-width="${sw}" stroke-linecap="round"/><polygon points="${head}" fill="${c}"/>`;
+      } else {
+        const tk = 18, px = -uy * tk, py = ux * tk;
+        const ln = (st, wd) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${st}" stroke-width="${wd}"/><line x1="${x1 + px}" y1="${y1 + py}" x2="${x1 - px}" y2="${y1 - py}" stroke="${st}" stroke-width="${wd}"/><line x1="${x2 + px}" y1="${y2 + py}" x2="${x2 - px}" y2="${y2 - py}" stroke="${st}" stroke-width="${wd}"/>`;
+        body = ln(halo, sw + 4) + ln(c, sw);
+        const lab = String(a.label || '').trim();
+        if (lab) {
+          const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, bw = Math.min(560, lab.length * 17 + 24);
+          body += `<rect x="${mx - bw/2}" y="${my - 24}" width="${bw}" height="44" rx="8" fill="#fff" stroke="${c === '#ffffff' ? '#000' : c}" stroke-width="3"/><text x="${mx}" y="${my + 9}" text-anchor="middle" font-size="27" font-weight="700" font-family="Helvetica Neue,Arial,sans-serif" fill="#000">${tpaEsc(lab.length > 30 ? lab.slice(0, 29) + '…' : lab)}</text>`;
+        }
+      }
+      if (opts.hit) hitEl = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="44" class="tpa-hit"/>`;
+    }
+    // The selected mark gets a soft blue glow under it.
+    const glow = !sel ? '' : (a.t === 'circle' || a.t === 'box')
+      ? body.replace(/stroke="[^"]*" stroke-width="[^"]*"/g, `stroke="#1d6ff2" stroke-opacity=".35" stroke-width="${sw + 22}"`).split('/>')[0] + '/>'
+      : `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#1d6ff2" stroke-opacity=".35" stroke-width="${sw + 22}" stroke-linecap="round"/>`;
+    return `<g${hit}>${glow}${body}${hitEl}</g>`;
+  }).join('');
+  return `<svg class="tpa-ov" viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:${opts.hit ? 'auto' : 'none'};z-index:2">${out}</svg>`;
+}
+function tpAnnoPins(list){ return (Array.isArray(list) ? list : []).filter(a => a && a.t === 'pin'); }
+
+// ── the slot: a gallery of tiles plus an "add" tile ───────────────────────
+function tpImgTile(s, sec, it, i){
+  const ar = tpaNum(it.ar, 0) > 0 ? tpaNum(it.ar) : 0.8;
+  const pins = tpAnnoPins(it.annotations), shapes = (it.annotations || []).length - pins.length;
+  const cap = tpImgCaption(sec, it);
+  const fr = ar >= 1 ? 'width:100%' : 'height:100%';
+  return `<figure class="tpi-tile" data-i="${i}">
+    <div class="tpi-box" role="button" tabindex="0" title="Mark up this photo" onclick="tpAnnoOpen('${s.id}','${sec}',${i})" onkeydown="if(event.key==='Enter')tpAnnoOpen('${s.id}','${sec}',${i})">
+      <div class="tpi-fr" style="aspect-ratio:${ar};${fr}"><img src="${tpaEsc(it.url)}" alt="${tpaEsc(cap || TP_IMG_SECS[sec].t)}" loading="lazy" onerror="this.closest('.tpi-box').classList.add('tpi-broken')">${tpAnnoSVG(it.annotations, ar, { pins: true, pr: 46, sw: 9 })}</div>
+      ${pins.length || shapes ? `<span class="tpi-badge">${pins.length ? pins.length + (pins.length === 1 ? ' note' : ' notes') : 'Marked up'}</span>` : ''}
+    </div>
+    <div class="tpi-bar">
+      <button type="button" class="tpi-grip" aria-label="Drag to reorder" title="Drag to reorder" onpointerdown="tpImgGrip(event,'${s.id}','${sec}',${i})">⠿</button>
+      <button type="button" onclick="tpAnnoOpen('${s.id}','${sec}',${i})">Mark up</button>
+      <button type="button" onclick="tpImgReplace('${s.id}','${sec}',${i})">Replace</button>
+      <button type="button" class="tpi-x" aria-label="Remove this photo" title="Remove" onclick="tpImgRemove('${s.id}','${sec}',${i})">×</button>
+    </div>
+    <input class="tpi-cap" list="tpi-sug-${sec}" value="${tpaEsc(cap)}" placeholder="Caption" aria-label="Caption" onchange="tpImgSetCaption('${s.id}','${sec}',${i},this.value)">
+    ${sec === 'fit' && it.round ? `<div class="tpi-round">${tpaEsc(it.round)}</div>` : ''}
+  </figure>`;
+}
+function tpImgGalleryHTML(s, sec, opts){
+  if (!s || !TP_IMG_SECS[sec]) return '';
+  opts = opts || {};
+  const L = tpImgList(s, sec), D = TP_IMG_SECS[sec];
+  return `<div class="tpi-gal" data-sid="${s.id}" data-sec="${sec}">
+    ${opts.noHead ? '' : `<div class="tpi-head"><span class="tpl">${D.t}${L.length ? ' (' + L.length + ')' : ''}</span><span class="tpi-hint">${D.hint}</span></div>`}
+    <div class="tpi-grid">
+      ${L.map((it, i) => tpImgTile(s, sec, it, i)).join('')}
+      <div class="tpi-add">
+        <button type="button" class="tpi-addb" onclick="tpImgAdd('${s.id}','${sec}')"><span aria-hidden="true">+</span> Add photos</button>
+        <button type="button" class="tpi-cam" onclick="tpImgAdd('${s.id}','${sec}',true)">Camera</button>
+        <small class="tpi-dz">or drop or paste here</small>
+      </div>
+    </div>
+    <datalist id="tpi-sug-${sec}">${D.sug.map(x => `<option value="${tpaEsc(x)}">`).join('')}</datalist>
+  </div>`;
+}
+window.tpImgGalleryHTML = tpImgGalleryHTML;
+
+function tpImgAfter(styleId){
+  clearTimeout(tpImgAfter._t);
+  tpImgAfter._t = setTimeout(() => {
+    try { if (typeof TP_STYLE_ID !== 'undefined' && TP_STYLE_ID === styleId && document.getElementById('techpack-content')) renderTechPack(styleId); } catch(e){}
+    try { if (window.VN && VN.schedule) VN.schedule(); } catch(e){}
+  }, 40);
+}
+function tpImgAspect(url, cb){
+  try {
+    const im = new Image();
+    im.onload = () => cb(im.naturalWidth && im.naturalHeight ? Math.round(im.naturalWidth / im.naturalHeight * 1000) / 1000 : null);
+    im.onerror = () => cb(null);
+    im.src = url;
+  } catch(e){ cb(null); }
+}
+// A new photo lands at the end of its section.
+function tpImgPush(styleId, sec, url){
+  tpImgAspect(url, ar => {
+    const s = STATE.styles.find(x => x.id === styleId); if (!s || !url) return;
+    if (sec === 'fit') {
+      if (!s.fitPhotos) s.fitPhotos = [];
+      const row = { url, label:'Fit photo', round:(s.sample||'') }; if (ar) row.ar = ar;
+      s.fitPhotos.push(row);
+    } else {
+      if (!s.tpImages) s.tpImages = [];
+      const row = { id:'img' + Date.now().toString(36) + Math.random().toString(36).slice(2,6), sec, url, caption:'', at:new Date().toISOString() };
+      if (ar) row.ar = ar;
+      s.tpImages.push(row);
+    }
+    save(); tpImgAfter(styleId);
+  });
+}
+function tpImgNoUpload(){ showToast('Photo upload is not available here','warning'); }
+function tpImgFiles(styleId, sec, files){
+  if (typeof window.veniaUploadFiles !== 'function') { tpImgNoUpload(); return 0; }
+  return window.veniaUploadFiles((sec === 'fit' ? 'fit-' : 'tp-' + sec + '-') + styleId, files, url => tpImgPush(styleId, sec, url));
+}
+window.tpImgAdd = function(styleId, sec, camera){
+  if (typeof window.veniaPickImages !== 'function') { tpImgNoUpload(); return; }
+  window.veniaPickImages((sec === 'fit' ? 'fit-' : 'tp-' + sec + '-') + styleId, { multiple: !camera, camera: !!camera }, url => tpImgPush(styleId, sec, url));
+};
+window.tpImgSetCaption = function(styleId, sec, i, val){
+  const s = STATE.styles.find(x => x.id === styleId); if (!s) return;
+  const r = tpImgRef(s, sec, i), it = r.arr[r.idx]; if (!it) return;
+  val = String(val || '').trim();
+  if (sec === 'fit') it.label = val || 'Fit photo'; else it.caption = val;
+  save();
+};
+window.tpImgReplace = function(styleId, sec, i){
+  if (typeof window.veniaPickImages !== 'function') { tpImgNoUpload(); return; }
+  window.veniaPickImages('tp-' + sec + '-' + styleId, {}, url => tpImgAspect(url, ar => {
+    const s = STATE.styles.find(x => x.id === styleId); if (!s) return;
+    const r = tpImgRef(s, sec, i), it = r.arr[r.idx]; if (!it) return;
+    it.url = url; if (ar) it.ar = ar;
+    save(); tpImgAfter(styleId); showToast('Photo replaced. Its notes stayed.','success');
+  }));
+};
+// Move image `from` to position `to` within its section.
+window.tpImgMove = function(styleId, sec, from, to){
+  const s = STATE.styles.find(x => x.id === styleId); if (!s) return;
+  const L = tpImgList(s, sec); if (from === to || from < 0 || to < 0 || from >= L.length || to >= L.length) return;
+  if (sec === 'fit') { const [it] = s.fitPhotos.splice(from, 1); s.fitPhotos.splice(to, 0, it); }
+  else {
+    const order = L.slice(); const [it] = order.splice(from, 1); order.splice(to, 0, it);
+    let k = 0; s.tpImages = s.tpImages.map(x => (x && x.sec === sec) ? order[k++] : x);
+  }
+  save(); tpImgAfter(styleId);
+};
+// Remove the reference only; the stored file stays. Undo puts it back.
+let TP_IMG_UNDO = null;
+window.tpImgRemove = function(styleId, sec, i){
+  const s = STATE.styles.find(x => x.id === styleId); if (!s) return;
+  const r = tpImgRef(s, sec, i); if (r.idx < 0) return;
+  const it = r.arr.splice(r.idx, 1)[0];
+  TP_IMG_UNDO = { styleId, kind:'img', sec, idx:r.idx, item:it };
+  save(); tpImgAfter(styleId); tpImgUndoBar('Photo removed');
+};
+window.tpFlatRemove = function(styleId, v){
+  const s = STATE.styles.find(x => x.id === styleId); if (!s || !s.sketchUrls || !s.sketchUrls[v]) return;
+  TP_IMG_UNDO = { styleId, kind:'flat', v, url:s.sketchUrls[v] };
+  s.sketchUrls[v] = '';
+  save(); tpImgAfter(styleId); tpImgUndoBar((v === 'front' ? 'Front' : 'Back') + ' flat removed');
+};
+window.tpImgUndo = function(){
+  const u = TP_IMG_UNDO; TP_IMG_UNDO = null;
+  const bar = document.getElementById('tpi-undo'); if (bar) bar.classList.remove('on');
+  if (!u) return;
+  const s = STATE.styles.find(x => x.id === u.styleId); if (!s) return;
+  if (u.kind === 'flat') { if (!s.sketchUrls) s.sketchUrls = {}; if (s.sketchUrls[u.v]) return; s.sketchUrls[u.v] = u.url; }
+  else {
+    const arr = u.sec === 'fit' ? (s.fitPhotos = s.fitPhotos || []) : (s.tpImages = s.tpImages || []);
+    arr.splice(Math.min(u.idx, arr.length), 0, u.item);
+  }
+  save(); tpImgAfter(u.styleId); showToast('Put back','success');
+};
+function tpImgUndoBar(msg){
+  let b = document.getElementById('tpi-undo');
+  if (!b) {
+    b = document.createElement('div'); b.id = 'tpi-undo'; b.setAttribute('role', 'status');
+    b.innerHTML = '<span></span><button type="button" onclick="tpImgUndo()">Undo</button>';
+    document.body.appendChild(b);
+  }
+  b.querySelector('span').textContent = msg;
+  b.classList.add('on');
+  clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove('on'); }, 7000);
+}
+
+// Drag the grip to reorder (mouse and touch alike).
+window.tpImgGrip = function(e, styleId, sec, i){
+  e.preventDefault(); e.stopPropagation();
+  const tile = e.target.closest('.tpi-tile'), grid = tile && tile.parentElement; if (!grid) return;
+  try { e.target.setPointerCapture(e.pointerId); } catch(_){}
+  const x0 = e.clientX, y0 = e.clientY; let to = i, moved = false;
+  tile.classList.add('tpi-drag');
+  const tiles = () => Array.from(grid.querySelectorAll('.tpi-tile'));
+  const move = ev => {
+    const dx = ev.clientX - x0, dy = ev.clientY - y0;
+    if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+    tile.style.transform = `translate(${dx}px,${dy}px)`;
+    let best = i, bd = Infinity;
+    tiles().forEach((t, k) => { const r = t.getBoundingClientRect(); const d = Math.hypot(ev.clientX - (r.left + r.width/2), ev.clientY - (r.top + r.height/2)); if (t !== tile && d < bd) { bd = d; best = k; } });
+    to = bd < 200 ? best : i;
+    tiles().forEach((t, k) => t.classList.toggle('tpi-target', k === to && to !== i));
+  };
+  const up = () => {
+    document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
+    tile.classList.remove('tpi-drag'); tile.style.transform = '';
+    tiles().forEach(t => t.classList.remove('tpi-target'));
+    if (moved && to !== i) tpImgMove(styleId, sec, i, to);
+  };
+  document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+};
+
+// Drop and paste: a gallery or a flat box takes the pictures dropped on it;
+// a paste goes to the last gallery or flat the person touched or pointed at.
+let TP_IMG_TARGET = null;
+function tpImgDropTarget(el){ return el && el.closest && el.closest('.tpi-gal, .tp-sketch-wrap[data-v]'); }
+function tpImgTakeFiles(t, files){
+  if (!t || !files || !files.length) return false;
+  if (t.classList.contains('tpi-gal')) return tpImgFiles(t.dataset.sid, t.dataset.sec, files) > 0;
+  const sid = t.dataset.sid, v = t.dataset.v;
+  const img = Array.prototype.find.call(files, f => /^image\//.test(f.type || ''));
+  if (!img || typeof window.veniaUploadFiles !== 'function') return false;
+  window.veniaUploadFiles('sketch-' + sid + '-' + v, [img], url => {
+    const s = STATE.styles.find(x => x.id === sid); if (!s) return;
+    if (!s.sketchUrls) s.sketchUrls = {};
+    s.sketchUrls[v] = url; save(); tpImgAfter(sid); showToast((v === 'front' ? 'Front' : 'Back') + ' flat added','success');
+  });
+  return true;
+}
+document.addEventListener('pointerover', e => { const t = tpImgDropTarget(e.target); if (t) TP_IMG_TARGET = t; }, true);
+document.addEventListener('dragover', e => {
+  const t = tpImgDropTarget(e.target); if (!t) return;
+  if (!e.dataTransfer || !Array.prototype.some.call(e.dataTransfer.types || [], x => x === 'Files')) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+  document.querySelectorAll('.tpi-over').forEach(x => { if (x !== t) x.classList.remove('tpi-over'); });
+  t.classList.add('tpi-over');
+});
+document.addEventListener('dragleave', e => { const t = tpImgDropTarget(e.target); if (t && !t.contains(e.relatedTarget)) t.classList.remove('tpi-over'); });
+document.addEventListener('drop', e => {
+  const t = tpImgDropTarget(e.target); if (!t) return;
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if (!files || !files.length) return;
+  e.preventDefault(); t.classList.remove('tpi-over'); TP_IMG_TARGET = t;
+  tpImgTakeFiles(t, files);
+});
+document.addEventListener('paste', e => {
+  const t = TP_IMG_TARGET; if (!t || !t.isConnected || !t.offsetParent) return;
+  if (document.getElementById('tpa') && document.getElementById('tpa').classList.contains('on')) return;
+  const items = Array.from((e.clipboardData && e.clipboardData.items) || []).filter(x => x.kind === 'file' && /^image\//.test(x.type));
+  if (!items.length) return;
+  const files = items.map(x => x.getAsFile()).filter(Boolean);
+  if (tpImgTakeFiles(t, files)) e.preventDefault();
+});
+
+// The flat boxes: an empty box asks for a picture; on a phone a tap on a
+// flat opens the markup editor (a desktop click still drops a note, as before).
+window.tpFlatTap = function(e, styleId, v){
+  if (e.target.closest('a,button,input,select,.tp-pin')) return;
+  const s = STATE.styles.find(x => x.id === styleId); if (!s) return;
+  if (!((s.sketchUrls||{})[v])) { if (!s.cloLink) tpUploadPhoto(styleId, v); else tpSketchClick(e, styleId, v); return; }
+  if (tpaCoarse()) { tpAnnoOpen(styleId, 'flat', v); return; }
+  tpSketchClick(e, styleId, v);
+};
+window.tpFlatLink = function(styleId, v){
+  const s = STATE.styles.find(x => x.id === styleId); if (!s) return;
+  const cur = (s.sketchUrls||{})[v] || '';
+  const u = prompt('Paste a link to the ' + v + ' flat (a CLO snapshot or an image link)', /^data:/.test(cur) ? '' : cur);
+  if (u == null) return;
+  tpUpdateSketch(styleId, v, String(u).trim());
+};
+
+// Measurement points a line can be labelled with: the style's own sheet.
+function tpaPomLabels(styleId){
+  const pts = ((STATE.pom || {})[styleId] || []).filter(p => p && p.point);
+  return pts.map(p => (p.code ? p.code + ' ' : '') + p.point);
+}
+
+// ── the markup editor ─────────────────────────────────────────────────────
+const TPA = { on:false };
+function tpaTarget(s, sec, key){
+  if (sec === 'flat') {
+    const v = key;
+    const pins = (s.callouts || []).map((c, ci) => ({ c, ci })).filter(o => o.c.view === v && o.c.x != null)
+      .map(o => ({ t:'pin', x:o.c.x, y:o.c.y, text:o.c.text || '', type:o.c.type || 'construction', _ci:o.ci }));
+    return { title: (v === 'front' ? 'Front' : 'Back') + ' flat', url: (s.sketchUrls || {})[v] || '', ar: 0.8, frame: true,
+      list: pins.concat(JSON.parse(JSON.stringify(((s.sketchAnno || {})[v]) || []))),
+      // Note numbers on a flat continue the pack's callout numbering.
+      nums: (list) => { const b = tpaFlatCallouts(s, v, list); return list.filter(a => a.t === 'pin').map(p => { const k = b.findIndex(c => c.__p === p); return k + 1; }); },
+      commit: (list) => {
+        const out = tpaFlatCallouts(s, v, list).map(c => { const x = Object.assign({}, c); delete x.__p; return x; });
+        s.callouts = out; tpRenumber(s);
+        const shapes = list.filter(a => a.t !== 'pin');
+        if (shapes.length || ((s.sketchAnno || {})[v] || []).length) s.sketchAnno = Object.assign({}, s.sketchAnno || {}, { [v]: shapes });
+      } };
+  }
+  const r = tpImgRef(s, sec, key), it = r.arr[r.idx];
+  if (!it) return null;
+  const cap = tpImgCaption(sec, it);
+  return { title: cap || (TP_IMG_SECS[sec] || {}).t || 'Photo', url: it.url, ar: tpaNum(it.ar, 0) > 0 ? tpaNum(it.ar) : 0,
+    list: JSON.parse(JSON.stringify(it.annotations || [])),
+    nums: (list) => list.filter(a => a.t === 'pin').map((p, k) => k + 1),
+    commit: (list, ar) => { if (list.length || it.annotations) it.annotations = list; if (ar && !(tpaNum(it.ar, 0) > 0)) it.ar = ar; } };
+}
+// The style's callouts with this flat's notes replaced by the editor's pins
+// (kept in place; new ones at the end). Each row carries __p = its pin.
+function tpaFlatCallouts(s, v, list){
+  const pins = list.filter(a => a.t === 'pin'), byCi = new Map();
+  pins.forEach(p => { if (p._ci != null) byCi.set(p._ci, p); });
+  const out = [];
+  (s.callouts || []).forEach((c, ci) => {
+    if (c.view === v && c.x != null) {
+      const p = byCi.get(ci); if (!p) return;
+      out.push(Object.assign({}, c, { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, text: p.text || '', type: p.type || 'construction', __p: p }));
+    } else out.push(c);
+  });
+  pins.filter(p => p._ci == null).forEach(p => out.push({ num: 0, type: p.type || 'construction', text: p.text || '', x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, view: v, __p: p }));
+  return out;
+}
+window.tpAnnoOpen = function(styleId, sec, key){
+  const s = STATE.styles.find(x => x.id === styleId); if (!s) return;
+  const T = tpaTarget(s, sec, key);
+  if (!T || !T.url) { if (sec === 'flat') tpUploadPhoto(styleId, key); return; }
+  Object.assign(TPA, { on:true, sid:styleId, sec, key, T, list: T.list.map(a => { const x = Object.assign({}, a); return x; }), ar: T.ar || 1, hist:[], fut:[], sel:null, tool:'pin', colour: TPA.colour || '#d0021b', k:1, tx:0, ty:0 });
+  TPA.start = tpaSig();
+  tpaBuild();
+  const ed = document.getElementById('tpa');
+  ed.querySelector('.tpa-ttl').textContent = T.title;
+  const img = ed.querySelector('.tpa-img');
+  img.onload = () => { if (!T.ar && img.naturalWidth) { TPA.ar = Math.round(img.naturalWidth / img.naturalHeight * 1000) / 1000; TPA.arNew = TPA.ar; } tpaLayout(); tpaDraw(); };
+  img.src = T.url;
+  img.style.objectFit = 'contain';
+  ed.classList.add('on'); document.documentElement.classList.add('tpa-open');
+  tpaLayout(); tpaDraw(); tpaTools();
+};
+function tpaSig(){ return JSON.stringify(TPA.list.map(a => { const x = Object.assign({}, a); return x; })); }
+function tpaBuild(){
+  if (document.getElementById('tpa')) return;
+  const ed = document.createElement('div'); ed.id = 'tpa'; ed.className = 'tpa';
+  ed.setAttribute('role', 'dialog'); ed.setAttribute('aria-modal', 'true'); ed.setAttribute('aria-label', 'Mark up');
+  const ic = {
+    sel:'<path d="M5 3l14 8-6 2-3 6z"/>', pin:'<circle cx="12" cy="10" r="6"/><path d="M12 16v6"/>', arrow:'<path d="M5 19L19 5M10 5h9v9"/>',
+    line:'<path d="M4 18L20 6M2.5 16l3 4M18.5 4l3 4"/>', circle:'<ellipse cx="12" cy="12" rx="9" ry="7"/>', box:'<rect x="4" y="6" width="16" height="12"/>', text:'<path d="M5 6h14M12 6v13"/>',
+    undo:'<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>', redo:'<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>', fit:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', del:'<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/>' };
+  const svg = k => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ic[k]}</svg>`;
+  const tools = [['sel','Move'],['pin','Note'],['arrow','Arrow'],['line','Measure'],['circle','Circle'],['box','Box'],['text','Text']];
+  ed.innerHTML = `<div class="tpa-top"><button type="button" class="tpa-tb" data-a="cancel">Cancel</button><div class="tpa-ttl"></div><button type="button" class="tpa-tb tpa-done" data-a="done">Done</button></div>
+    <div class="tpa-main">
+      <div class="tpa-view"><div class="tpa-stage"><img class="tpa-img" alt="" draggable="false"><div class="tpa-svg"></div><div class="tpa-pins"></div><div class="tpa-hs"></div></div>
+        <button type="button" class="tpa-fit" data-a="fit" aria-label="Fit to screen" title="Fit to screen">${svg('fit')}</button></div>
+      <div class="tpa-side"><div class="tpa-hint"></div><div class="tpa-list"></div></div>
+    </div>
+    <div class="tpa-tools" role="toolbar" aria-label="Markup tools">
+      <div class="tpa-tg">${tools.map(t => `<button type="button" class="tpa-tool" data-tool="${t[0]}" aria-label="${t[1]}" title="${t[1]}">${svg(t[0])}<span>${t[1]}</span></button>`).join('')}</div>
+      <div class="tpa-tg"><div class="tpa-cols">${TPA_COLOURS.map(c => `<button type="button" class="tpa-col" data-col="${c[0]}" aria-label="${c[1]}" title="${c[1]}" style="--c:${c[0]}"></button>`).join('')}</div>
+      <button type="button" class="tpa-tool" data-a="undo" aria-label="Undo" title="Undo">${svg('undo')}<span>Undo</span></button><button type="button" class="tpa-tool" data-a="redo" aria-label="Redo" title="Redo">${svg('redo')}<span>Redo</span></button>
+      <button type="button" class="tpa-tool tpa-del" data-a="del" aria-label="Delete the selected mark" title="Delete">${svg('del')}<span>Delete</span></button></div>
+    </div>
+    <datalist id="tpa-pom"></datalist>`;
+  document.body.appendChild(ed);
+  ed.addEventListener('click', e => {
+    const b = e.target.closest('[data-a],[data-tool],[data-col]'); if (!b) return;
+    if (b.dataset.tool) { TPA.tool = b.dataset.tool; if (TPA.tool !== 'sel') TPA.sel = null; tpaTools(); tpaDraw(); return; }
+    if (b.dataset.col) { TPA.colour = b.dataset.col; const a = TPA.list[TPA.sel]; if (a && a.t !== 'pin') { tpaPush(); a.c = b.dataset.col; tpaDraw(); } tpaTools(); return; }
+    const a = b.dataset.a;
+    if (a === 'cancel') tpaClose(false); else if (a === 'done') tpaClose(true);
+    else if (a === 'undo') tpaUndo(); else if (a === 'redo') tpaRedo();
+    else if (a === 'fit') { TPA.k = 1; TPA.tx = 0; TPA.ty = 0; tpaApply(); }
+    else if (a === 'del') { if (TPA.sel != null) tpaRemove(TPA.sel); }
+    else if (a === 'rm') tpaRemove(+b.dataset.i);
+  });
+  // The note list: typing updates the mark; a row selects it.
+  const list = ed.querySelector('.tpa-list');
+  list.addEventListener('focusin', e => { const r = e.target.closest('[data-row]'); if (r) { const i = +r.dataset.row; if (TPA.sel !== i) { TPA.sel = i; tpaDraw(true); } } });
+  list.addEventListener('input', e => {
+    const r = e.target.closest('[data-row]'); if (!r) return; const a = TPA.list[+r.dataset.row]; if (!a) return;
+    if (!TPA._typing) { tpaPush(); TPA._typing = true; }
+    a[e.target.dataset.f] = e.target.value; tpaDraw(true);
+  });
+  list.addEventListener('change', e => { TPA._typing = false; const r = e.target.closest('[data-row]'); if (r && e.target.dataset.f === 'type') { tpaDraw(); } });
+  const view = ed.querySelector('.tpa-view');
+  view.addEventListener('pointerdown', tpaDown);
+  view.addEventListener('wheel', e => { e.preventDefault(); const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)); tpaZoomAt(e.clientX, e.clientY, TPA.k * f); }, { passive:false });
+  document.addEventListener('keydown', e => {
+    if (!TPA.on) return;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
+    if (e.key === 'Escape') { e.preventDefault(); if (typing) document.activeElement.blur(); else tpaClose(false); return; }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); if (e.shiftKey) tpaRedo(); else tpaUndo(); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && TPA.sel != null) { e.preventDefault(); tpaRemove(TPA.sel); }
+  });
+  window.addEventListener('resize', () => { if (TPA.on) { tpaLayout(); } });
+}
+function tpaTools(){
+  const ed = document.getElementById('tpa'); if (!ed) return;
+  ed.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === TPA.tool));
+  ed.querySelectorAll('[data-col]').forEach(b => b.classList.toggle('on', b.dataset.col === TPA.colour));
+  ed.querySelector('[data-a="undo"]').disabled = !TPA.hist.length;
+  ed.querySelector('[data-a="redo"]').disabled = !TPA.fut.length;
+  ed.querySelector('[data-a="del"]').disabled = TPA.sel == null;
+  const H = { sel:'Drag a mark to move it. Two fingers or the wheel to zoom.', pin:'Tap the picture to add a numbered note, then type it below.', arrow:'Drag from where the arrow starts to what it points at.',
+    line:'Drag across what to measure, then pick its measurement point below.', circle:'Drag to circle a detail.', box:'Drag to frame a detail.', text:'Tap where the words go, then type them below.' };
+  ed.querySelector('.tpa-hint').textContent = H[TPA.tool] || '';
+}
+function tpaLayout(){
+  const ed = document.getElementById('tpa'); if (!ed) return;
+  const view = ed.querySelector('.tpa-view'), st = ed.querySelector('.tpa-stage');
+  const vw = view.clientWidth, vh = view.clientHeight, ar = TPA.ar || 1;
+  let w = Math.min(vw - 24, (vh - 24) * ar), h = w / ar;
+  if (w < 40) { w = Math.max(40, vw - 24); h = w / ar; }
+  TPA.bx = (vw - w) / 2; TPA.by = Math.max(12, (vh - h) / 2);
+  st.style.width = w + 'px'; st.style.height = h + 'px';
+  st.style.left = TPA.bx + 'px'; st.style.top = TPA.by + 'px';
+  tpaApply();
+}
+function tpaApply(){ const st = document.querySelector('#tpa .tpa-stage'); if (st) st.style.transform = `translate(${TPA.tx}px,${TPA.ty}px) scale(${TPA.k})`; const p = document.querySelector('#tpa .tpa-pins'); if (p) p.style.setProperty('--k', TPA.k); }
+function tpaZoomAt(cx, cy, k){
+  k = Math.max(1, Math.min(6, k));
+  const view = document.querySelector('#tpa .tpa-view').getBoundingClientRect();
+  const mx = cx - view.left - TPA.bx, my = cy - view.top - TPA.by;
+  const px = (mx - TPA.tx) / TPA.k, py = (my - TPA.ty) / TPA.k;
+  TPA.k = k; TPA.tx = k === 1 ? 0 : mx - px * k; TPA.ty = k === 1 ? 0 : my - py * k; tpaApply();
+}
+function tpaPt(e){ const r = document.querySelector('#tpa .tpa-stage').getBoundingClientRect(); return { x: Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)), y: Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100)) }; }
+function tpaPush(){ TPA.hist.push(tpaSig()); if (TPA.hist.length > 80) TPA.hist.shift(); TPA.fut = []; }
+function tpaRestore(sig){ TPA.list = JSON.parse(sig); TPA.sel = null; tpaDraw(); }
+function tpaUndo(){ if (!TPA.hist.length) return; TPA.fut.push(tpaSig()); tpaRestore(TPA.hist.pop()); }
+function tpaRedo(){ if (!TPA.fut.length) return; TPA.hist.push(tpaSig()); tpaRestore(TPA.fut.pop()); }
+function tpaRemove(i){ if (!TPA.list[i]) return; tpaPush(); TPA.list.splice(i, 1); TPA.sel = null; tpaDraw(); }
+function tpaClose(keep){
+  const ed = document.getElementById('tpa'); if (!ed) return;
+  const changed = tpaSig() !== TPA.start || !!TPA.arNew;
+  if (!keep && tpaSig() !== TPA.start && !confirm('Leave without keeping your markup changes?')) return;
+  if (keep && changed) {
+    const s = STATE.styles.find(x => x.id === TPA.sid);
+    // Empty words and empty text marks are dropped; an empty note stays (its number may matter).
+    const list = TPA.list.filter(a => a && !(a.t === 'text' && !String(a.text || '').trim()));
+    if (s) {
+      const T = tpaTarget(s, TPA.sec, TPA.key);
+      if (T) {
+        // Map the working pins back to the callouts they came from.
+        T.commit(list.map(a => Object.assign({}, a)), TPA.arNew);
+        save(); tpImgAfter(TPA.sid); showToast('Markup saved','success');
+      }
+    }
+  }
+  TPA.on = false; ed.classList.remove('on'); document.documentElement.classList.remove('tpa-open');
+}
+function tpaDraw(keepList){
+  const ed = document.getElementById('tpa'); if (!ed || !TPA.on) return;
+  const L = TPA.list, idx = [], shapes = [];
+  L.forEach((a, i) => { if (a.t !== 'pin') { shapes.push(a); idx.push(i); } });
+  ed.querySelector('.tpa-svg').innerHTML = tpAnnoSVG(shapes, TPA.ar, { hit: true, idx, sel: TPA.sel, sw: 6 });
+  const nums = TPA.T.nums(L);
+  let n = 0;
+  ed.querySelector('.tpa-pins').innerHTML = L.map((a, i) => a.t !== 'pin' ? '' : `<div class="tpa-pin${TPA.sel === i ? ' sel' : ''}" data-p="${i}" style="left:${a.x}%;top:${a.y}%;background:${tpCoColor(a)}">${nums[n++]}</div>`).join('');
+  // Handles: the ends of the selected line, arrow, circle or box.
+  const a = L[TPA.sel];
+  ed.querySelector('.tpa-hs').innerHTML = (a && a.x1 != null) ? [['1', a.x1, a.y1], ['2', a.x2, a.y2]].map(h => `<div class="tpa-h" data-h="${h[0]}" style="left:${h[1]}%;top:${h[2]}%"></div>`).join('') : '';
+  if (!keepList) tpaListDraw(nums);
+  else ed.querySelectorAll('.tpa-row').forEach(r => r.classList.toggle('sel', +r.dataset.row === TPA.sel));
+  tpaTools();
+}
+function tpaListDraw(nums){
+  const ed = document.getElementById('tpa'); const L = TPA.list;
+  const dl = ed.querySelector('#tpa-pom'); dl.innerHTML = tpaPomLabels(TPA.sid).map(x => `<option value="${tpaEsc(x)}">`).join('');
+  const NAME = { arrow:'Arrow', circle:'Circle', box:'Box' };
+  let n = 0, rows = '';
+  const pinRows = [], otherRows = [];
+  L.forEach((a, i) => {
+    const sel = TPA.sel === i ? ' sel' : '';
+    const rm = `<button type="button" class="tpa-rm" data-a="rm" data-i="${i}" aria-label="Remove">×</button>`;
+    if (a.t === 'pin') {
+      const num = nums[n++];
+      pinRows.push(`<div class="tpa-row${sel}" data-row="${i}"><span class="tpa-num" style="background:${tpCoColor(a)}">${num}</span>
+        <input data-f="text" value="${tpaEsc(a.text)}" placeholder="Note ${num}, e.g. bartack at pocket corners" aria-label="Note ${num}">
+        <select data-f="type" aria-label="Kind of note">${Object.entries(TP_CO_TYPES).map(([k, t]) => `<option value="${k}"${(a.type || 'construction') === k ? ' selected' : ''}>${t.label}</option>`).join('')}</select>${rm}</div>`);
+    } else if (a.t === 'line') {
+      otherRows.push(`<div class="tpa-row${sel}" data-row="${i}"><span class="tpa-ico" style="--c:${a.c}">↔</span><input data-f="label" list="tpa-pom" value="${tpaEsc(a.label)}" placeholder="Measurement, e.g. Chest at underarm" aria-label="What this line measures">${rm}</div>`);
+    } else if (a.t === 'text') {
+      otherRows.push(`<div class="tpa-row${sel}" data-row="${i}"><span class="tpa-ico" style="--c:${a.c}">T</span><input data-f="text" value="${tpaEsc(a.text)}" placeholder="Words on the picture" aria-label="Text">${rm}</div>`);
+    } else {
+      otherRows.push(`<div class="tpa-row${sel}" data-row="${i}"><span class="tpa-ico" style="--c:${a.c}">${a.t === 'arrow' ? '↗' : a.t === 'circle' ? '◯' : '▢'}</span><span class="tpa-lbl">${NAME[a.t] || 'Mark'}</span>${rm}</div>`);
+    }
+  });
+  rows = `<div class="tpa-sh">Numbered notes${pinRows.length ? ' (' + pinRows.length + ')' : ''}</div>`
+    + (pinRows.join('') || '<div class="tpa-empty">Pick Note and tap the picture. Each note gets a number, and the numbers print with their words.</div>')
+    + (otherRows.length ? `<div class="tpa-sh">Lines, arrows and shapes</div>` + otherRows.join('') : '');
+  ed.querySelector('.tpa-list').innerHTML = rows;
+}
+function tpaFocusRow(i, f){ setTimeout(() => { const el = document.querySelector(`#tpa .tpa-row[data-row="${i}"] input${f ? `[data-f="${f}"]` : ''}`); if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block:'nearest' }); } }, 30); }
+
+// One pointer: the tool. Two pointers: pinch to zoom and pan.
+function tpaDown(e){
+  if (e.target.closest('.tpa-fit')) return;
+  const view = e.currentTarget;
+  TPA.ptrs = TPA.ptrs || new Map();
+  TPA.ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY });
+  try { view.setPointerCapture(e.pointerId); } catch(_){}
+  if (TPA.ptrs.size === 2) {
+    // A second finger: whatever the first started becomes a pinch.
+    if (TPA.g && TPA.g.created != null) { TPA.list.splice(TPA.g.created, 1); TPA.hist.pop(); TPA.sel = null; }
+    const [p1, p2] = [...TPA.ptrs.values()];
+    TPA.g = { pinch:true, d0: Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1, k0: TPA.k, m0:{ x:(p1.x + p2.x)/2, y:(p1.y + p2.y)/2 }, tx0:TPA.tx, ty0:TPA.ty };
+    tpaDraw(); return;
+  }
+  if (TPA.ptrs.size > 2) return;
+  e.preventDefault();
+  const ae = document.activeElement; if (ae && ae !== document.body && document.getElementById('tpa').querySelector('.tpa-side').contains(ae)) { try { ae.blur(); } catch(_){} TPA._typing = false; }
+  const p = tpaPt(e);
+  const pin = e.target.closest('[data-p]'), h = e.target.closest('[data-h]'), sh = e.target.closest('[data-s]');
+  const g = { x0:e.clientX, y0:e.clientY, p0:p, moved:false };
+  if (pin) { g.kind = 'pinmv'; g.i = +pin.dataset.p; TPA.sel = g.i; }
+  else if (h && TPA.sel != null) { g.kind = 'h'; g.i = TPA.sel; g.end = h.dataset.h; }
+  else if (sh && (TPA.tool === 'sel')) { g.kind = 'move'; g.i = +sh.dataset.s; TPA.sel = g.i; g.orig = JSON.parse(JSON.stringify(TPA.list[g.i])); }
+  else if (['arrow','line','circle','box'].includes(TPA.tool)) { g.kind = 'draw'; }
+  else g.kind = TPA.tool === 'sel' ? 'pan' : TPA.tool;    // pin/text add on release; pan when zoomed
+  g.tx0 = TPA.tx; g.ty0 = TPA.ty;
+  TPA.g = g;
+  tpaDraw(true);
+  view.onpointermove = tpaMove;
+  view.onpointerup = view.onpointercancel = tpaUp;
+}
+function tpaMove(e){
+  const g = TPA.g; if (!g || !TPA.ptrs || !TPA.ptrs.has(e.pointerId)) return;
+  TPA.ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY });
+  if (g.pinch) {
+    if (TPA.ptrs.size < 2) return;
+    const [p1, p2] = [...TPA.ptrs.values()];
+    const d = Math.hypot(p1.x - p2.x, p1.y - p2.y), m = { x:(p1.x + p2.x)/2, y:(p1.y + p2.y)/2 };
+    const k = Math.max(1, Math.min(6, g.k0 * d / g.d0));
+    const view = document.querySelector('#tpa .tpa-view').getBoundingClientRect();
+    const px = (g.m0.x - view.left - TPA.bx - g.tx0) / g.k0, py = (g.m0.y - view.top - TPA.by - g.ty0) / g.k0;
+    TPA.k = k; TPA.tx = m.x - view.left - TPA.bx - px * k; TPA.ty = m.y - view.top - TPA.by - py * k;
+    if (k === 1) { TPA.tx = 0; TPA.ty = 0; }
+    tpaApply(); return;
+  }
+  const dist = Math.hypot(e.clientX - g.x0, e.clientY - g.y0);
+  if (!g.moved && dist < 5) return;
+  const p = tpaPt(e);
+  if (!g.moved) {
+    g.moved = true;
+    if (['pinmv','h','move'].includes(g.kind)) tpaPush();
+    if (g.kind === 'draw') { tpaPush(); TPA.list.push({ t:TPA.tool, x1:g.p0.x, y1:g.p0.y, x2:p.x, y2:p.y, c:TPA.colour }); g.created = TPA.list.length - 1; TPA.sel = g.created; }
+  }
+  const r1 = v => Math.round(v * 10) / 10;
+  if (g.kind === 'pinmv') { const a = TPA.list[g.i]; a.x = r1(p.x); a.y = r1(p.y); }
+  else if (g.kind === 'h') { const a = TPA.list[g.i]; a['x' + g.end] = r1(p.x); a['y' + g.end] = r1(p.y); }
+  else if (g.kind === 'move') {
+    const a = TPA.list[g.i], o = g.orig, dx = p.x - g.p0.x, dy = p.y - g.p0.y;
+    if (a.x1 != null) { a.x1 = r1(o.x1 + dx); a.x2 = r1(o.x2 + dx); a.y1 = r1(o.y1 + dy); a.y2 = r1(o.y2 + dy); } else { a.x = r1(o.x + dx); a.y = r1(o.y + dy); }
+  }
+  else if (g.kind === 'draw') { const a = TPA.list[g.created]; a.x2 = r1(p.x); a.y2 = r1(p.y); }
+  else if (TPA.k > 1) { TPA.tx = g.tx0 + e.clientX - g.x0; TPA.ty = g.ty0 + e.clientY - g.y0; tpaApply(); return; }
+  else return;
+  tpaDraw(true);
+}
+function tpaUp(e){
+  const view = e.currentTarget;
+  if (TPA.ptrs) TPA.ptrs.delete(e.pointerId);
+  const g = TPA.g;
+  if (g && g.pinch) { if (!TPA.ptrs || !TPA.ptrs.size) { TPA.g = null; view.onpointermove = null; } return; }
+  if (TPA.ptrs && TPA.ptrs.size) return;
+  view.onpointermove = null; TPA.g = null;
+  if (!g) return;
+  const p = g.p0, r1 = v => Math.round(v * 10) / 10;
+  if (!g.moved) {
+    if (g.kind === 'pinmv' || g.kind === 'h' || g.kind === 'move') { tpaDraw(); const a = TPA.list[g.i]; if (a && (a.t === 'pin' || a.t === 'line' || a.t === 'text')) tpaFocusRow(g.i); return; }
+    if (g.kind === 'draw') {
+      // A tap with a drawing tool makes a mark of a standard size there.
+      tpaPush();
+      const d = TPA.tool === 'arrow' || TPA.tool === 'line' ? 14 : 9;
+      const a = TPA.tool === 'arrow' ? { x1:r1(Math.max(0, p.x - d)), y1:r1(Math.min(100, p.y + d * TPA.ar)), x2:r1(p.x), y2:r1(p.y) }
+        : TPA.tool === 'line' ? { x1:r1(Math.max(0, p.x - d)), y1:r1(p.y), x2:r1(Math.min(100, p.x + d)), y2:r1(p.y) }
+        : { x1:r1(Math.max(0, p.x - d)), y1:r1(Math.max(0, p.y - d * TPA.ar)), x2:r1(Math.min(100, p.x + d)), y2:r1(Math.min(100, p.y + d * TPA.ar)) };
+      TPA.list.push(Object.assign({ t:TPA.tool, c:TPA.colour }, a)); TPA.sel = TPA.list.length - 1;
+      tpaDraw(); if (TPA.tool === 'line') tpaFocusRow(TPA.sel, 'label'); return;
+    }
+    if (g.kind === 'pin') {
+      tpaPush(); TPA.list.push({ t:'pin', x:r1(p.x), y:r1(p.y), text:'', type: TPA.pinType || 'construction' }); TPA.sel = TPA.list.length - 1;
+      tpaDraw(); tpaFocusRow(TPA.sel, 'text'); return;
+    }
+    if (TPA.tool === 'text') {
+      tpaPush(); TPA.list.push({ t:'text', x:r1(p.x), y:r1(p.y), text:'', c:TPA.colour }); TPA.sel = TPA.list.length - 1;
+      tpaDraw(); tpaFocusRow(TPA.sel, 'text'); return;
+    }
+    TPA.sel = null; tpaDraw(); return;
+  }
+  if (g.kind === 'draw' && g.created != null) {
+    const a = TPA.list[g.created];
+    if (Math.hypot(a.x2 - a.x1, (a.y2 - a.y1) / (TPA.ar || 1)) < 1.5) { TPA.list.splice(g.created, 1); TPA.hist.pop(); TPA.sel = null; }
+    tpaDraw(); if (a && a.t === 'line' && TPA.list[g.created] === a) tpaFocusRow(g.created, 'label'); return;
+  }
+  tpaDraw();
+}
+
+// ── print: the pack's photos with their markup and numbered notes ────────
+function tpImgPrintFig(it, sec, label){
+  const ar = tpaNum(it.ar, 0) > 0 ? tpaNum(it.ar) : 0.8;
+  const pins = tpAnnoPins(it.annotations), cap = label || tpImgCaption(sec, it);
+  return `<figure style="margin:0;break-inside:avoid;page-break-inside:avoid;min-width:0">
+    <div style="position:relative;width:100%;aspect-ratio:${ar};border:1px solid #e0e0e0;background:#fafafa">
+      <img src="${tpaEsc(it.url)}" alt="${tpaEsc(cap)}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">${tpAnnoSVG(it.annotations, ar, { pins: true, pr: 36 })}
+    </div>
+    ${cap ? `<figcaption style="font-size:10px;font-weight:700;color:#000;margin-top:5px">${tpaEsc(cap)}</figcaption>` : ''}
+    ${pins.length ? `<ol style="margin:5px 0 0;padding:0;list-style:none">${pins.map((p, k) => `<li style="display:flex;gap:6px;align-items:flex-start;font-size:10px;line-height:1.4;margin-bottom:3px;color:#000"><span style="flex:0 0 16px;height:16px;border-radius:50%;background:${tpCoColor(p)};color:#fff;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;font-family:'DM Mono',monospace">${k + 1}</span><span>${tpaEsc(p.text || '—')}</span></li>`).join('')}</ol>` : ''}
+  </figure>`;
+}
+function tpImgPrintBand(s){
+  const groups = ['sk','con','lab','bom','pom'].map(sec => ({ sec, L: tpImgList(s, sec).filter(i => i && i.url) })).filter(g => g.L.length);
+  if (!groups.length) return '';
+  return `<div class="tpp-imgs" style="padding:14px 18px;border-bottom:1px solid #e0e0e0">
+    ${groups.map(g => `<div style="margin-bottom:12px;break-inside:avoid;page-break-inside:avoid">
+      <div style="font-size:7px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);margin-bottom:8px;font-weight:700;break-after:avoid;page-break-after:avoid">${TP_IMG_SECS[g.sec].t}</div>
+      <div style="display:grid;grid-template-columns:repeat(${Math.min(3, Math.max(2, g.L.length))},minmax(0,1fr));gap:12px">${g.L.map(it => tpImgPrintFig(it, g.sec)).join('')}</div>
+    </div>`).join('')}
+  </div>`;
+}
+
+// Work-view and editor styles (classic and new design alike).
+(function(){
+  if (document.getElementById('tpi-css')) return;
+  const st = document.createElement('style'); st.id = 'tpi-css';
+  st.textContent = `
+.tpi-gal{ margin:6px 0 16px; border:1px dashed transparent; border-radius:4px; transition:border-color .15s, background .15s; }
+.tpi-gal.tpi-over, .tp-sketch-wrap.tpi-over{ border-color:#1d6ff2 !important; background:rgba(29,111,242,.06) !important; }
+.tpi-head{ display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+.tpi-hint{ font-size:11px; color:var(--muted); }
+.tpi-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; }
+.tpi-tile{ margin:0; min-width:0; border:1px solid #e0e0e0; background:#fff; display:flex; flex-direction:column; transition:box-shadow .15s; }
+.tpi-tile.tpi-drag{ position:relative; z-index:20; box-shadow:0 10px 30px rgba(0,0,0,.25); opacity:.92; }
+.tpi-tile.tpi-target{ outline:2px solid #1d6ff2; outline-offset:2px; }
+.tpi-box{ position:relative; aspect-ratio:1; background:#f6f6f4; display:flex; align-items:center; justify-content:center; cursor:pointer; overflow:hidden; }
+.tpi-box:focus-visible{ outline:2px solid #000; outline-offset:-2px; }
+.tpi-fr{ position:relative; max-width:100%; max-height:100%; }
+.tpi-fr > img{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; display:block; }
+.tpi-broken .tpi-fr{ background:repeating-linear-gradient(45deg,#eee 0 6px,#f6f6f6 6px 12px); }
+.tpi-badge{ position:absolute; left:6px; bottom:6px; background:rgba(0,0,0,.72); color:#fff; font-size:11px; padding:3px 7px; border-radius:10px; pointer-events:none; }
+.tpi-bar{ display:flex; align-items:stretch; border-top:1px solid #eee; }
+.tpi-bar button{ flex:1 1 auto; white-space:nowrap; min-height:36px; background:none; border:0; border-right:1px solid #eee; font:inherit; font-size:11px; color:#111; cursor:pointer; padding:0 4px; }
+.tpi-bar button:last-child{ border-right:0; }
+.tpi-bar button:hover{ background:#f4f4f2; }
+.tpi-bar .tpi-grip{ flex:0 0 32px; cursor:grab; touch-action:none; color:#888; font-size:15px; }
+.tpi-bar .tpi-x{ flex:0 0 36px; font-size:17px; color:#c0392b; }
+.tpi-cap{ border:0; border-top:1px solid #eee; padding:8px; font:inherit; font-size:12px; min-height:34px; background:transparent; width:100%; box-sizing:border-box; }
+.tpi-cap:focus{ outline:2px solid #000; outline-offset:-2px; }
+.tpi-round{ font-size:10px; color:var(--muted); padding:0 8px 6px; }
+.tpi-add{ border:1px dashed #c8c8c8; min-height:150px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:12px; text-align:center; background:#fafafa; }
+.tpi-addb{ background:#000; color:#fff; border:0; min-height:40px; padding:0 16px; font:inherit; font-size:13px; cursor:pointer; border-radius:20px; }
+.tpi-cam{ background:#fff; border:1px solid #c8c8c8; min-height:36px; padding:0 14px; font:inherit; font-size:12px; cursor:pointer; border-radius:18px; display:none; }
+.tpi-dz{ font-size:11px; color:var(--muted); }
+@media (pointer:coarse){ .tpi-cam{ display:inline-block; } .tpi-dz{ display:none; } .tpi-bar button{ min-height:44px; } }
+.tp-flat-acts{ display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
+.tp-flat-acts button{ background:none; border:1px solid #e0e0e0; color:#333; font-size:11px; padding:0 10px; min-height:32px; cursor:pointer; font-family:inherit; }
+.tp-flat-acts button:hover{ background:#f4f4f2; }
+.tp-flat-acts .tp-flat-x{ color:#c0392b; border-color:transparent; margin-left:auto; }
+@media (pointer:coarse){ .tp-flat-acts button{ min-height:40px; } }
+@media (max-width:600px){ .tp-flat-acts .tp-flat-link{ display:none; } }
+#tpi-undo{ position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translate(-50%, 20px); background:#111; color:#fff; display:flex; align-items:center; gap:16px; padding:8px 8px 8px 18px; border-radius:24px; font-size:14px; z-index:100000; opacity:0; pointer-events:none; transition:opacity .2s, transform .2s; font-family:Helvetica Neue,Helvetica,Arial,sans-serif; }
+#tpi-undo.on{ opacity:1; pointer-events:auto; transform:translate(-50%, 0); }
+#tpi-undo button{ background:#fff; color:#000; border:0; border-radius:18px; min-height:36px; padding:0 16px; font:inherit; font-weight:600; cursor:pointer; }
+html.tpa-open, html.tpa-open body{ overflow:hidden !important; }
+.tpa{ position:fixed; inset:0; z-index:100001; background:#fff; display:none; flex-direction:column; font-family:Helvetica Neue,Helvetica,Arial,sans-serif; color:#111; -webkit-user-select:none; user-select:none; }
+.tpa.on{ display:flex; }
+.tpa-top{ display:flex; align-items:center; gap:10px; padding:calc(8px + env(safe-area-inset-top)) 10px 8px; border-bottom:1px solid #eee; }
+.tpa-ttl{ flex:1; text-align:center; font-weight:600; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tpa-tb{ min-height:44px; min-width:72px; border:0; background:none; font:inherit; font-size:16px; cursor:pointer; border-radius:22px; padding:0 14px; }
+.tpa-done{ background:#000; color:#fff; font-weight:600; }
+.tpa-main{ flex:1; min-height:0; display:flex; }
+.tpa-view{ position:relative; flex:1; min-width:0; overflow:hidden; background:#efefec; touch-action:none; }
+.tpa-stage{ position:absolute; transform-origin:0 0; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.12); }
+.tpa-img{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; }
+.tpa-svg, .tpa-pins, .tpa-hs{ position:absolute; inset:0; }
+.tpa-svg{ z-index:2; } .tpa-svg .tpa-hit{ cursor:move; } .tpa-pins{ z-index:3; pointer-events:none; } .tpa-hs{ z-index:4; pointer-events:none; }
+.tpa-pin{ position:absolute; width:30px; height:30px; margin:-15px 0 0 -15px; border-radius:50%; color:#fff; font:700 14px/30px 'DM Mono',monospace; text-align:center; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.45); pointer-events:auto; cursor:grab; touch-action:none; transform:scale(calc(1 / var(--k, 1))); }
+.tpa-pin::after{ content:''; position:absolute; inset:-8px; border-radius:50%; }
+.tpa-pin.sel{ box-shadow:0 0 0 3px #1d6ff2, 0 1px 4px rgba(0,0,0,.45); }
+.tpa-h{ position:absolute; width:22px; height:22px; margin:-11px 0 0 -11px; border-radius:50%; background:#fff; border:3px solid #1d6ff2; pointer-events:auto; cursor:grab; touch-action:none; transform:scale(calc(1 / var(--k, 1))); }
+.tpa-h::after{ content:''; position:absolute; inset:-10px; border-radius:50%; }
+.tpa-fit{ position:absolute; right:10px; top:10px; z-index:5; width:40px; height:40px; border-radius:20px; border:0; background:rgba(255,255,255,.92); box-shadow:0 1px 4px rgba(0,0,0,.2); cursor:pointer; display:flex; align-items:center; justify-content:center; }
+.tpa-side{ width:360px; flex:0 0 360px; border-left:1px solid #eee; overflow:auto; padding:12px 14px 20px; -webkit-user-select:text; user-select:text; }
+.tpa-hint{ font-size:13px; color:#666; margin-bottom:10px; line-height:1.4; }
+.tpa-sh{ font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:#666; margin:12px 0 6px; }
+.tpa-empty{ font-size:13px; color:#888; line-height:1.4; }
+.tpa-row{ display:flex; align-items:center; gap:8px; padding:6px; border-radius:10px; margin-bottom:4px; }
+.tpa-row.sel{ background:#eef4ff; }
+.tpa-row input{ flex:1; min-width:0; border:1px solid #ddd; border-radius:8px; padding:9px 10px; font:inherit; font-size:15px; background:#fff; }
+.tpa-row input:focus{ outline:2px solid #000; outline-offset:-1px; border-color:transparent; }
+.tpa-row{ flex-wrap:wrap; }
+.tpa-row select{ order:5; flex:0 0 auto; margin:-2px 0 2px 36px; border:0; border-radius:8px; padding:4px 2px; font:inherit; font-size:13px; color:#555; background:transparent; }
+.tpa-num{ flex:0 0 28px; height:28px; border-radius:50%; color:#fff; font:700 13px/28px 'DM Mono',monospace; text-align:center; }
+.tpa-ico{ flex:0 0 28px; height:28px; border-radius:8px; background:#f2f2f0; color:var(--c); text-align:center; line-height:28px; font-size:16px; font-weight:700; text-shadow:0 0 1px #000; }
+.tpa-lbl{ flex:1; font-size:14px; }
+.tpa-rm{ flex:0 0 36px; height:36px; border:0; background:none; font-size:20px; color:#999; cursor:pointer; border-radius:18px; }
+.tpa-rm:hover{ color:#c0392b; background:#f6f6f6; }
+.tpa-tools{ display:flex; justify-content:center; gap:6px 18px; flex-wrap:wrap; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); border-top:1px solid #eee; background:#fff; }
+.tpa-tg{ display:flex; align-items:center; gap:2px; }
+.tpa-tool{ display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; min-width:52px; min-height:50px; border:0; background:none; border-radius:12px; color:#111; font:inherit; font-size:10.5px; cursor:pointer; }
+.tpa-tool.on{ background:#111; color:#fff; }
+.tpa-tool:disabled{ opacity:.3; cursor:default; }
+.tpa-cols{ display:flex; gap:6px; padding:0 6px; }
+.tpa-col{ width:30px; height:30px; border-radius:50%; border:2px solid #fff; background:var(--c); box-shadow:0 0 0 1px #bbb; cursor:pointer; padding:0; }
+.tpa-col.on{ box-shadow:0 0 0 2px #111; }
+@media (max-width:760px){
+  .tpa-main{ flex-direction:column; }
+  .tpa-view{ flex:0 0 auto; height:52vh; }
+  .tpa-side{ width:auto; flex:1 1 auto; border-left:0; border-top:1px solid #eee; padding:8px 12px 12px; }
+  .tpa-tools{ justify-content:space-between; gap:4px; padding-left:4px; padding-right:4px; }
+  .tpa-tg{ gap:0; width:100%; justify-content:space-between; }
+  .tpa-tool{ min-width:44px; flex:1 1 0; }
+  .tpa-tool span{ font-size:9.5px; }
+  .tpa-cols{ gap:4px; padding:0 2px; }
+  .tpa-col{ width:28px; height:28px; }
+  .tpa-tb{ min-width:64px; }
+}
+@media print{ .tpa, #tpi-undo{ display:none !important; } }
+`;
+  document.head.appendChild(st);
+})();
 
 function tpCalcYield(styleId) {
   const s = STATE.styles.find(x=>x.id===styleId);
@@ -29310,7 +30106,9 @@ function renderTechPackPrint(s) {
               ${leads.map(({c,lx,ly})=>`<line x1="${c.x}%" y1="${c.y}%" x2="${lx}%" y2="${ly}%" stroke="#333" stroke-width="0.75"/><circle cx="${c.x}%" cy="${c.y}%" r="2.5" fill="${tpCoColor(c)}" stroke="#fff" stroke-width="1"/>`).join('')}
             </svg>` : '';
             const pinHtml = pinSvg + leads.map(({c,lx,ly})=>`<div style="position:absolute;left:${lx}%;top:${ly}%;transform:translate(-50%,-50%);width:18px;height:18px;border-radius:50%;background:${tpCoColor(c)};color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4);font-family:'DM Mono',monospace;z-index:3">${c.num}</div>`).join('');
-            return `<div class="tpp-sketch" style="border:1px dashed #c8c8c8;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#fafafa;aspect-ratio:4/5;width:100%;max-width:340px;margin:0 auto;position:relative;overflow:hidden">
+            // Build 765: an empty flat prints as a short line, not a big empty frame.
+            const tpEmpty = !sketchUrl && !cloLink && !pins.length;
+            return `<div class="tpp-sketch" style="border:1px dashed #c8c8c8;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#fafafa;${tpEmpty?'height:64px':'aspect-ratio:4/5'};width:100%;max-width:340px;margin:0 auto;position:relative;overflow:hidden">
               ${sketchUrl ? `<img src="${sketchUrl}" alt="${label}" style="width:100%;height:100%;object-fit:contain;position:absolute;inset:0">` :
               cloLink ? `<a href="${cloLink}" target="_blank" style="text-decoration:none;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:12px">
                   <div style="font-size:22px;color:#c8c8c8;margin-bottom:6px">◻</div>
@@ -29319,7 +30117,8 @@ function renderTechPackPrint(s) {
                 </a>` :
               `<div style="font-size:28px;color:#e0e0e0;margin-bottom:8px">◻</div>
               <div style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:#c8c8c8">${label}</div>
-              <div style="font-size:7px;color:#e0e0e0;margin-top:4px">Sketch here</div>`}
+              <div style="font-size:7px;color:#e0e0e0;margin-top:4px">${tpEmpty?'No flat yet':'Sketch here'}</div>`}
+              ${sketchUrl ? tpAnnoSVG(((s.sketchAnno||{})[view])||[], 0.8) : ''}
               ${pinHtml}
               <div style="position:absolute;bottom:5px;right:7px;font-size:7px;letter-spacing:1px;text-transform:uppercase;color:#c8c8c8;z-index:1">${label}</div>
             </div>`;
@@ -29330,7 +30129,10 @@ function renderTechPackPrint(s) {
         <div style="margin-top:12px">
           <div style="font-size:7px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);margin-bottom:8px;font-weight:700">Fit Photos (${fitPhotos.length})</div>
           <div style="display:grid;grid-template-columns:repeat(${Math.min(fitPhotos.length,3)},1fr);gap:6px">
-            ${fitPhotos.map(p=>`
+            ${fitPhotos.map(p=>(p.annotations||[]).length
+              // Build 765: a marked-up fit photo prints whole, with its notes.
+              ? tpImgPrintFig(p, 'fit', [p.label==='Fit photo'?'':p.label, p.round].filter(Boolean).join(' · '))
+              : `
               <div style="position:relative">
                 <a href="${p.url}" target="_blank">
                   <img src="${p.url}" alt="${p.label}" style="width:100%;aspect-ratio:3/4;object-fit:cover;border:1px solid #e0e0e0;display:block" onerror="this.style.display='none';this.nextSibling.style.display='flex'">
@@ -29352,6 +30154,7 @@ function renderTechPackPrint(s) {
         </div>` : ''}
       </div>
     </div>
+    ${tpImgPrintBand(s)}
 
     <!-- Callouts | Construction specs -->
     <div class="tpp-cols" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-bottom:1px solid #e0e0e0">
@@ -68935,7 +69738,7 @@ window.veniaModulesRender = async function(){
   // No cloud (offline in a fitting, Supabase not wired): shrink hard and keep
   // the photo as an embedded data-URI so image capture never dead-ends. The
   // URI lives in the state blob, so the size cap matters.
-  async function localPhotoFallback(file, onDone, err){
+  async function localPhotoFallback(file, onDone, err, onFail){
     try {
       var bmp = await createImageBitmap(file);
       var MAX = 640, scale = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
@@ -68946,29 +69749,59 @@ window.veniaModulesRender = async function(){
       if (dataUrl.length > 240000) throw new Error('photo too large to store locally');
       onDone(dataUrl, null);
       if (typeof showToast==='function') showToast(err ? 'Upload failed — photo saved locally instead' : 'Offline — photo saved locally','warning');
-    } catch(e2){ if (typeof showToast==='function') showToast('Photo failed: ' + ((err&&err.message)||e2.message||e2),'error'); }
+    } catch(e2){ if (typeof showToast==='function') showToast('Photo failed: ' + ((err&&err.message)||e2.message||e2),'error'); if (onFail) onFail(); }
+  }
+  // Build 765: one file, from a picker, a drop or a paste. Same pipeline as
+  // before (shrink, upload to the photos bucket, public URL), and the same
+  // local fallback. A new file each time: nothing already stored is touched.
+  async function uploadOneFile(file, keyBase, onDone, quiet, onFail){
+    var c = sb();
+    if (!c){ localPhotoFallback(file, onDone, null, onFail); return; }
+    if (!quiet && typeof showToast==='function') showToast('Uploading photo…','info');
+    try {
+      var body = await compressImage(file);
+      var compressed = body !== file;
+      var ext = compressed ? 'jpg' : ((((file.name||'').split('.').pop()||'jpg').toLowerCase().replace(/[^a-z0-9]/g,'')) || 'jpg');
+      var path = keyBase + '-' + Date.now() + '-' + Math.random().toString(36).slice(2,6) + '.' + ext;
+      var up = await c.storage.from(BUCKET).upload(path, body, { upsert:true, contentType: compressed ? 'image/jpeg' : (file.type||'image/jpeg') });
+      if (up.error) throw up.error;
+      var url = c.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+      onDone(url, path);
+    } catch(e){ localPhotoFallback(file, onDone, e, onFail); }
   }
   function pickAndUpload(keyBase, onDone){
     var inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'image/*';
     inp.onchange = async function(){
       var file = inp.files && inp.files[0]; if (!file) return;
-      var c = sb();
-      if (!c){ localPhotoFallback(file, onDone); return; }
-      if (typeof showToast==='function') showToast('Uploading photo…','info');
-      try {
-        var body = await compressImage(file);
-        var compressed = body !== file;
-        var ext = compressed ? 'jpg' : (((file.name.split('.').pop()||'jpg').toLowerCase().replace(/[^a-z0-9]/g,'')) || 'jpg');
-        var path = keyBase + '-' + Date.now() + '.' + ext;
-        var up = await c.storage.from(BUCKET).upload(path, body, { upsert:true, contentType: compressed ? 'image/jpeg' : (file.type||'image/jpeg') });
-        if (up.error) throw up.error;
-        var url = c.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
-        onDone(url, path);
-      } catch(e){ localPhotoFallback(file, onDone, e); }
+      uploadOneFile(file, keyBase, onDone);
     };
     inp.click();
   }
+  // Build 765: several files at once (a picker with `multiple`, a drop, a
+  // paste). onEach(url, path, index) runs once per file, in the order given.
+  window.veniaUploadFiles = function(keyBase, files, onEach){
+    var list = Array.prototype.filter.call(files || [], function(f){ return f && /^image\//.test(f.type || 'image/'); });
+    if (!list.length) return 0;
+    if (typeof showToast==='function') showToast(list.length === 1 ? 'Adding 1 photo…' : 'Adding ' + list.length + ' photos…','info');
+    var i = 0;
+    (function next(){
+      if (i >= list.length) return;
+      var k = i++;
+      uploadOneFile(list[k], keyBase, function(url, path){ try { onEach(url, path, k); } catch(e){} next(); }, true, next);
+    })();
+    return list.length;
+  };
+  // A picker for one or several photos; camera opens the phone's camera.
+  window.veniaPickImages = function(keyBase, opts, onEach){
+    opts = opts || {};
+    var inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    if (opts.multiple) inp.multiple = true;
+    if (opts.camera) inp.setAttribute('capture', 'environment');
+    inp.onchange = function(){ window.veniaUploadFiles(keyBase, inp.files, onEach); };
+    inp.click();
+  };
   // Generic image slots for other modules (the Board uses these).
   window.veniaUploadImage = function(keyBase, onDone){ pickAndUpload(keyBase, onDone); };
   // Upload a Blob/File we already hold (e.g. a photo the agent received) and get
