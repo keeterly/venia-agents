@@ -1,0 +1,332 @@
+/* VENIA OS, next design (Build 782): Brainstorm, refined.
+   Brainstorm is the classic #dump-sheet (dumpOpen); spaces.css gives it the
+   frame's title, segmented control and column. This file adds, only under
+   html.vn-on and only to that sheet:
+   - one "Next step" at the top of Goals (the look of Sales 776 / Money 780):
+     the most urgent goal's next step or a dated task, how late it is and how
+     far along the goal is, with "Open goal" (dumpAgendaGo) or "Mark done"
+     (dumpToggle) and "Next (2 of N)" to step through the rest;
+   - one line of figures: late, due this week, steps done;
+   - "+ Add idea" in the title row on every view but Goals (where the capture
+     box already is), so capturing an idea is one tap from anywhere here
+     (dumpComposeOpen), and a "…" menu that holds every other tool (new goal,
+     plan my day or week, priorities, goals as a board, done, later, settings);
+   - an empty workspace: what Brainstorm is for, in three steps;
+   - plain words on the classic rows ("139d overdue" reads "139 days late",
+     "1/8" reads "1 of 8"), a visible progress track on each goal, and the
+     Plan view's Today / Week / Priorities as a rounded segmented control.
+
+   Reads only. Nothing here writes STATE, calls save() or keeps storage. Each
+   button calls the classic Brainstorm's own handler, and only on a tap. The
+   sheet redraws itself with innerHTML; one observer on the sheet's own
+   children (not its subtree) repaints after each redraw, and every paint
+   checks before it changes anything, so it never loops. */
+(function(){
+  'use strict';
+  const VN = window.VN;
+  if (!VN || VN.__brainstorm) return;
+  VN.__brainstorm = true;
+  const esc = VN.esc, $ = VN.$, $$ = VN.$$;
+  const H = document.documentElement;
+  const fn = (n) => (typeof window[n] === 'function' ? window[n] : null);
+  const call = (n, ...a) => { const f = fn(n); if (f) { try { f.apply(window, a); } catch(e){ console.warn('[VN] brainstorm', n, e); } } };
+
+  /* ── what Brainstorm holds (read only, the classic rules) ─────────────── */
+  const pad = (n) => (n < 10 ? '0' : '') + n;
+  const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  function daysUntil(s){
+    if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(String(s))) return null;
+    const d = new Date(s + 'T00:00:00'); if (isNaN(d.getTime())) return null;
+    const now = new Date(); now.setHours(0, 0, 0, 0);
+    return Math.round((d - now) / 86400000);
+  }
+  function dueWords(s){
+    const du = daysUntil(s); if (du == null) return '';
+    if (du === 0) return 'due today';
+    if (du === 1) return 'due tomorrow';
+    if (du === -1) return '1 day late';
+    if (du < 0) return Math.abs(du) + ' days late';
+    if (du <= 7) return 'due in ' + du + ' days';
+    return 'due ' + new Date(s + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
+  const isGroup = (i) => i && Array.isArray(i.children);
+  function data(){
+    const all = (window.STATE && Array.isArray(STATE.dump)) ? STATE.dump.filter(Boolean) : [];
+    const td = todayStr();
+    const snoozed = (i) => !!(i.snooze && !i.done && i.snooze > td);
+    const open = all.filter(i => !i.done && !snoozed(i));
+    const goals = open.filter(isGroup), tasks = open.filter(i => !isGroup(i));
+    let fromToday = 0;
+    try { fromToday = (STATE.todayTasks || []).filter(t => t && !t.done && !t.deleted && String(t.text || '').trim()).length; } catch(e){}
+    let sd = 0, st = 0;
+    goals.forEach(g => { st += g.children.length; sd += g.children.filter(c => c && c.done).length; });
+    const dated = open.filter(i => daysUntil(i.due) != null);
+    return {
+      all, open, goals, tasks, fromToday,
+      later: all.filter(snoozed).length, done: all.filter(i => i.done).length,
+      late: dated.filter(i => daysUntil(i.due) < 0).length,
+      week: dated.filter(i => { const d = daysUntil(i.due); return d >= 0 && d <= 7; }).length,
+      stepsDone: sd, steps: st
+    };
+  }
+  /* The order of "what's next": dated goals and tasks, soonest first (late
+     ones first of all), then goals with no date. */
+  function nextList(D){
+    const out = [];
+    const add = (i) => {
+      const du = daysUntil(i.due);
+      if (isGroup(i)) {
+        const kids = i.children.filter(Boolean), dn = kids.filter(c => c.done).length;
+        const nx = kids.find(c => !c.done);
+        const bits = [i.t || 'A goal', du != null ? dueWords(i.due) : 'no date', kids.length ? dn + ' of ' + kids.length + (kids.length === 1 ? ' step done' : ' steps done') : 'no steps yet'];
+        out.push({ id: i.id, goal: true, du, late: du != null && du < 0,
+          text: nx ? nx.t : 'Add the first step', sub: bits.join(' · '), label: 'Open goal', pct: kids.length ? dn / kids.length : 0 });
+      } else {
+        out.push({ id: i.id, goal: false, du, late: du != null && du < 0,
+          text: i.t || 'A task', sub: 'Task · ' + dueWords(i.due), label: 'Mark done' });
+      }
+    };
+    D.open.filter(i => daysUntil(i.due) != null).sort((a, b) => daysUntil(a.due) - daysUntil(b.due)).forEach(add);
+    D.goals.filter(g => daysUntil(g.due) == null).forEach(add);
+    return out;
+  }
+
+  /* ── where the sheet is ───────────────────────────────────────────────── */
+  const on = () => H.classList.contains('vn-on');
+  const sheet = () => document.getElementById('dump-sheet');
+  function tab(){
+    const s = sheet(); if (!s) return '';
+    if ($('#dump-input', s) && !$('#dump-scroll', s)) return 'write';
+    const a = $('.dump-tab.active', s), oc = a ? (a.getAttribute('onclick') || '') : '';
+    return /'plan'/.test(oc) ? 'plan' : /'map'/.test(oc) ? 'map' : 'goals';
+  }
+  let stepI = 0, stepId = null;   // which item the Next step panel shows (view state only)
+
+  /* ── the "Next step" panel and the figures ────────────────────────────── */
+  function topHtml(D){
+    const list = nextList(D);
+    // Keep showing the same item across redraws; if it is gone (done, deleted)
+    // start again from the most urgent.
+    const at = stepId ? list.findIndex(x => x.id === stepId) : -1;
+    stepI = at >= 0 ? at : 0;
+    stepId = list[stepI] ? list[stepI].id : null;
+    let h = '';
+    if (list.length) {
+      const s = list[stepI];
+      h += '<div class="vn-bs-next' + (s.late ? ' late' : '') + '"><div class="vn-bs-next-t">'
+        + '<span>' + (stepI === 0 ? 'Next step' : 'Also (' + (stepI + 1) + ' of ' + list.length + ')') + '</span>'
+        + '<b>' + esc(s.text) + '</b><small>' + esc(s.sub) + '</small>'
+        + (s.goal ? '<i class="vn-bs-bar" aria-hidden="true"><i style="width:' + Math.round(s.pct * 100) + '%"></i></i>' : '')
+        + '</div><div class="vn-bs-next-a">'
+        + '<button type="button" class="vn-bs-next-b" data-act="step">' + esc(s.label) + '</button>'
+        + (list.length > 1 ? '<button type="button" class="vn-bs-next-n" data-act="stepnext">' + (stepI + 1 < list.length ? 'Next (' + (stepI + 2) + ' of ' + list.length + ')' : 'Back to the first') + '</button>' : '')
+        + '</div></div>';
+    } else if (D.tasks.length || D.fromToday) {
+      h += '<div class="vn-bs-next"><div class="vn-bs-next-t"><span>Where it stands</span><b>Nothing has a date yet</b>'
+        + '<small>Add “by Friday” to the end of an idea to give it a date, or group a few tasks into a goal.</small></div></div>';
+    }
+    if (D.goals.length || D.late || D.week) {
+      const fig = (n, w, cls) => '<span' + (cls ? ' class="' + cls + '"' : '') + '><b>' + n + '</b> ' + esc(w) + '</span>';
+      h += '<div class="vn-strip vn-bs-figs">'
+        + fig(D.late, 'late', D.late ? 'late' : '')
+        + fig(D.week, 'due this week')
+        + (D.steps ? fig(D.stepsDone + ' of ' + D.steps, 'goal steps done') : '')
+        + '</div>';
+    }
+    return h;
+  }
+  const START = '<div class="vn-bs-start"><b>Start with what’s on your mind</b>'
+    + '<p>Brainstorm keeps your ideas, the goals you set for the season and the tasks that get you there.</p>'
+    + '<ol class="vn-bs-first">'
+    + '<li><b>Jot down an idea</b><span>One line is a task. A heading with a few lines that start with a dash becomes a goal with steps.</span></li>'
+    + '<li><b>Set a goal</b><span>Give it a date and tick off its steps as you go. Its next step shows on Today.</span></li>'
+    + '<li><b>Plan your day</b><span>Enigma turns your goals and tasks into a plan for today or the week.</span></li>'
+    + '</ol><div class="vn-bs-start-b">'
+    + '<button type="button" class="vn-pri" data-act="add">Add an idea</button>'
+    + '<button type="button" class="vn-bs-ghost" data-act="goal">New goal</button>'
+    + '</div></div>';
+
+  function onTopClick(ev){
+    const b = ev.target.closest('button[data-act]'); if (!b) return;
+    const a = b.dataset.act;
+    if (a === 'stepnext') { const l = nextList(data()); const n = l.length ? (stepI + 1) % l.length : 0; stepId = l[n] ? l[n].id : null; paint(); return; }
+    if (a === 'add') { call('dumpComposeOpen'); return; }
+    if (a === 'goal') { call('dumpNewGoal'); return; }
+    if (a === 'step') {
+      const s = nextList(data())[stepI]; if (!s) return;
+      if (s.goal) call('dumpAgendaGo', s.id); else call('dumpToggle', s.id);
+    }
+  }
+
+  /* ── the title row: "+ Add idea" and "…" ──────────────────────────────── */
+  function menuItems(){
+    const D = data(), items = [];
+    const plan = (v) => () => { call('dumpPlanView', v); call('dumpTab', 'plan'); };
+    items.push({ head: 'Add' });
+    items.push({ label: 'An idea or a task', run: () => call('dumpComposeOpen') });
+    items.push({ label: 'A goal with steps', run: () => { call('dumpTab', 'inbox'); call('dumpNewGoal'); } });
+    items.push({ head: 'Plan' });
+    items.push({ label: 'Plan my day', run: plan('today') });
+    items.push({ label: 'Plan my week', run: plan('week') });
+    items.push({ label: 'Priorities from Enigma', run: plan('priorities') });
+    items.push({ head: 'See' });
+    if (fn('dumpBoardsHere') && window.dumpBoardsHere()) items.push({ label: 'Goals as a board', run: () => call('dumpMapsInBoards') });
+    else items.push({ label: 'Canvas', run: () => call('dumpTab', 'map') });
+    if (D.later) items.push({ label: 'Later (' + D.later + ')', run: () => { call('dumpTab', 'inbox'); call('dumpLaterToggle'); } });
+    if (D.done) items.push({ label: 'Done (' + D.done + ')', run: () => { call('dumpTab', 'inbox'); call('dumpDoneToggle'); } });
+    items.push('-');
+    items.push({ label: 'Brainstorm settings', run: () => call('dumpSettingsOpen') });
+    items.push({ label: 'Draft with Enigma', run: () => VN.askEnigma('') });
+    items.push({ label: 'Back to the classic design', run: VN.classic });
+    return items;
+  }
+  function paintHead(s){
+    const head = $('#dump-lt-head', s); if (!head) return;
+    const gear = $('button[onclick^="dumpSettingsOpen"]', head);
+    const box = gear ? gear.parentElement : null; if (!box) return;
+    if (!gear.classList.contains('vn-bs-off')) gear.classList.add('vn-bs-off');
+    if (!$(':scope > .vn-bs-add', box)) {
+      const add = document.createElement('button'); add.type = 'button'; add.className = 'vn-pri vn-bs-add';
+      add.innerHTML = '<span aria-hidden="true">+</span> Add<span class="vn-bs-add-w"> idea</span>';
+      add.setAttribute('aria-label', 'Add an idea');
+      add.addEventListener('click', ev => { ev.stopPropagation(); call('dumpComposeOpen'); });
+      box.insertBefore(add, box.firstChild);
+    }
+    if (!$(':scope > .vn-dots', box)) {
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'vn-dots vn-bs-dots';
+      d.setAttribute('aria-label', 'More'); d.setAttribute('aria-haspopup', 'menu'); d.textContent = '…';
+      d.addEventListener('click', ev => { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(d, menuItems()); });
+      gear.insertAdjacentElement('afterend', d);
+    }
+  }
+
+  /* ── plain words on the classic rows (leaf text only, only when it differs) ── */
+  const WORDS = [
+    ['＋ step', 'Add step'], ['✦ Update', 'Update with Enigma'], ['⇱ Nest', 'Move into a goal'],
+    ['📷 Photo', 'Add photo'], ['📷 Remove photo', 'Remove photo'], ['⧉ Duplicate', 'Duplicate'],
+    ['▦ In Boards →', 'Open in Boards'], ['◍ Mind map →', 'Mind map'], ['＋ New goal', '+ New goal'],
+    ['✦ Goal', 'Make it a goal'], ['↦ Tomorrow', 'Later: tomorrow'], ['↦ Next week', 'Later: next week'], ['✕ Delete', 'Delete'],
+    ['↺ Now', 'Bring back'], ['▦ Maps in Boards', 'Goals as a board'], ['▦ Canvas', 'Canvas'], ['◔ Plan my day', 'Plan my day'],
+    ['Also on Today', 'Also shown on Today'], ['No steps yet — expand to add', 'No steps yet. Open it to add one.'],
+    ['Nothing loose — capture above.', 'No loose tasks. Add one above.'],
+    ['✦ Re-organize with Enigma', 'Sort again with Enigma'], ['✦ Organize with Enigma', 'Sort with Enigma'],
+    ['Capture a note — Enigma turns it into a plan', 'Jot down ideas, set goals and plan your week'],
+    ['＋ What\'s on your mind?', '+ Add an idea, a task or a goal'], ['＋ Add', 'Add']
+  ];
+  function word(t, el){
+    const w = WORDS.find(x => x[0] === t); if (w) return w[1];
+    if (el.tagName !== 'SPAN') return null;   // figures and dates are the classic's small spans, never someone's own words
+    let m = /^(?:📅\s*)?(\d+)d overdue$/.exec(t); if (m) return m[1] === '1' ? '1 day late' : m[1] + ' days late';
+    m = /^(?:📅\s*)?in (\d+)d$/.exec(t); if (m) return 'in ' + m[1] + (m[1] === '1' ? ' day' : ' days');
+    m = /^📅\s*(.+)$/.exec(t); if (m) return m[1];
+    m = /^(\d+)\/(\d+)$/.exec(t); if (m) return m[1] + ' of ' + m[2];
+    m = /^✓ Done · (\d+)$/.exec(t); if (m) return 'Done (' + m[1] + ')';
+    m = /^↦ Later · (\d+)$/.exec(t); if (m) return 'Later (' + m[1] + ')';
+    if (t === '→') return 'Next:';
+    return null;
+  }
+  function paintWords(s){
+    $$('#dump-lt-head .cpl-sub, #dump-scroll span, #dump-scroll div, #dump-scroll button, .dump-cap, div[onclick^="dumpComposeOpen"], button.btn-gold', s).forEach(el => {
+      if (el.children.length || /StartEdit/.test(el.getAttribute('onclick') || '')) return;
+      const t = (el.textContent || '').replace(/\s+/g, ' ').trim(); if (!t) return;
+      const w = word(t, el);
+      if (w != null && t !== w) el.textContent = w + (t === '→' ? ' ' : '');
+    });
+    // The writing space: plain words in its hint (attribute only).
+    const inp = $('#dump-input', s);
+    if (inp && !$('#dump-scroll', s)) {
+      const ph = 'Write an idea, a task or a plan.\n\nOne line becomes a task. A heading with lines that start with a dash becomes a goal with steps.\nAdd saves it as written. Adjust lets Enigma update what you already have.';
+      if (inp.getAttribute('placeholder') !== ph) inp.setAttribute('placeholder', ph);
+    }
+    // Plan: Today · Week · Priorities is one segmented control.
+    const pv = $$('#dump-scroll button[onclick^="dumpPlanView("]', s);
+    if (pv.length >= 3) {
+      const p = pv[0].parentElement;
+      if (p && pv.every(b => b.parentElement === p) && !p.classList.contains('vn-bs-seg')) p.classList.add('vn-bs-seg');
+      pv.forEach(b => { const onNow = /font-weight:\s*700/.test(b.getAttribute('style') || ''); if (b.classList.contains('on') !== onNow) b.classList.toggle('on', onNow); });
+    }
+  }
+
+  /* A task's date (set by "by Friday" at the end of what you typed) is kept
+     but the classic task row never shows it: show it at the row's right. */
+  function paintTaskDates(s){
+    const byId = {};
+    ((window.STATE && STATE.dump) || []).forEach(i => { if (i && i.id && !isGroup(i)) byId[i.id] = i; });
+    $$('#dump-scroll .dump-row[data-id] > .dump-swipe[data-sw="task"] > .dump-swipe-fg', s).forEach(fg => {
+      const sw = fg.parentElement, it = byId[sw.getAttribute('data-id')];
+      const w = it && !it.done ? dueWords(it.due) : '';
+      let chip = $(':scope > .vn-bs-due', fg);
+      if (!w) { if (chip) chip.remove(); return; }
+      if (!chip) {
+        chip = document.createElement('span'); chip.className = 'vn-bs-due';
+        const txt = $(':scope > div[onclick^="dumpStartEdit"]', fg);
+        if (txt) txt.insertAdjacentElement('afterend', chip); else fg.appendChild(chip);
+      }
+      const late = daysUntil(it.due) < 0;
+      if (chip.textContent !== w) chip.textContent = w;
+      if (chip.classList.contains('late') !== late) chip.classList.toggle('late', late);
+    });
+  }
+
+  /* Plan with nothing planned yet for today or the week: say what the
+     button does, so the view is not a blank page. */
+  const HINT = 'Plan today puts the next step of each goal and your tasks into your working hours. You set your hours in Brainstorm settings, in the … menu.';
+  function paintPlanHint(sc){
+    let hint = $(':scope > .vn-bs-hint', sc);
+    const seg = $('.vn-bs-seg', sc);
+    const segOn = seg ? $('button.on', seg) : null;
+    const dayOrWeek = !!(segOn && /'(today|week)'/.test(segOn.getAttribute('onclick') || ''));
+    const own = (sc.innerText || '').replace(hint ? hint.innerText : '', '').replace(/\s+/g, ' ').trim();
+    const thin = dayOrWeek && own.length < 140;
+    if (thin && !hint) { hint = document.createElement('p'); hint.className = 'vn-bs-hint'; hint.textContent = HINT; sc.appendChild(hint); }
+    else if (!thin && hint) hint.remove();
+  }
+
+  /* ── paint after each redraw ──────────────────────────────────────────── */
+  let lastTop = '';
+  function paint(){
+    const s = sheet();
+    if (!s || !on() || s.hasAttribute('data-solo')) return;
+    const t = tab();
+    if (s.dataset.vnBs !== t) s.dataset.vnBs = t;
+    if (t === 'write') { paintWords(s); return; }
+    paintHead(s);
+    paintWords(s);
+    const sc = $('#dump-scroll', s); if (!sc) return;
+    let top = $(':scope > .vn-bs-top', sc);
+    if (t === 'plan') paintPlanHint(sc);
+    if (t !== 'goals') { if (top) top.remove(); return; }
+    paintTaskDates(s);
+    const D = data();
+    const empty = !D.all.length && !D.fromToday;
+    if (s.classList.contains('vn-bs-empty') !== empty) s.classList.toggle('vn-bs-empty', empty);
+    const h = empty ? START : topHtml(D);
+    if (!h) { if (top) top.remove(); return; }
+    if (!top) {
+      top = document.createElement('div'); top.className = 'vn-bs-top';
+      top.addEventListener('click', onTopClick);
+      sc.insertBefore(top, sc.firstChild); lastTop = '';
+    }
+    if (h !== lastTop || !top.firstChild) { top.innerHTML = h; lastTop = h; }
+  }
+
+  /* One observer on the sheet's own children: the classic render() sets
+     sheet.innerHTML, which is a childList change on the sheet itself. Our
+     own changes sit deeper, so they never wake it. */
+  let watched = null, mo = null;
+  function attach(){
+    const s = sheet();
+    if (s === watched) return;
+    if (mo) { mo.disconnect(); mo = null; }
+    watched = s; stepI = 0; stepId = null;
+    if (!s) return;
+    mo = new MutationObserver(paint);
+    mo.observe(s, { childList: true });
+    paint();
+  }
+  function boot(){
+    new MutationObserver(attach).observe(document.body, { childList: true });
+    attach();
+  }
+  if (document.body) boot(); else document.addEventListener('DOMContentLoaded', boot);
+})();
