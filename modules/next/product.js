@@ -168,6 +168,9 @@
     try { if (curPage() === 'styles') paintStyles(); } catch(e){ console.warn('[VN product] styles', e); }
     try { if (curPage() === 'dashboard' || curPage() === 'styles') paintFirst(curPage()); } catch(e){ console.warn('[VN product] first', e); }
     try { if (curPage() === 'production') paintProduction(); } catch(e){ console.warn('[VN product] production', e); }
+    // Build 771: Timeline and Inventory as lists (production.js).
+    try { if (curPage() === 'timeline' && VN.production && VN.production.timeline) VN.production.timeline(); } catch(e){ console.warn('[VN product] timeline', e); }
+    try { if (curPage() === 'inventory' && VN.production && VN.production.inventory) VN.production.inventory(); } catch(e){ console.warn('[VN product] inventory', e); }
     try { syncPanel(); } catch(e){ console.warn('[VN product] panel', e); }
     // Build 760: the Tech packs page wears the same checklist card as the
     // panel's Tech pack tab (techpack.js); its own "Next" is the one primary
@@ -198,9 +201,16 @@
   const lineSel = () => $('#dash-rangeplan .rp-head select');
   const stSel = () => document.getElementById('styles-season-f');
   const ppSel = () => $('#production-content select[onchange^="PO_DEMAND_SEASON"]');   // Plan production's season (not stored)
-  const seasonView = () => { const p = curPage(); return p === 'dashboard' ? 'line' : p === 'styles' ? 'styles' : p === 'production' ? 'prod' : ''; };
+  const seasonView = () => { const p = curPage(); return p === 'dashboard' ? 'line' : p === 'styles' ? 'styles' : p === 'production' ? 'prod' : p === 'timeline' ? 'tl' : ''; };
   const viewSel = v => v === 'line' ? lineSel() : v === 'styles' ? stSel() : v === 'prod' ? ppSel() : null;
-  function seasonNow(){ const sel = viewSel(seasonView()); return sel ? sel.value : ''; }
+  /* Build 771: Timeline's season is its own pill row (filterGantt, not
+     stored); the title's pill lists those pills and taps the one picked. */
+  const tlPills = () => $$('#gantt-filters .pill');
+  const tlAll = b => /^all seasons$/i.test((b.textContent || '').trim());
+  function seasonNow(){
+    if (seasonView() === 'tl') { const a = tlPills().find(b => b.classList.contains('active')); return a && !tlAll(a) ? a.textContent.trim() : ''; }
+    const sel = viewSel(seasonView()); return sel ? sel.value : '';
+  }
   function useSelect(sel, v){
     if (!sel || sel.value === v || ![...sel.options].some(o => o.value === v)) return false;
     sel.value = v;
@@ -214,6 +224,8 @@
   }
   function seasonItems(){
     const v = seasonView(), now = seasonNow();
+    if (v === 'tl') return [{ head: 'Season' }].concat(tlPills().map(b => ({ label: tlAll(b) ? 'All seasons' : b.textContent.trim(), on: b.classList.contains('active'),
+      run: () => { b.click(); VN.schedule(); setTimeout(VN.schedule, 150); } })));
     const sel = viewSel(v);
     const opts = sel ? [...sel.options].map(o => ({ v: o.value, l: o.value ? o.textContent.trim() : 'All seasons' })) : [];
     return [{ head: 'Season' }].concat(opts.map(o => ({ label: o.l, on: o.v === now, run: () => pickSeason(o.v) })));
@@ -228,7 +240,7 @@
   }
   function paintSeason(){
     const v = seasonView();
-    const show = !!viewSel(v);
+    const show = v === 'tl' ? tlPills().length > 1 : !!viewSel(v);
     [[$('.main > .topbar'), '.vn-title'], [$('.mob-header .mob-header-left'), '.mob-page-title']].forEach(pair => {
       const host = pair[0]; if (!host) return;
       let b = $(':scope > .vn-pl-season', host);
@@ -845,7 +857,7 @@
   let pageMo = null;
   function watchPages(){
     if (pageMo) return;
-    const ids = ['production-content', 'dash-rangeplan', 'styles-check'];
+    const ids = ['production-content', 'dash-rangeplan', 'styles-check', 'gantt-container', 'inv-content'];
     const els = ids.map(i => document.getElementById(i)).filter(Boolean);
     if (!els.length) return;
     pageMo = new MutationObserver(() => VN.schedule());

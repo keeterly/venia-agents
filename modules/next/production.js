@@ -22,6 +22,7 @@
   const call = (n, ...a) => { const f = fn(n); if (f) { try { return f.apply(window, a); } catch(e){ console.warn('[VN production]', n, e); } } };
   const season = () => { try { return PO_DEMAND_SEASON || ''; } catch(e){ return ''; } };   // classic, not stored
   const vDate = d => { try { return window.veniaDate(d); } catch(e){ return String(d || ''); } };
+  const ST = () => window.STATE || {};
 
   /* view state (not stored): which folded parts are open */
   const V = { qty: false, all: false };
@@ -179,5 +180,330 @@
     if (d.cands.length) return { label: 'Plan production', run: () => act('plan') };
     return null;
   }
-  VN.production = { paint, primary };
+
+  /* ── Timeline (Build 771) ──────────────────────────────────────────────
+     Product > Production > Timeline reads as a list, late first: one line
+     that says how the season stands, what is late, what comes up next by
+     month with today marked, and the runs that have no dates yet folded into
+     one row. Every figure is the classic reader's (rsOpenRuns, rsSteps,
+     rsMsDone, rsNextMs, rsDeliveryCheck, tlPlainPos, tlPlainLane,
+     tlSchedule, tlDone, STATE.seasonCal), with the classic page's own rules
+     for what is late (an undone step past its date, or a run that can't make
+     its delivery) and what is soon (due within 14 days). A row opens the
+     classic run page (rsOpen), the PO (poOpenModal) or the product (openDp).
+     The season is the title's pill (the page's own season pills); the season
+     calendar's Edit and the whole classic page (chart, every step, the drop
+     date boxes) are one row each. */
+  const TV = { more: false, nodate: false };
+  const today = () => { try { return window.rsIso(new Date()); } catch(e){ return new Date().toISOString().slice(0, 10); } };
+  const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); try { return window.rsIso(d); } catch(e){ return d.toISOString().slice(0, 10); } };
+  const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+  const isoOf = d => { try { return window.rsIso(d); } catch(e){ return ''; } };
+  const tlSeason = () => { try { return ganttFilter || 'all'; } catch(e){ return 'all'; } };   // classic, not stored
+  const monthL = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const dayN = iso => new Date(iso + 'T12:00:00').getDate();
+  const wkd = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' });
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  function runName(po){
+    const s = fn('rsStyle') ? window.rsStyle(po) : null;
+    let nm = (s && s.name) || (((po.items || [])[0] || {}).name) || 'Production run', code = (s && s.styleId) || '';
+    const mm = !s && /^([A-Z]{2,}-[A-Z0-9-]+)\s+(.+)$/.exec(nm); if (mm) { code = mm[1]; nm = mm[2]; }
+    return { nm, code, s };
+  }
+  function relDays(n){ return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : n > 0 ? 'In ' + n + ' days' : n + ' days ago'; }
+
+  let tmemo = null;
+  function tlData(){
+    const sea = tlSeason(), t = today();
+    if (tmemo && Date.now() - tmemo.t < 250 && tmemo.sea === sea) return tmemo.d;
+    const d = tlData0(sea, t); tmemo = { t: Date.now(), sea, d }; return d;
+  }
+  function tlData0(sea, t){
+    const soonBy = addDays(t, 14), items = [];
+    const inSea = x => sea === 'all' || String(x.season || '').trim() === sea;
+    let runs = [];
+    try { runs = window.rsOpenRuns().filter(po => (po.inStockBy || (po.ms && Object.keys(po.ms).length)) && inSea(po)); } catch(e){ runs = []; }
+    const onRun = new Set();
+    runs.forEach(po => {
+      const ms = po.ms || {};
+      let steps = [], dc = { tone: 'mute', short: '' }, nx = null, miss = [];
+      try { steps = window.rsSteps(po); } catch(e){}
+      try { dc = window.rsDeliveryCheck(po); } catch(e){}
+      try { nx = window.rsNextMs(po); } catch(e){}
+      try { miss = window.rsMissing(po) || []; } catch(e){}
+      const lbl = k => { try { return window.rsStepLabel(po, k); } catch(e){ return k; } };
+      const done = k => { try { return window.rsMsDone(po, k); } catch(e){ return false; } };
+      const dated = steps.filter(k => (ms[k] || {}).date);
+      const late = dated.filter(k => !done(k) && ms[k].date < t).sort((a, b) => ms[a].date.localeCompare(ms[b].date));
+      const r = runName(po); const sid = po.styleId || ((po.items || [])[0] || {}).styleId; if (sid) onRun.add(sid);
+      const cmt = fn('rsMaker') && window.rsMaker(po) === 'cmt';
+      const units = po.units || ((po.items || [])[0] || {}).qty || 0;
+      const sub = [plural(units, 'unit'), cmt ? 'VENIA (LA)' : (po.vendor || '')].filter(Boolean).join(' · ');
+      const it = { kind: 'run', id: po.id, name: r.nm, code: r.code, sub, st: 'ok', what: '', when: '' };
+      if (late.length) { it.st = 'late'; it.what = 'Late: ' + lbl(late[0]); it.when = ms[late[0]].date; it.why = dc.tone === 'bad' ? dc.short : (late.length > 1 ? plural(late.length, 'step') + ' late' : ''); }
+      else if (dc.tone === 'bad') { it.st = 'late'; it.what = dc.short; it.when = nx ? nx.date : (po.deliverBy || po.inStockBy || ''); it.why = nx ? 'Next: ' + nx.l : ''; }
+      else if (!dated.length) { it.st = 'nodate'; it.what = miss.length ? actionFor(miss[0]) : (po.inStockBy ? 'Fill in the calendar' : 'Set the in-stock date'); it.when = po.inStockBy || ''; }
+      else if (nx) { it.st = nx.date <= soonBy ? 'soon' : 'ok'; it.what = nx.l; it.when = nx.date; }
+      else if (po.inStockBy) { it.what = 'In stock'; it.when = po.inStockBy; }
+      else { it.what = 'Every step done'; it.when = ''; }
+      items.push(it);
+    });
+    // Garment POs made in the PO window: a lane of WIP dates and ex-factory.
+    let plain = []; try { plain = window.tlPlainPos(sea); } catch(e){ plain = []; }
+    plain.forEach(p => {
+      let segs = []; try { segs = window.tlPlainLane(p) || []; } catch(e){}
+      if (!segs.length) return;
+      (p.items || []).forEach(x => { if (x.styleId) onRun.add(x.styleId); });
+      const lateS = segs.find(x => x.late), next = segs.find(x => !x.done);
+      const n = (p.items || []).length;
+      const it = { kind: 'po', id: p.id, name: (p.vendor || 'Purchase order') + ' · ' + plural(n, 'style'), code: p.id, sub: plural(p.units || 0, 'unit'), st: 'ok', what: '', when: '' };
+      if (lateS) { it.st = 'late'; it.what = 'Late: ' + lateS.label; it.when = lateS.to; }
+      else if (next) { it.st = next.to <= soonBy ? 'soon' : 'ok'; it.what = next.label; it.when = next.to; }
+      else { it.what = 'Every step done'; }
+      items.push(it);
+    });
+    // Products with a drop date and no run: the classic workback dates.
+    let styles = (ST().styles || []).filter(s => s && s.status !== 'archived' && inSea(s));
+    styles = styles.filter(s => !onRun.has(s.id));
+    const undated = styles.filter(s => !s.drop).length;
+    let MS = []; try { MS = TL_MILESTONES; } catch(e){ MS = []; }
+    styles.filter(s => s.drop).forEach(s => {
+      let sched = null; try { sched = window.tlSchedule(s); } catch(e){}
+      if (!sched) return;
+      const open = MS.filter(m => { try { return !window.tlDone(s, m.key); } catch(e){ return false; } }).map(m => ({ l: m.label, iso: isoOf(sched[m.key]) })).filter(x => x.iso);
+      const lateM = open.filter(x => x.iso < t), nxt = open[0];
+      const it = { kind: 'style', id: s.id, name: s.name || 'Untitled', code: s.styleId || '', sub: 'Drop ' + vDate(s.drop) + ' · no run yet', st: 'ok', what: '', when: '' };
+      if (lateM.length) { it.st = 'late'; it.what = 'Late: ' + lateM[0].l; it.when = lateM[0].iso; }
+      else if (nxt) { it.st = nxt.iso <= soonBy ? 'soon' : 'ok'; it.what = nxt.l; it.when = nxt.iso; }
+      else { it.what = 'Dropped'; it.when = s.drop; }
+      items.push(it);
+    });
+    // The season's key dates still ahead.
+    let calSeason = sea !== 'all' ? sea : ''; if (!calSeason) { try { calSeason = window.rpSeasons()[0] || ''; } catch(e){} }
+    const cal = calSeason ? (((ST().seasonCal || {})[calSeason]) || null) : null;
+    let SCM = []; try { SCM = SC_MILESTONES; } catch(e){ SCM = []; }
+    const keys = cal ? SCM.filter(m => cal[m.key]).map(m => ({ l: m.label, iso: cal[m.key] })) : [];
+    keys.filter(k => k.iso >= t).forEach(k => items.push({ kind: 'key', id: '', name: k.l, code: '', sub: calSeason + ' key date', st: k.iso <= soonBy ? 'soon' : 'ok', what: '', when: k.iso }));
+    const nextKey = keys.filter(k => k.iso >= t).sort((a, b) => a.iso.localeCompare(b.iso))[0] || null;
+    return { sea, t, items, nRuns: runs.length, calSeason, cal, nextKey, undated, nStyles: styles.filter(s => s.drop).length };
+  }
+
+  function tlRow(it, t){
+    const tap = it.kind === 'run' ? ' data-run="' + esc(it.id) + '"' : it.kind === 'po' ? ' data-po="' + esc(it.id) + '"' : it.kind === 'style' ? ' data-sty="' + esc(it.id) + '"' : ' data-a="tl-cal"';
+    const tone = it.st === 'late' ? 'bad' : it.st === 'soon' ? 'warn' : it.st === 'nodate' ? 'warn' : 'ok';
+    const date = it.when ? '<span class="vn-tl-d' + (it.st === 'late' ? ' bad' : '') + '"><b>' + dayN(it.when) + '</b><small>' + esc(new Date(it.when + 'T12:00:00').toLocaleDateString('en-US', { month: 'short' })) + '</small></span>' : '<span class="vn-tl-d none"><b>–</b><small>no date</small></span>';
+    const main = it.kind === 'key' ? it.name : it.name;
+    const sub = it.kind === 'key' ? it.sub : [it.what, it.sub].filter(Boolean).join(' · ');
+    let rt = '';
+    if (it.st === 'late') rt = it.why || (it.when ? relDays(dayDiff(t, it.when)) : 'Late');
+    else if (it.st === 'nodate') rt = it.what;
+    else if (it.when) rt = relDays(dayDiff(t, it.when));
+    return '<button type="button" class="vn-row vn-tl-row ' + it.kind + '"' + tap + '>' + date
+      + '<span class="vn-pp-sn"><b>' + esc(main) + (it.code && it.kind !== 'po' ? ' <em>' + esc(it.code) + '</em>' : '') + '</b><small>' + esc(sub) + '</small></span>'
+      + '<span class="vn-rt ' + tone + '">' + esc(rt) + '</span><i aria-hidden="true">›</i></button>';
+  }
+  function tlHtml(d){
+    const t = d.t;
+    const late = d.items.filter(x => x.st === 'late').sort((a, b) => String(a.when || '9').localeCompare(String(b.when || '9')));
+    const nod = d.items.filter(x => x.st === 'nodate');
+    const up = d.items.filter(x => (x.st === 'soon' || x.st === 'ok') && x.when).sort((a, b) => a.when.localeCompare(b.when) || (a.kind === 'key' ? -1 : 1));
+    const soon = up.filter(x => x.st === 'soon' && x.kind !== 'key').length;
+    const sea = d.sea === 'all' ? '' : d.sea;
+    const bits = [];
+    if (d.nRuns) bits.push(plural(d.nRuns, 'run'));
+    if (d.nStyles) bits.push(plural(d.nStyles, 'product') + ' by drop date');
+    if (late.length) bits.push(late.length + ' late');
+    if (soon) bits.push(soon + ' due in the next 2 weeks');
+    if (nod.length) bits.push(nod.length + ' with no dates yet');
+    let h = '<div class="vn-pp-h">' + (sea ? esc(sea) + ' timeline' : 'Timeline, every season') + '</div>'
+      + '<div class="vn-pp-line">' + esc(bits.length ? bits.join(' · ') : 'Nothing is on the calendar yet.') + '</div>';
+    if (late.length) h += '<div class="vn-sec vn-pp-sec bad">Late · ' + late.length + '</div><div class="vn-list">' + late.map(x => tlRow(x, t)).join('') + '</div>';
+    h += '<div class="vn-sec vn-pp-sec">Coming up</div><div class="vn-list vn-tl-up"><div class="vn-tl-today"><span>Today</span>' + esc(new Date(t + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })) + '</div>';
+    if (!up.length) h += '<div class="vn-tl-none">Nothing dated ahead. A run gets dates when its calendar is filled in.</div>';
+    let mon = '';
+    up.forEach(x => { const m = monthL(x.when); if (m !== mon) { mon = m; h += '<div class="vn-tl-mon">' + esc(m) + '</div>'; } h += tlRow(x, t); });
+    h += '</div>';
+    if (nod.length) {
+      h += '<div class="vn-sec vn-pp-sec">No dates yet · ' + nod.length + '</div><div class="vn-list">'
+        + '<button type="button" class="vn-row vn-pp-allrow" data-a="tl-nodate"><span class="vn-pp-sn"><b>' + esc(plural(nod.length, 'run') + (nod.length === 1 ? ' has' : ' have') + ' no calendar yet') + '</b><small>'
+        + esc(nod.slice(0, 3).map(x => x.name).join(', ') + (nod.length > 3 ? ' and ' + (nod.length - 3) + ' more' : '')) + '</small></span><span class="vn-rt">' + (TV.nodate ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>'
+        + (TV.nodate ? nod.map(x => tlRow(x, t)).join('') : '') + '</div>';
+    }
+    // The tools: the season calendar's own button, the whole classic page.
+    h += '<div class="vn-list vn-tl-tools">';
+    if (d.calSeason) h += '<button type="button" class="vn-row vn-pp-allrow" data-a="tl-cal"><span class="vn-pp-sn"><b>' + esc(d.calSeason) + ' key dates</b><small>'
+      + esc(d.cal ? (d.nextKey ? 'Next: ' + d.nextKey.l + ', ' + vDate(d.nextKey.iso) : 'Every key date has passed') : 'Market week, order close and factory commit, so deadlines show on Today') + '</small></span><span class="vn-rt">' + (d.cal ? 'Edit' : 'Set dates') + '</span><i aria-hidden="true">›</i></button>';
+    h += '<button type="button" class="vn-row vn-pp-allrow" data-a="tl-more"><span class="vn-pp-sn"><b>Chart and every step</b><small>'
+      + esc('The time and action chart and drop dates' + (d.undated ? ', with ' + plural(d.undated, 'product') + ' that have no drop date' : '')) + '</small></span><span class="vn-rt">' + (TV.more ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>';
+    return h + '</div>';
+  }
+  function hostIn(pg, cls, before){
+    let el = $(':scope > .' + cls, pg);
+    if (!el) {
+      el = document.createElement('div'); el.className = cls;
+      el.addEventListener('click', ev => {
+        const r = ev.target.closest('[data-run],[data-po],[data-sty],[data-a],[data-inv]'); if (!r || !el.contains(r)) return;
+        if (r.dataset.run) call('rsOpen', r.dataset.run);
+        else if (r.dataset.po) call('poOpenModal', r.dataset.po);
+        else if (r.dataset.sty) call('openDp', r.dataset.sty);
+        else if (r.dataset.inv) invSheet(r.dataset.inv);
+        else tAct(r.dataset.a);
+      });
+    }
+    if (before === 'first' && pg.firstElementChild !== el) pg.insertBefore(el, pg.firstChild);
+    return el;
+  }
+  function tAct(a){
+    if (a === 'tl-nodate') { TV.nodate = !TV.nodate; tmemo = null; timeline(true); return; }
+    if (a === 'tl-more') { TV.more = !TV.more; timeline(true); if (TV.more) { const c = document.getElementById('gantt-container'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); } return; }
+    if (a === 'tl-cal') { const b = $('#gantt-container button[onclick^="scOpenModal"]'); if (b) b.click(); else { const d = tlData(); if (d.calSeason) call('scOpenModal', d.calSeason); } return; }
+    if (a === 'iv-shop') { IV.shop = !IV.shop; inventory(true); return; }
+    if (a === 'iv-full') { IV.full = !IV.full; inventory(true); if (IV.full) { const c = document.getElementById('inv-filters'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); } return; }
+    if (a === 'iv-sync') { const b = document.getElementById('inv-sync-btn'); if (b) b.click(); return; }
+    if (a && a.indexOf('iv-go-') === 0) { const t = document.getElementById('vn-iv-' + a.slice(6)); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+  }
+  function timeline(fresh){
+    const pg = document.getElementById('page-timeline'); if (!pg) return;
+    if (fresh) tmemo = null;
+    if (!document.getElementById('gantt-container')) return;
+    const flag = (k, on) => { if (pg.classList.contains(k) !== on) pg.classList.toggle(k, on); };
+    flag('vn-tl-on', true); flag('vn-tl-more', TV.more);
+    const el = hostIn(pg, 'vn-tl', 'first');
+    const h = tlHtml(tlData());
+    if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
+  }
+
+  /* ── Inventory (Build 771) ─────────────────────────────────────────────
+     Product > Production > Inventory: the units and their value in one line,
+     three counts (in stock, low, out), a search, then out of stock and low
+     first and the rest by category. The same products and the same rules as
+     the classic table (invStock; low is under the reorder point, 20 when
+     none is set; out is 0). A row opens a sheet with that product's figures;
+     its stock and reorder quantity boxes and its Restock button are the
+     table row's own (their change and click run setStock, setReorderQty and
+     rsStart, as in the table). The Shopify note, the linking of store
+     products, the filters and the full table are one row each. */
+  const IV = { q: '', shop: false, full: false };
+  function invScope(){
+    const all = (ST().styles || []).filter(Boolean);
+    let st = all.filter(s => ['active', 'sale', 'production'].indexOf(s.status) >= 0 || s.shopifyStock != null || (Array.isArray(s.shopifySkus) && s.shopifySkus.length));
+    if (!st.length) st = all.filter(s => s.status !== 'archived');
+    return st.map(s => {
+      let k = { units: Number(s.stock) || 0, src: 'none' }; try { k = window.invStock(s); } catch(e){}
+      const units = Number(k.units) || 0, rp = s.reorderPoint || 20;
+      return { s, units, src: k.src, rp, out: units === 0, low: units > 0 && units < rp };
+    });
+  }
+  const money = n => '$' + (n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString('en-US') + 'k' : Math.round(n).toLocaleString('en-US'));
+  function ivRow(x){
+    const s = x.s, tone = x.out ? 'bad' : x.low ? 'warn' : '';
+    const sub = [s.styleId, s.season, x.src === 'shopify' ? 'Shopify' : x.src === 'manual' ? 'typed by hand' : 'not counted'].filter(Boolean).join(' · ');
+    return '<button type="button" class="vn-row vn-iv-row" data-inv="' + esc(s.id) + '"><span class="vn-pp-sn"><b>' + esc(s.name || 'Untitled') + '</b><small>' + esc(sub) + '</small></span>'
+      + '<span class="vn-iv-n ' + tone + '"><b>' + x.units + '</b><small>' + (x.out ? 'Out' : x.low ? 'Low, reorder at ' + x.rp : 'in stock') + '</small></span><i aria-hidden="true">›</i></button>';
+  }
+  function ivTopHtml(list){
+    const units = list.reduce((a, x) => a + x.units, 0), val = list.reduce((a, x) => a + x.units * (Number(x.s.retail) || 0), 0);
+    const out = list.filter(x => x.out).length, low = list.filter(x => x.low).length, ok = list.length - out - low;
+    const live = list.filter(x => x.src === 'shopify').length;
+    const sy = ST().invSync || null;
+    let ago = '';
+    if (sy && sy.at) { const m = Math.round((Date.now() - Date.parse(sy.at)) / 60000); ago = m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : plural(Math.round(m / 1440), 'day') + ' ago'; }
+    const src = live ? live + ' of ' + list.length + ' counted by Shopify' + (ago ? ', last checked ' + ago : '') : 'Typed by hand. Nothing has checked these against the store.';
+    const fig = (k, n, l, tone) => '<button type="button" class="vn-pl-fig vn-iv-fig" data-a="iv-go-' + k + '"><span class="vn-pl-k">' + esc(l) + '</span><b class="' + (tone || '') + '">' + n + '</b></button>';
+    return '<div class="vn-pp-h">Inventory</div>'
+      + '<div class="vn-pp-line">' + esc(units.toLocaleString('en-US') + ' units · ' + money(val) + ' at retail · ' + plural(list.length, 'product')) + '</div>'
+      + '<div class="vn-pl-figs vn-iv-figs">' + fig('ok', ok, 'In stock', '') + fig('low', low, 'Low', low ? 'warn' : '') + fig('out', out, 'Out', out ? 'bad' : '') + '</div>'
+      + '<div class="vn-iv-src"><span>' + esc(src) + '</span>' + (document.getElementById('inv-sync-btn') ? '<button type="button" class="vn-btn" data-a="iv-sync">Sync now</button>' : '') + '</div>';
+  }
+  function ivListHtml(list){
+    const q = IV.q.trim().toLowerCase();
+    const hit = q ? list.filter(x => [x.s.name, x.s.styleId, x.s.category, x.s.season].some(v => String(v || '').toLowerCase().indexOf(q) >= 0)) : list;
+    if (!hit.length) return '<div class="vn-pp-empty">' + (q ? 'No product matches "' + esc(IV.q.trim()) + '".' : 'No products to count yet.') + '</div>';
+    const byName = (a, b) => String(a.s.name || '').localeCompare(String(b.s.name || ''));
+    const out = hit.filter(x => x.out).sort(byName), low = hit.filter(x => x.low).sort((a, b) => a.units - b.units || byName(a, b));
+    const ok = hit.filter(x => !x.out && !x.low);
+    let h = '';
+    if (out.length) h += '<div class="vn-sec vn-pp-sec bad" id="vn-iv-out">Out of stock · ' + out.length + '</div><div class="vn-list">' + out.map(ivRow).join('') + '</div>';
+    if (low.length) h += '<div class="vn-sec vn-pp-sec warn" id="vn-iv-low">Low · ' + low.length + '</div><div class="vn-list">' + low.map(ivRow).join('') + '</div>';
+    const cats = {};
+    ok.forEach(x => { const c = String(x.s.category || '').trim() || 'Other'; (cats[c] = cats[c] || []).push(x); });
+    const names = Object.keys(cats).sort((a, b) => a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b));
+    names.forEach((c, i) => {
+      h += '<div class="vn-sec vn-pp-sec"' + (i === 0 ? ' id="vn-iv-ok"' : '') + '>' + esc(c) + ' · ' + cats[c].length + '</div><div class="vn-list">' + cats[c].sort(byName).map(ivRow).join('') + '</div>';
+    });
+    return h;
+  }
+  function ivFootHtml(){
+    const sy = ST().invSync || {};
+    const orph = (sy.orphans || []).length, ign = Object.keys(ST().invIgnored || {}).length;
+    const bits = [];
+    if (orph) bits.push(plural(orph, 'store product') + ' to link to a product');
+    if (sy.unmatched) bits.push(plural(sy.unmatched, 'variant') + ' matched no product');
+    if (ign) bits.push(ign + ' set aside as not a product');
+    let h = '<div class="vn-list vn-tl-tools">';
+    h += '<button type="button" class="vn-row vn-pp-allrow" data-a="iv-shop"><span class="vn-pp-sn"><b>Shopify details and linking</b><small>' + esc(bits.length ? bits.join(' · ') : 'Where these numbers come from') + '</small></span><span class="vn-rt' + (orph ? ' warn' : '') + '">' + (IV.shop ? 'Hide' : orph ? 'Link ' + orph : 'Show') + '</span><i aria-hidden="true">›</i></button>';
+    h += '<button type="button" class="vn-row vn-pp-allrow" data-a="iv-full"><span class="vn-pp-sn"><b>Full table</b><small>Filters, stock and reorder boxes for every product, units sold and stock value</small></span><span class="vn-rt">' + (IV.full ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>';
+    return h + '</div>';
+  }
+  function inventory(){
+    const pg = document.getElementById('page-inventory'); if (!pg || !document.getElementById('inv-content')) return;
+    const flag = (k, on) => { if (pg.classList.contains(k) !== on) pg.classList.toggle(k, on); };
+    flag('vn-iv-on', true); flag('vn-iv-shop', IV.shop || IV.full); flag('vn-iv-full', IV.full);
+    const list = invScope();
+    const top = hostIn(pg, 'vn-iv-top', 'first');
+    let sw = $(':scope > .vn-iv-search', pg);
+    if (!sw) {
+      sw = document.createElement('div'); sw.className = 'vn-iv-search';
+      sw.innerHTML = '<input type="search" placeholder="Search products" aria-label="Search products" autocomplete="off">';
+      $('input', sw).addEventListener('input', ev => { IV.q = ev.target.value || ''; inventory(); });
+    }
+    if (top.nextElementSibling !== sw) top.insertAdjacentElement('afterend', sw);
+    const lst = hostIn(pg, 'vn-iv-list', null); if (sw.nextElementSibling !== lst) sw.insertAdjacentElement('afterend', lst);
+    const foot = hostIn(pg, 'vn-iv-foot', null); if (lst.nextElementSibling !== foot) lst.insertAdjacentElement('afterend', foot);
+    const h1 = ivTopHtml(list), h2 = ivListHtml(list), h3 = ivFootHtml();
+    if (top.__h !== h1) { top.__h = h1; top.innerHTML = h1; }
+    if (lst.__h !== h2) { lst.__h = h2; lst.innerHTML = h2; }
+    if (foot.__h !== h3) { foot.__h = h3; foot.innerHTML = h3; }
+  }
+  /* One product's stock, in a sheet. The boxes and the button stand for the
+     table row's own: a change is put in that row's box and its change event
+     fired (its onchange is setStock / setReorderQty), and Restock clicks the
+     row's Restock button (rsStart). When the classic filter has left the row
+     out of the table, the same handler is called with the same arguments. */
+  function invSheet(id){
+    const x = invScope().find(y => y.s.id === id); if (!x) return;
+    const s = x.s;
+    let sold = s.unitsSold || 0; try { if (fn('unitsSoldFor')) sold = window.unitsSoldFor(s); } catch(e){}
+    const row = () => { const tr = $$('#inv-content tbody tr').find(r => (r.getAttribute('onclick') || '').indexOf("'" + id + "'") >= 0); return tr || null; };
+    const fact = (k, v) => '<div class="vn-row vn-iv-fact"><span>' + esc(k) + '</span><span class="vn-rt">' + esc(v) + '</span></div>';
+    const srcT = x.src === 'shopify' ? 'Counted by Shopify' : x.src === 'manual' ? 'Typed by hand' : 'Not counted yet';
+    let h = '<div class="vn-iv-big ' + (x.out ? 'bad' : x.low ? 'warn' : '') + '"><b>' + x.units + '</b><span>' + (x.out ? 'Out of stock' : x.low ? 'Low stock' : 'In stock') + ' · ' + esc(srcT) + '</span></div>'
+      + '<div class="vn-list">' + fact('Reorder at', String(x.rp)) + fact('Units sold', String(sold)) + fact('Retail', s.retail ? '$' + s.retail : '—')
+      + fact('Stock value', '$' + (x.units * (Number(s.retail) || 0)).toLocaleString('en-US')) + fact('Season', s.season || '—') + '</div>';
+    h += '<div class="vn-sec">Change</div><div class="vn-list">';
+    if (x.src === 'shopify') h += '<div class="vn-row vn-iv-fact"><span>Units in stock</span><span class="vn-rt">Change it in Shopify</span></div>';
+    else h += '<label class="vn-row vn-iv-fact"><span>Units in stock</span><input type="number" inputmode="numeric" data-k="stock" value="' + esc(s.stock != null ? s.stock : '') + '" placeholder="0"></label>';
+    h += '<label class="vn-row vn-iv-fact"><span>Reorder quantity</span><input type="number" inputmode="numeric" data-k="qty" value="' + esc(s.reorderQty || '') + '" placeholder="Qty"></label></div>'
+      + '<div class="vn-iv-acts"><button type="button" class="vn-pri" data-k="restock">Start a restock</button><button type="button" class="vn-btn" data-k="open">Open product</button></div>';
+    const body = VN.sheet(s.name || 'Product', h);
+    body.addEventListener('change', ev => {
+      const i = ev.target; if (!i || i.tagName !== 'INPUT' || !i.dataset.k) return;
+      const tr = row();
+      const box = tr ? $$('input[type="number"]', tr).find(b => (b.getAttribute('onchange') || '').indexOf(i.dataset.k === 'stock' ? 'setStock(' : 'setReorderQty(') === 0) : null;
+      if (box) { box.value = i.value; box.dispatchEvent(new Event('change', { bubbles: true })); }
+      else call(i.dataset.k === 'stock' ? 'setStock' : 'setReorderQty', id, i.value);
+      VN.schedule();
+    });
+    body.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-k]'); if (!b) return;
+      if (b.dataset.k === 'open') { VN.closeSheet(); call('openDp', id); return; }
+      if (b.dataset.k === 'restock') {
+        VN.closeSheet();
+        const tr = row(); const rb = tr ? $$('button', tr).find(z => /^event\.stopPropagation\(\);rsStart\(/.test(z.getAttribute('onclick') || '')) : null;
+        if (rb) rb.click(); else call('rsStart', id, 'restock');
+      }
+    });
+  }
+
+  VN.production = { paint, primary, timeline, inventory };
 })();
