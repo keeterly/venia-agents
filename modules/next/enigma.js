@@ -293,6 +293,30 @@
     state(); decorate();
     try { if (has('skUpdateContext')) skUpdateContext(); } catch(e){}
   }
+  /* Build 798: Return makes a new line in Enigma's box, as in a message app;
+     the send button sends (Cmd or Ctrl + Return also sends on a keyboard).
+     Runs before the box's own Return-to-send handler, in the new design only. */
+  document.addEventListener('keydown', ev => {
+    if (!on() || ev.key !== 'Enter' || ev.isComposing) return;
+    const t = ev.target; if (!t) return;
+    // The one-line bar opens the panel with the words carried over and a new
+    // line started, so a longer message goes on in the box.
+    if (t.id === 'sk-bar-field') {
+      if (ev.metaKey || ev.ctrlKey || !t.value.trim()) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const q = t.value; t.value = '';
+      try { skToggle(true); } catch(e){}
+      setTimeout(() => { const f = document.getElementById('sk-field'); if (!f) return;
+        f.value = (f.value ? f.value + '\n' : '') + q + '\n'; f.focus();
+        try { f.setSelectionRange(f.value.length, f.value.length); } catch(e){}
+        try { skAutoGrow(f); } catch(e){} }, 80);
+      return;
+    }
+    if (t.id !== 'sk-field') return;
+    ev.stopPropagation();
+    if (ev.metaKey || ev.ctrlKey) { ev.preventDefault(); try { skSend(); } catch(e){} return; }
+    setTimeout(() => { try { skAutoGrow(t); } catch(e){} }, 0);
+  }, true);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 300)); else setTimeout(boot, 300);
   window.__vnEnigmaApi = { askFirst, archive, openPast, makeTask, attachFile };
 })();
