@@ -1,5 +1,5 @@
-/* VENIA OS next design: the voice modules, Press · Social · Brand (Build 758).
-   This file's VN.module('pr' | 'mk' | 'br') replace the quick configs in
+/* VENIA OS next design: the voice modules, Press · Social (Build 758; Brand is in brand.js
+   from 784). This file's VN.module('pr' | 'mk') replace the quick configs in
    next.js (it loads after it).
    PRESENTATION ONLY. Nothing here writes STATE, calls save() or keeps storage.
    Every button clicks the classic element it stands for (or, in a sheet, a
@@ -12,8 +12,7 @@
      Calendar / Assets / Create views (Launch, Writer, Settings in "…").
      Build 781: one "Next step" and a short list of what goes out next, each
      post saying what it still needs (photo, caption, date).
-   - Brand: Voice is home, with one health line in place of the explainer box;
-     the word lists, phrases and boilerplate fold into rows that open in place. */
+   - Brand: in brand.js from Build 784 (the Kit home, Voice's folded rows). */
 (function(){
   'use strict';
   if (!window.VN || VN.__vnVoice) return;
@@ -936,110 +935,5 @@
     after: (sc) => { if (sc) mkAfter(sc); }
   });
 
-  /* ═══ BRAND ═══════════════════════════════════════════════════════════ */
-  const OPEN = new Set();            // which folded rows are open: this page view only
-  function brBlocks(c){
-    const kids = [...c.children].filter(k => !k.classList.contains('vn-br-row') && !k.classList.contains('vn-br-health'));
-    const find = (fn) => kids.find(fn) || null;
-    return {
-      intro: find(k => /voice ships with the app/i.test(txt(k).slice(0, 200)) || !!classicBtn(k, 'brEditToneDoc')),
-      words: find(k => /approved vocabulary/i.test(txt(k)) && /words to avoid/i.test(txt(k))),
-      phrases: find(k => /example phrases/i.test(txt(k).slice(0, 80))),
-      guard: find(k => !!$('#br-toneGuard', k)),
-      boiler: find(k => k.id === 'br-boilerplate')
-    };
-  }
-  function countLine(block, re){
-    // "None yet" lists read as none; otherwise count the words/phrases shown.
-    if (!block) return '';
-    const cols = $$(':scope > div', block);
-    const n = (col) => { const items = $$('span, li, .ag-tone-chip, [data-word]', col).filter(x => !x.querySelector('*') && txt(x) && !/^(none yet|\+ ?add.*)$/i.test(txt(x))); return /none yet/i.test(txt(col)) && !items.length ? 0 : items.length; };
-    return re(cols, n);
-  }
-  function foldRow(c, key, block, title, sub){
-    if (!block) return;
-    let r = block.previousElementSibling;
-    if (!r || !r.classList.contains('vn-br-row') || r.dataset.k !== key) {
-      r = document.createElement('button'); r.type = 'button'; r.className = 'vn-row vn-br-row'; r.dataset.k = key;
-      r.innerHTML = '<span class="vn-br-main"><span class="vn-br-t"></span><small></small></span><span class="vn-br-chev" aria-hidden="true">›</span>';
-      r.addEventListener('click', () => { if (OPEN.has(key)) OPEN.delete(key); else OPEN.add(key); VN.schedule(); });
-      block.insertAdjacentElement('beforebegin', r);
-    }
-    setTxt($('.vn-br-t', r), title); setTxt($('small', r), sub);
-    const open = OPEN.has(key);
-    if (r.getAttribute('aria-expanded') !== String(open)) r.setAttribute('aria-expanded', String(open));
-    setCls(r, 'open', open);
-    setCls(block, 'vn-br-fold', true); setCls(block, 'vn-br-open', open);
-    // the first and last folded rows round the group's corners
-  }
-  function brAfter(sc){
-    watch('br');
-    const s = section('br');
-    if (sc.dataset.vnBr !== s) sc.dataset.vnBr = s;
-    if (s !== 'tone') return;
-    const c = content(sc); if (!c) return;
-    const b = brBlocks(c);
-    // One health line in place of the explainer box (kept, hidden).
-    if (b.intro) {
-      setCls(b.intro, 'vn-br-intro', true);
-      let hl = b.intro.previousElementSibling;
-      if (!hl || !hl.classList.contains('vn-br-health')) {
-        hl = document.createElement('div'); hl.className = 'vn-br-health';
-        hl.innerHTML = '<span class="vn-br-dot" aria-hidden="true"></span><span class="vn-br-ht"></span><span class="vn-br-acts"></span>';
-        hl.addEventListener('click', ev => { const a = ev.target.closest('[data-oc]'); if (!a) return; const t = classicBtn(b.intro.isConnected ? b.intro : brBlocks(content(sc)).intro, a.dataset.oc); if (t) t.click(); VN.schedule(); });
-        b.intro.insertAdjacentElement('beforebegin', hl);
-      }
-      const bad = $$('span', b.intro).find(x => /●/.test(txt(x)));
-      const rest = bad && bad.nextElementSibling;
-      let line;
-      const why = txt(rest).replace(/^—\s*/, '');
-      if (bad && /empty/i.test(why)) line = 'Your tone document is empty, so drafts use the built-in voice.';
-      else if (bad) line = (txt(bad).replace(/^●\s*/, '').replace(/\bNOT\b/, 'not') + ': ' + why).trim();
-      else line = 'Your tone document is in use. Every draft writes with it.';
-      setTxt($('.vn-br-ht', hl), line.charAt(0).toUpperCase() + line.slice(1));
-      setCls(hl, 'warn', !!bad);
-      const acts = $('.vn-br-acts', hl);
-      const others = $$('button[onclick]', b.intro).filter(x => !/brEditToneDoc/.test(x.getAttribute('onclick')));
-      const sig = others.map(x => txt(x)).join('|');
-      if (acts.__sig !== sig) {
-        acts.__sig = sig;
-        acts.innerHTML = others.map(x => '<button type="button" class="vn-br-pill" data-oc="' + esc((/^([a-zA-Z]+)\(/.exec(x.getAttribute('onclick')) || [])[1] || '') + '">' + esc(txt(x)) + '</button>').join('');
-      }
-    }
-    const words = countLine(b.words, (cols, n) => { const a = cols[0] ? n(cols[0]) : 0, v = cols[1] ? n(cols[1]) : 0; return a || v ? a + ' to use · ' + v + ' to avoid' : 'None yet'; });
-    foldRow(c, 'words', b.words, 'Words to use and avoid', words);
-    const ph = b.phrases ? (/none yet/i.test(txt(b.phrases)) ? 'None yet' : 'Phrases the drafts can lean on') : '';
-    foldRow(c, 'phrases', b.phrases, 'Example phrases', ph);
-    const g = b.guard && $('#br-toneGuard', b.guard);
-    foldRow(c, 'guard', b.guard, 'Tone guard', g && g.options[g.selectedIndex] ? txt(g.options[g.selectedIndex]) : '');
-    const bp = b.boiler ? $$('#boilerplate-blocks > div input', b.boiler).map(i => i.value).filter(Boolean) : [];
-    foldRow(c, 'boiler', b.boiler, 'Ready-made blurbs', bp.length ? bp.length + ' blurbs: ' + bp.slice(0, 3).join(', ') + (bp.length > 3 ? '…' : '') : 'Bio, signature, press kit text');
-    // group the folded rows: mark first/last for the rounded inset group
-    const rows = $$(':scope > .vn-br-row', c);
-    rows.forEach((r, i) => { setCls(r, 'first', i === 0); setCls(r, 'last', i === rows.length - 1); });
-  }
-  const onTone = () => section('br') === 'tone';
-  VN.module('br', {
-    title: 'Brand',
-    views: [
-      { label: 'Voice', nav: "'tone'" },
-      { label: 'Identity', nav: "'br-prefs'" },
-      { label: 'Library', nav: "'library'", also: ['brShowWatch'] }
-    ],
-    more: [
-      { label: 'Brand overview', nav: "'overview'" },
-      { label: 'Competitors', nav: 'brShowWatch' }
-    ],
-    home(){ setTimeout(() => { VN.clickNav('br', "'tone'"); VN.schedule(); }, 120); },
-    primary: (act, btns) => {
-      if (onTone()) {
-        const c = content($('#cp-screen-br'));
-        const t = c && classicBtn(c, 'brEditToneDoc');
-        return ownPrimary(act, 'vn-br-edit', 'Edit', t);
-      }
-      ownPrimary(act, 'vn-br-edit', '', null);
-      return btns.find(b => /check|edit/i.test(txt(b)) && !/board/i.test(txt(b))) || null;
-    },
-    after: (sc) => { if (sc) brAfter(sc); }
-  });
+  /* Brand moved to brand.js in Build 784 (its own file, loaded after this one). */
 })();
