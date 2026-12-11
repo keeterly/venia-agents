@@ -4712,7 +4712,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '769';
+  const BUILD = '770';
   const BUILD_DATE = '2026.12.10';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -4831,7 +4831,11 @@ window.veniaYmd = veniaYmd;
   // first paint, that the gate is not what should be on screen.
   (function(){
     var q = location.search, h = location.hash || '';
+    // Build 770: VENIA OS's own email links carry ?token_hash=...&type=recovery
+    // (or invite) and open here directly, with no supabase.co hop.
+    var qp = new URLSearchParams(q);
     window.VENIA_RECOVERY = /[?&]reset=1(?:[&]|$)/.test(q)
+      || (!!qp.get('token_hash') && /^(recovery|invite)$/.test(qp.get('type') || ''))
       || /(?:^|[#&])type=recovery(?:[&]|$)/.test(h)
       || /(?:^|[#&])error(?:_code)?=/.test(h);
     if (window.VENIA_RECOVERY) $('venia-auth-gate').classList.add('hidden');
@@ -5111,6 +5115,26 @@ window.veniaYmd = veniaYmd;
     if (window.VENIA_TEAM) return;                // member door: the sign-in form is the gate
     if (sessionStorage.getItem(KEY) === '1') { unlock(); return; }
     if (window.VENIA_RECOVERY) return;
+    // Build 770: VENIA OS's own emailed sign-in link (?token_hash=...&type=email).
+    // The link opens VENIA OS directly; the code in it is checked here, once.
+    {
+      const qp = new URLSearchParams(location.search);
+      const th = qp.get('token_hash'), ty = qp.get('type') || '';
+      if (th && /^(email|magiclink)$/.test(ty)) {
+        vagHideForms(); vagMsg('Signing you in…');
+        const c = await waitClient(10000);
+        let user = null;
+        try {
+          const r = c && c.auth ? await c.auth.verifyOtp({ token_hash: th, type: 'email' }) : null;
+          user = r && !r.error && r.data && (r.data.user || (r.data.session && r.data.session.user));
+        } catch (e) {}
+        try { history.replaceState(null, '', location.pathname); } catch (e) {}
+        if (user) { await afterSignIn(user); return; }
+        vagShowForms();
+        vagMsg('That sign-in link has expired or was already used. Ask for a new one below.', true);
+        return;
+      }
+    }
     // Build 755: back from an emailed sign-in link. supabase-js reads the link
     // itself; wait for the session it makes, then open the app.
     if (/(?:^#|&)access_token=/.test(location.hash || '')) {
@@ -71769,6 +71793,7 @@ window.veniaModulesRender = async function(){
   // than being dropped into the app by a link that is now spent.
   function recErr(m){ var e = document.getElementById('vrec-error'); if (e) e.textContent = m || ''; }
   window.veniaRecoverySubmit = async function(){
+    try { await window.__vrecReady; } catch(e){}
     var c = sb(); if (!c || !c.auth) return recErr('Still connecting — try again in a moment.');
     var a = (document.getElementById('vrec-pw')||{}).value||'';
     var b = (document.getElementById('vrec-pw2')||{}).value||'';
@@ -71821,9 +71846,27 @@ window.veniaModulesRender = async function(){
   // announces it as PASSWORD_RECOVERY. We listen for that AND draw immediately,
   // because the marker in the URL is enough to know this is a reset — waiting
   // for the event would leave a blank screen if it never arrives.
+  // Build 770: a link from VENIA OS's own email carries ?token_hash=. Check it
+  // (once) before the form shows, then take the code out of the address. A
+  // spent or expired link shows the same "ask for a new one" screen as before.
+  var recQ = new URLSearchParams(location.search);
+  var recTH = recQ.get('token_hash'), recType = recQ.get('type') || '';
+  window.__vrecReady = Promise.resolve();
+  if (window.VENIA_RECOVERY && recTH && /^(recovery|invite)$/.test(recType)) {
+    window.__vrecReady = (async function(){
+      var c = null;
+      for (var i = 0; i < 40 && !(c && c.auth); i++) { c = sb(); if (!(c && c.auth)) await new Promise(function(r){ setTimeout(r, 300); }); }
+      var ok = false;
+      try { var r = c && c.auth ? await c.auth.verifyOtp({ token_hash: recTH, type: recType }) : null; ok = !!(r && !r.error); } catch(e){}
+      recQ.delete('token_hash'); recQ.delete('type'); recQ.set('reset', '1');
+      var clean = location.pathname + '?' + recQ.toString();
+      try { history.replaceState(null, '', clean + (ok ? '' : '#error_description=' + encodeURIComponent('This link has expired or was already used.'))); } catch(e){}
+    })();
+  }
   if (window.VENIA_RECOVERY) {
-    document.addEventListener('DOMContentLoaded', recoveryShow);
-    if (document.readyState !== 'loading') recoveryShow();
+    var recShow = function(){ window.__vrecReady.then(recoveryShow); };
+    document.addEventListener('DOMContentLoaded', recShow);
+    if (document.readyState !== 'loading') recShow();
     (function waitClient(n){
       var c = sb();
       if (!c || !c.auth) { if (n < 40) setTimeout(function(){ waitClient(n+1); }, 300); return; }
