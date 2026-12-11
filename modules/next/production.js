@@ -75,7 +75,7 @@
     try { rows = sea && fn('ppRows') ? window.ppRows(sea) : []; } catch(e){ rows = []; }
     try { runs = fn('rsRuns') ? window.rsRuns().filter(p => (fn('poOpen') ? window.poOpen(p) : true) && String(p.season || '').trim() === sea) : []; } catch(e){ runs = []; }
     const make = rows.filter(r => r.toMake > 0);
-    const cands = rows.filter(r => r.toPlan > 0 && !r.run);
+    const cands = rows.filter(r => r.toPlan > 0 && !r.run && !r.s.ppHold);   // Build 797: held products wait
     const info = runs.map(runInfo);
     const order = { bad: 0, warn: 1, ok: 2 };
     info.sort((a, b) => (order[a.st] - order[b.st]) || String((a.s || {}).name || '').localeCompare(String((b.s || {}).name || '')));
