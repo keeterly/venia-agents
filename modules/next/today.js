@@ -1,5 +1,14 @@
 /* VENIA OS, next design (Build 756): Today ('cp').
    One list of what needs you, one count everywhere.
+   Build 775 ("Today, refined"): one headline for the day (the date, then
+   "N things need you, M overdue"), the urgent rows in one list ordered by how
+   late they are (the module named in the row, not repeated as a caption), then
+   "Coming up": dated records of the next weeks read from STATE (follow-ups,
+   orders, pulls, runs, posts, goals), each opening its record with the app's
+   own opener. Module rows carry their badge only (no "4 need you" a second
+   time) and sit as two-column tiles on a phone. Rows carry the classic row's
+   key (data-k) and "Open in ..." arms the classic Back to Today with it, so a
+   row handled elsewhere comes back to Today on its own.
 
    Reads only. The rows are the ones the classic Today already worked out
    (window.__todayItems from buildTodayFocus: done, dropped and snoozed rows
@@ -35,27 +44,33 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
 .vn-td-bar{ display:flex; align-items:center; gap:10px; min-height:46px; }
 .vn-td-bar .vn-title{ flex:1 1 auto; }
 .vn-td-bar .vn-pri{ white-space:nowrap; }
-.vn-td-sub{ font-size:13px; color:#6b6b6b; margin-top:2px; letter-spacing:0; text-transform:none; }
-.vn-td-head{ font-size:17px; font-weight:600; margin:26px 0 4px; letter-spacing:-.01em; line-height:1.35; }
-.vn-td-head span{ color:#6b6b6b; font-weight:400; }
-.vn-td-list{ background:#f5f5f3; border-radius:12px; overflow:hidden; }
-.vn-td-row{ display:flex; align-items:center; gap:12px; width:100%; padding:11px 14px; border:0; border-bottom:1px solid #e6e6e3;
+.vn-td-sub{ font-size:13px; color:var(--vn-grey,#6b6b6b); margin-top:2px; letter-spacing:0; text-transform:none; }
+.vn-td-head{ font-size:20px; font-weight:600; margin:22px 0 4px; letter-spacing:-.015em; line-height:1.3; }
+.vn-td-head span{ color:var(--vn-grey,#6b6b6b); font-weight:400; }
+/* section captions, as Sales has them: 17 semibold, a grey note at the right */
+.vn-td-sec{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; font-size:17px; font-weight:600; color:var(--vn-ink,#000);
+  letter-spacing:-.01em; line-height:1.3; margin:28px 2px 8px; text-transform:none; }
+.vn-td-sec span{ font-size:13px; font-weight:400; color:var(--vn-grey,#6b6b6b); letter-spacing:0; }
+.vn-td-head + .vn-td-sec{ margin-top:18px; }
+.vn-td-list{ background:var(--vn-fill,#f5f5f3); border-radius:var(--vn-r,12px); overflow:hidden; }
+.vn-td-row{ display:flex; align-items:center; justify-content:flex-start; gap:12px; width:100%; padding:11px 14px; border:0; border-bottom:1px solid var(--vn-line,#e6e6e3);
   background:none; font:inherit; color:inherit; text-align:left; cursor:pointer; letter-spacing:0; text-transform:none; min-height:52px; box-sizing:border-box; }
 .vn-td-row:last-child{ border-bottom:0; }
-.vn-td-row:hover{ background:#efefec; }
+.vn-td-row:hover{ background:var(--vn-fill-hover,#efefec); }
 .vn-td-row:focus-visible{ outline:2px solid #000; outline-offset:-2px; }
 .vn-td-ic{ flex:none; width:30px; height:30px; border-radius:8px; background:#fff; display:inline-flex; align-items:center; justify-content:center; color:#111; }
 .vn-td-ic svg{ width:18px; height:18px; }
 .vn-td-ic.vn-claude{ background:#000; color:#fff; font-size:15px; }
 .vn-td-b{ flex:1 1 auto; min-width:0; display:block; }
 .vn-td-t{ display:block; font-size:15px; font-weight:500; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.vn-td-m{ display:block; font-size:13px; color:#6b6b6b; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vn-td-m{ display:block; font-size:13px; color:var(--vn-grey,#6b6b6b); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .vn-td-m:empty{ display:none; }
-.vn-td-w{ flex:none; font-size:13px; color:#6b6b6b; white-space:nowrap; max-width:40%; overflow:hidden; text-overflow:ellipsis; }
-.vn-td-w.hot, .vn-td-wm.hot{ color:#c8102e; }
+.vn-td-w{ flex:none; font-size:13px; color:var(--vn-grey,#6b6b6b); white-space:nowrap; max-width:40%; overflow:hidden; text-overflow:ellipsis; }
+.vn-td-w.hot, .vn-td-wm.hot{ color:var(--vn-red,#c8102e); }
 .vn-td-wm{ display:none; }
 .vn-td-chev{ flex:none; color:#b5b5b5; font-size:18px; line-height:1; }
-.vn-td-gh{ display:flex; justify-content:space-between; align-items:baseline; font-size:13px; font-weight:600; color:#6b6b6b; margin:18px 2px 7px; }
+.vn-td-gh{ display:flex; justify-content:space-between; align-items:baseline; font-size:13px; font-weight:600; color:var(--vn-grey,#6b6b6b); margin:18px 2px 7px; }
+.vn-td-sec + .vn-td-gh{ margin-top:4px; }
 .vn-td-gh span{ font-weight:400; }
 .vn-td-gh + .vn-td-list{ margin-top:0; }
 /* "N more on your list": a row of the list, not a loose link */
@@ -69,7 +84,7 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
 .vn-td-gmore:hover{ background:#efefec; }
 /* Modules: one grouped list per group, three columns on a desktop */
 .vn-td-mods{ margin-top:34px; }
-.vn-td-mods > .vn-td-head{ margin-top:0; }
+.vn-td-mods > .vn-td-sec{ margin-top:0; }
 .vn-td-cols{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0 16px; align-items:start; }
 .vn-td-mrow .vn-td-t{ font-size:15px; }
 .vn-td-mrow .vn-td-m{ white-space:nowrap; }
@@ -104,7 +119,15 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
   .vn-td-row{ min-height:56px; }
   .vn-td-w{ display:none; }
   .vn-td-wm{ display:inline; }
-  .vn-td-mrow .vn-td-m{ white-space:normal; }
+  /* Modules on a phone: compact two-column tiles (the tab bar and menu
+     already list them; here they carry the badges). */
+  .vn-td-mods .vn-td-list{ display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; background:none; border-radius:0; overflow:visible; }
+  .vn-td-mods .vn-td-row.vn-td-mrow{ background:var(--vn-fill,#f5f5f3); border-radius:var(--vn-r,12px); border-bottom:0; min-height:52px; padding:10px 12px; gap:10px; }
+  .vn-td-mods .vn-td-row.vn-td-mrow:hover{ background:var(--vn-fill-hover,#efefec); }
+  .vn-td-mods .vn-td-mrow .vn-td-m, .vn-td-mods .vn-td-mrow .vn-td-chev{ display:none; }
+  .vn-td-mods .vn-td-mrow .vn-td-t{ font-size:15px; }
+  .vn-td-mods .vn-td-cols > div + div .vn-td-gh, .vn-td-moremods .vn-td-gh{ margin-top:16px; }
+  .vn-td-head{ font-size:19px; }
 }
 `;
   function css(){
@@ -137,10 +160,27 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
   }
   function runKind(po){ try { return (fn('rsKindWord') && window.rsKindWord(po)) || 'run'; } catch(e){ return 'run'; } }
   function findPo(id){ try { return (fn('poList') ? window.poList() : []).find(p => p && p.id === id) || null; } catch(e){ return null; } }
+  /* "10d overdue" says "10 days overdue"; "Can't make Feb 15, 2027" drops a
+     year that is this one or the next. The raw text is kept for sorting. */
+  function niceWhen(w){
+    let t = String(w || '').trim();
+    t = t.replace(/^(\d+)d (overdue|late|past due)$/i, (x, n, k) => n + (n === '1' ? ' day ' : ' days ') + k.toLowerCase());
+    const y = new Date().getFullYear();
+    t = t.replace(/,\s*(\d{4})\b/, (x, yy) => (+yy === y || +yy === y + 1) ? '' : x);
+    return t;
+  }
+  // How late a row is, for the order of "Needs you": most overdue first.
+  function urgency(r){
+    const m = /(\d+)\s*(?:d|days?)\b[^,]*?(overdue|late|past due)/i.exec(r.rawWhen || '');
+    if (m) return 2000 + (+m[1]);
+    if (r.run && r.hot) return 1000;
+    return r.rawWhen ? 500 : 0;
+  }
   function row(i){
-    const mod = modOfRow(i), detail = plain(i.detail || '');
+    const mod = modOfRow(i), detail = plain(i.detail || ''), raw = plain(i.meta || '');
+    const what = detail || (i.buyer ? 'Buyer follow-up' : '');
     return { key: i.key, item: i, mod, hot: i.pri === 'high', title: plain(i.title || i.text),
-      sub: LABEL(mod) + (detail ? ' · ' + detail : ''), detail, when: plain(i.meta || '') };
+      sub: LABEL(mod) + (what ? ' · ' + what : ''), detail, when: niceWhen(raw), rawWhen: raw };
   }
 
   /* The rows, as this design lists them. The classic items are not changed. */
@@ -189,7 +229,8 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
       const gaps = r.miss.length ? r.miss.length + ' gap' + (r.miss.length === 1 ? '' : 's') : '';
       r.sub = 'Production' + (gaps ? ' · ' + gaps : '') + (r.nextItem && !gaps ? ' · a step due soon' : '');
       r.detail = gaps || (r.nextItem ? 'A step due soon' : '');
-      r.when = r.check && r.check.tone === 'bad' ? r.check.short : '';
+      r.rawWhen = r.check && r.check.tone === 'bad' ? r.check.short : '';
+      r.when = niceWhen(r.rawWhen);
     });
     const rows = out.filter(r => r.mod !== 'settings');
     return { rows, setup: out.filter(r => r.mod === 'settings'), needs: rows.filter(r => r.hot), later: rows.filter(r => !r.hot) };
@@ -216,10 +257,14 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     const p = document.getElementById('vci-pill'); if (!p) return 0;
     const m = (p.textContent || '').match(/(\d+)/); return m ? +m[1] : 1;
   }
-  function rowHtml(r, id){
+  /* flat: the row stands in one list of all modules, so its line names the
+     module ("Sales · Buyer follow-up"); in a module's group it does not. The
+     classic row's key rides on data-k, the attribute the classic Back to
+     Today reads, so leaving Today from this row remembers which row it was. */
+  function rowHtml(r, id, flat){
     const icn = icon(r.run ? 'product' : r.mod === 'mine' ? 'brainstorm' : r.mod === 'other' ? 'today' : r.mod);
-    const sub = r.detail != null ? r.detail : r.sub;
-    return '<button type="button" class="vn-td-row" data-r="' + esc(id) + '">'
+    const sub = flat ? r.sub : (r.detail != null ? r.detail : r.sub);
+    return '<button type="button" class="vn-row vn-td-row" data-r="' + esc(id) + '"' + (r.key ? ' data-k="' + esc(r.key) + '"' : '') + '>'
       + '<span class="vn-td-ic" aria-hidden="true">' + icn + '</span>'
       + '<span class="vn-td-b"><span class="vn-td-t">' + esc(r.title) + '</span><span class="vn-td-m">'
       + (r.when ? '<span class="vn-td-wm' + (r.hot ? ' hot' : '') + '">' + esc(r.when) + (sub ? ' · ' : '') + '</span>' : '') + esc(sub) + '</span></span>'
@@ -230,20 +275,22 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
      there; a module's own figures (leads, quotes, revenue) ride on its row, so
      the page has no separate strip of numbers that leads nowhere. */
   function modules(M, extra){
-    const hot = Object.create(null), wait = Object.create(null);
-    M.rows.forEach(r => { const t = r.hot ? hot : wait; t[r.mod] = (t[r.mod] || 0) + 1; });
+    const hot = Object.create(null);
+    M.rows.forEach(r => { if (r.hot) hot[r.mod] = (hot[r.mod] || 0) + 1; });
     const setupN = M.setup.length;
     const hid = hiddenMods();
     const modRow = (m) => {
-      const h = hot[m.id] || 0, w = wait[m.id] || 0;
+      const h = hot[m.id] || 0;
       const ct = $$('#hm-mods .hm-mod').find(b => b.getAttribute('onclick') === m.go);
       let st = ct ? (($('.hm-mod-s', ct) || {}).textContent || '').trim() : (m.idle || '');
-      if (h) st = h + ' need' + (h === 1 ? 's' : '') + ' you' + (w ? ', ' + w + ' more' : '');
-      else if (m.id === 'settings' && setupN) st = setupN + ' to set up';
-      else if (w) st = w + ' on your list';
-      else st = st.replace(/(\d+)\s+needs?\s+you/i, '$1 waiting');   // a module's own count, not a Today row
+      // Build 775: the badge is the one count of what needs you here; the
+      // line says what the module holds (its own figures), never that count
+      // again, nor the "on your list" rows the list above already shows.
+      if (/needs?\s+you|on your list/i.test(st)) st = m.idle || '';
+      if (m.id === 'settings' && setupN) st = setupN + ' to set up';
       if (extra[m.id]) st = st ? st + ' · ' + extra[m.id] : extra[m.id];
-      return '<button type="button" class="vn-td-row vn-td-mrow" data-mod="' + esc(m.id) + '" aria-label="' + esc(m.label + ': ' + st) + '">'
+      const say = m.label + (h ? ', ' + h + ' need' + (h === 1 ? 's' : '') + ' you' : '') + (st ? ': ' + st : '');
+      return '<button type="button" class="vn-row vn-td-row vn-td-mrow" data-mod="' + esc(m.id) + '" aria-label="' + esc(say) + '">'
         + '<span class="vn-td-ic" aria-hidden="true">' + icon(m.id) + '</span>'
         + '<span class="vn-td-b"><span class="vn-td-t">' + esc(m.label) + '</span><span class="vn-td-m">' + esc(st) + '</span></span>'
         + (h ? '<span class="vn-td-bdg" aria-hidden="true">' + (h > 9 ? '9+' : h) + '</span>' : '')
@@ -259,7 +306,7 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     // Hidden from the menu (Settings > Modules): still one tap away here.
     const more = MODS().filter(m => hid.indexOf(m.id) >= 0 && modOn(m.id));
     const moreHtml = more.length ? '<div class="vn-td-moremods"><div><div class="vn-td-gh">More modules<span>Hidden from your menu</span></div>'
-      + '<div class="vn-td-list">' + more.map(modRow).join('') + '</div></div></div>' : '';
+      + '<div class="vn-list vn-td-list">' + more.map(modRow).join('') + '</div></div></div>' : '';
     return '<div class="vn-td-cols">' + cols + '</div>' + moreHtml;
   }
   /* ── first run (Build 761): a new workspace (no products, shops or bank
@@ -295,7 +342,7 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
                    : { styles, steps: steps.filter(x => !x.done), core };
   }
   function setupHtml(su){
-    return '<div class="vn-td-list vn-td-setup">' + su.steps.map(x => '<button type="button" class="vn-td-row" data-setup="' + esc(x.id) + '">'
+    return '<div class="vn-list vn-td-list vn-td-setup">' + su.steps.map(x => '<button type="button" class="vn-row vn-td-row" data-setup="' + esc(x.id) + '">'
       + '<span class="vn-td-ic" aria-hidden="true">' + icon(x.mod) + '</span>'
       + '<span class="vn-td-b"><span class="vn-td-t">' + esc(x.t) + '</span><span class="vn-td-m">' + esc(x.m) + '</span></span>'
       + '<span class="vn-td-chev" aria-hidden="true">›</span></button>').join('') + '</div>';
@@ -310,77 +357,162 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     else if (id === 'voice') { const m = (window.VENIA_MODS || []).find(x => x.id === 'brand'); run(m ? m.go : "cpGoto('br')"); }
     VN.schedule();
   }
+  /* ── Coming up (Build 775): dated records of the next weeks ───────────────
+     Read from STATE only (no writes). A record already on Today's list is
+     left out, so nothing shows twice. Each row opens the record with the
+     app's own opener, only on a tap. */
+  const AHEAD = 90, UP_SHOW = 4;
+  const pad2 = (x) => String(x).padStart(2, '0');
+  const ymdOf = (d) => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  const day10 = (v) => { const t = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : ''; };
+  function whenLabel(ymd){
+    const d = new Date(ymd + 'T12:00:00'), t = new Date(); t.setHours(12, 0, 0, 0);
+    const n = Math.round((d - t) / 86400000);
+    if (n === 0) return 'Today';
+    if (n === 1) return 'Tomorrow';
+    if (n > 1 && n < 7) return d.toLocaleDateString('en-US', { weekday: 'long' });
+    return d.toLocaleDateString('en-US', n > 300 ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+  }
+  function later(code){ return () => { try { (new Function(code))(); } catch(e){ console.warn('[VN today] open', e); } }; }
+  function comingUp(M){
+    const S = window.STATE || {}, arr = (a) => Array.isArray(a) ? a.filter(Boolean) : [];
+    const now = new Date(), t0 = ymdOf(now), end = new Date(now); end.setDate(end.getDate() + AHEAD);
+    const t1 = ymdOf(end), inWin = (d) => d && d >= t0 && d <= t1;
+    const onList = Object.create(null);
+    (window.__todayAll || window.__todayItems || []).forEach(i => { if (i && i.key) onList[i.key] = 1; });
+    const runIds = Object.create(null);
+    M.rows.forEach(r => { if (r.run) runIds[r.run.id] = 1; });
+    (window.__todayItems || []).forEach(i => { const p = String(i && i.key || '').split('|'); if (p[0] === 'rs' && p[1]) runIds[p[1]] = 1; });
+    const out = [], put = (o) => { if (inWin(o.date)) out.push(o); };
+    const q = (v) => JSON.stringify(String(v));
+    if (modOn('sales')) {
+      let stage = (b) => b.stage;
+      try { if (fn('slBuyerStage')) stage = window.slBuyerStage; } catch(e){}
+      arr(S.slBuyers).forEach(b => {
+        const d = day10(b.nextDate); if (!d || onList['buyer|' + b.id]) return;
+        let st = ''; try { st = stage(b); } catch(e){}
+        if (st === 'inactive') return;
+        if (day10(b.lastContact) >= d) return;   // already in touch for that date
+        const act = plain(b.nextAction || '');
+        put({ date: d, title: 'Follow up ' + (b.name || 'a buyer'), sub: 'Sales · ' + (act && !/^follow up$/i.test(act) ? act : 'Buyer follow-up'),
+          mod: 'sales', open: later('todayOpenRecord(' + q('buyer|' + b.id) + ')') });
+      });
+      arr(S.slOrders).forEach(o => {
+        if (['delivered', 'cancelled', 'shipped'].indexOf(String(o.status || '')) >= 0 || onList['del|' + o.id]) return;
+        const d = day10(o.deliveryDate || o.shipStart); if (!d) return;
+        put({ date: d, title: (o.account ? o.account + ' order' : 'Order ' + o.id) + ' is due', sub: 'Sales · ' + (o.units ? o.units + ' pieces' : 'Wholesale order'),
+          mod: 'sales', open: later("cpGoto('sl');setTimeout(function(){try{agNavGo('sl','orders')}catch(e){};setTimeout(function(){slOpenOrderDetail(" + q(o.id) + ")},180)},150)") });
+      });
+    }
+    if (modOn('press')) arr(S.prPulls).forEach(p => {
+      if (['returned', 'cancelled', 'closed'].indexOf(String(p.status || '')) >= 0 || p.returnedAt || onList['pull|' + p.id]) return;
+      const who = p.client || p.contact || 'A pull', open = later('todayOpenRecord(' + q('pull|' + p.id) + ')');
+      const sh = day10(p.shootDate), rt = day10(p.returnDate);
+      if (sh) put({ date: sh, title: who + ' shoot', sub: 'Press · Pieces out on loan', mod: 'press', open });
+      if (rt) put({ date: rt, title: who + ' pull due back', sub: 'Press · Check the pieces in', mod: 'press', open });
+    });
+    if (modOn('product')) {
+      let runs = [];
+      try { runs = fn('rsOpenRuns') ? window.rsOpenRuns() : arr(S.pos); } catch(e){ runs = []; }
+      (runs || []).forEach(po => {
+        if (!po || runIds[po.id]) return;
+        const ins = day10(po.inStockBy), dl = day10(po.deliverBy);
+        const d = ins || dl; if (!d) return;
+        put({ date: d, title: runName(po) + ' · ' + runKind(po), sub: 'Production · ' + (ins ? 'In stock by this date' : 'Delivery date'),
+          mod: 'product', run: true, open: later('rsOpen(' + q(po.id) + ')') });
+      });
+    }
+    if (modOn('social')) arr(S.mkCalendar).forEach(e => {
+      if (String(e.status || '') === 'posted') return;
+      const d = day10(e.date); if (!d) return;
+      put({ date: d, title: plain(e.title || 'A post'), sub: 'Social · ' + (e.platform || 'Post') + (e.status ? ', ' + e.status : ''),
+        mod: 'social', open: later("cpGoto('mk');setTimeout(function(){mkOpenCalEntryModal(" + q(e.id) + ")},200)") });
+    });
+    if (modOn('brainstorm')) arr(S.dump).forEach(x => {
+      if (x.done || x.deleted || onList['btask|' + x.id]) return;
+      const d = day10(x.due); if (!d) return;
+      put({ date: d, title: plain(x.t || x.text || 'A goal'), sub: 'Brainstorm · Goal', mod: 'brainstorm', open: later('dumpOpen()') });
+    });
+    out.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+    out.forEach(o => { o.when = whenLabel(o.date); o.up = true; });
+    return out;
+  }
+
   function render(force){
     if (!ensure()) return;
     const su = setupState();
+    const M = model(), UP = comingUp(M);
+    const upSig = UP.map(o => o.date + o.title + o.sub).join('|') + ymdOf(new Date());
     const sig = [window.__todayItems, claude(), txt('cpl-season'), txt('cpl-stat-orders'), txt('cpl-stat-quotes'), txt('cpl-stat-leads'),
-      (document.getElementById('hm-mods') || {}).__html, laterOpen, JSON.stringify(groupOpen), JSON.stringify(su), hiddenMods().join(',')];
+      (document.getElementById('hm-mods') || {}).__html, laterOpen, JSON.stringify(groupOpen), JSON.stringify(su), hiddenMods().join(','), upSig];
     if (!force && lastSig && root.firstChild && sig.every((v, n) => v === lastSig[n])) return;
     lastSig = sig;
-    const M = model();
     rowsById = Object.create(null);
     let n = 0;
-    const put = (r) => { const id = 'r' + (n++); rowsById[id] = r; return rowHtml(r, id); };
+    const put = (r, flat) => { const id = 'r' + (n++); rowsById[id] = r; return rowHtml(r, id, flat); };
     const cN = claude(), count = M.needs.length;
+    // Needs you: one list, most overdue first (the module is named in the row).
+    const needs = M.needs.map((r, k) => [r, k]).sort((a, b) => urgency(b[0]) - urgency(a[0]) || a[1] - b[1]).map(x => x[0]);
+    const overdue = needs.filter(r => /overdue|past due/i.test(r.rawWhen || '')).length;
     let head;
     // A new workspace: setup steps in place of "All clear" (or, when the
     // list already has rows but nothing is in the line yet, under them).
     const setupOn = su.core > 0 && su.steps.length > 0 && ((!count && !M.later.length) || !su.styles || !!su.goodsFirst);
     if (!count && !M.later.length && setupOn) head = 'Set up your workspace. <span>' + su.steps.length + (su.steps.length === 1 ? ' step' : ' steps') + ', one tap each.</span>';
-    else if (!count && !M.later.length) head = 'All clear: nothing on your list today.';
-    else if (!count) head = 'Nothing urgent. <span>' + M.later.length + ' on your list when you have a minute.</span>';
-    else head = count + (count === 1 ? ' thing needs you.' : ' things need you.');
+    else if (!count && !M.later.length) head = 'All clear. <span>Nothing needs you today.</span>';
+    else if (!count) head = 'Nothing urgent today. <span>' + M.later.length + ' on your list when you have a minute.</span>';
+    else head = count + (count === 1 ? ' thing needs you' : ' things need you') + (overdue ? ', ' + overdue + ' overdue.' : '.');
     if (cN) head += ' <span>And ' + cN + ' change' + (cN === 1 ? '' : 's') + ' from Claude to look at.</span>';
-    // Needs you, in the tiles' order, so a row sits with its tile's badge.
-    const order = MODS().map(m => m.id);
-    const pos = (r) => { const k = order.indexOf(r.mod); return k < 0 ? 99 : k; };
-    const needs = M.needs.map((r, k) => [r, k]).sort((a, b) => pos(a[0]) - pos(b[0]) || a[1] - b[1]).map(x => x[0]);
-    // One grouped list per module (the caption names it, so a row says only
-    // what is wrong), in the modules' order, so a group sits with its badge.
-    const groups = (rs) => {
-      const by = [];
-      rs.forEach(r => { let g = by.find(x => x.mod === r.mod); if (!g) by.push(g = { mod: r.mod, rows: [] }); g.rows.push(r); });
-      return by;
-    };
     let list = '';
-    if (cN) list += '<div class="vn-td-list" style="margin-top:14px"><button type="button" class="vn-td-row" data-claude="1"><span class="vn-td-ic vn-claude" aria-hidden="true">✦</span>'
+    if (cN) list += '<div class="vn-list vn-td-list" style="margin-top:14px"><button type="button" class="vn-row vn-td-row" data-claude="1"><span class="vn-td-ic vn-claude" aria-hidden="true">✦</span>'
       + '<span class="vn-td-b"><span class="vn-td-t">From Claude</span><span class="vn-td-m">' + cN + ' proposed change' + (cN === 1 ? '' : 's') + ', nothing applied until you say yes</span></span>'
       + '<span class="vn-td-chev" aria-hidden="true">›</span></button></div>';
-    list += groups(needs).map(g => '<div class="vn-td-gh">' + esc(LABEL(g.mod)) + (g.rows.length > 1 ? '<span>' + g.rows.length + '</span>' : '') + '</div>'
-      + '<div class="vn-td-list">' + g.rows.map(put).join('') + '</div>').join('');
-    if (setupOn) list += (count || M.later.length ? '<div class="vn-td-gh">Set up your workspace<span>' + su.steps.length + '</span></div>' : '') + setupHtml(su);
-    // No season line before there is a line to have one.
+    if (needs.length) list += '<div class="vn-td-sec">Needs you</div><div class="vn-list vn-td-list">' + needs.map(r => put(r, true)).join('') + '</div>';
+    if (setupOn) list += (count || M.later.length ? '<div class="vn-td-sec">Set up your workspace<span>' + su.steps.length + (su.steps.length === 1 ? ' step' : ' steps') + '</span></div>' : '') + setupHtml(su);
+    // Coming up: the next few dated things, the rest one tap away.
+    if (UP.length) {
+      const go = groupOpen.__up === true, show = go ? UP : UP.slice(0, UP_SHOW);
+      list += '<div class="vn-td-sec">Coming up<span>Next ' + Math.round(AHEAD / 30) + ' months</span></div><div class="vn-list vn-td-list">'
+        + show.map(o => put(o, true)).join('')
+        + (UP.length > UP_SHOW ? '<button type="button" class="vn-td-gmore" data-group="__up">' + (go ? 'Show fewer' : 'Show ' + (UP.length - UP_SHOW) + ' more') + '</button>' : '')
+        + '</div>';
+    }
+    // The date first, then the season line once there is a line to have one.
     const season = su.styles ? txt('cpl-season') : '';
+    const date = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
     let html = '<div class="vn-td-bar"><div class="vn-title">Today</div>'
       + '<button type="button" class="vn-pri" data-add="1">+ Add</button>'
       + '<button type="button" class="vn-dots" aria-label="More" aria-haspopup="menu">…</button></div>'
-      + (season ? '<div class="vn-td-sub">' + esc(season) + '</div>' : '')
+      + '<div class="vn-td-sub">' + esc(date) + (season ? ' · ' + esc(season) : '') + '</div>'
       + '<div class="vn-td-head" role="status">' + head + '</div>'
       + list;
-    // The rest of the list, one tap away, grouped the same way.
+    // The rest of the list, one tap away, grouped by module.
     if (M.later.length) {
+      const order = MODS().map(m => m.id);
       const open = laterOpen || !count;
       if (count) html += '<button type="button" class="vn-td-more" data-later="1" aria-expanded="' + open + '">'
         + (open ? '<span>Hide the rest of your list</span>' : '<span>' + M.later.length + ' more on your list <span class="vn-td-mc">when you have a minute</span></span>')
         + '<span class="vn-td-chev" aria-hidden="true">' + (open ? '⌃' : '›') + '</span></button>';
+      else html += '<div class="vn-td-sec">On your list</div>';
       if (open) order.concat(['mine', 'other']).forEach(g => {
         const rs = M.later.filter(r => r.mod === g);
         if (!rs.length) return;
         const PER = 3, go = groupOpen[g] === true;
-        html += '<div class="vn-td-gh">' + esc(LABEL(g)) + '<span>' + rs.length + '</span></div><div class="vn-td-list">'
-          + (go ? rs : rs.slice(0, PER)).map(put).join('')
+        html += '<div class="vn-td-gh">' + esc(LABEL(g)) + '<span>' + rs.length + '</span></div><div class="vn-list vn-td-list">'
+          + (go ? rs : rs.slice(0, PER)).map(r => put(r)).join('')
           + (rs.length > PER ? '<button type="button" class="vn-td-gmore" data-group="' + esc(g) + '">' + (go ? 'Show fewer' : 'Show ' + (rs.length - PER) + ' more') + '</button>' : '')
           + '</div>';
       });
     }
-    // The classic pulse figures ride on the module they belong to.
-    const fig = (id) => { const v = txt(id); return v && !/^[—–-]$/.test(v) ? v : ''; };
+    // The classic pulse figures ride on the module they belong to (a 0 or
+    // a dash says nothing, so it is left out).
+    const fig = (id) => { const v = txt(id); return v && !/^([—–-]|0|[$€£]?\s?0(\.0+)?)$/.test(v) ? v : ''; };
     const extra = {};
     const leads = fig('cpl-stat-leads'), quotes = fig('cpl-stat-quotes'), rev = fig('cpl-stat-orders');
     const sl = [leads && leads + ' active lead' + (leads === '1' ? '' : 's'), quotes && quotes + ' quote' + (quotes === '1' ? '' : 's') + ' out'].filter(Boolean).join(', ');
     if (sl) extra.sales = sl;
     if (rev) extra.money = rev + ' ' + String(txt('cpl-stat-orders-l') || '30-day revenue').toLowerCase();
-    html += '<section class="vn-td-mods" aria-label="Modules"><div class="vn-td-head">Modules</div>' + modules(M, extra) + '</section>';
+    html += '<section class="vn-td-mods" aria-label="Modules"><div class="vn-td-sec">Modules</div>' + modules(M, extra) + '</section>';
     if (html !== lastHtml) { root.innerHTML = html; lastHtml = html; }
   }
   let queued = false;
@@ -428,8 +560,14 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     const hit = M.find(x => x[0].test(g));
     return hit ? hit[1] : LABEL(r.mod);
   }
+  /* The classic Back to Today (Build 696), armed by its own function with the
+     row's key, so it turns into "Done · Back to Today" and brings you home
+     once the row has left the list. A Coming up row has no Today key: the
+     way back stays a plain "Back to Today". */
+  function arm(key, label){ try { if (fn('todayBackArm')) window.todayBackArm(key || '', label || ''); } catch(e){} }
   function openRow(r){
     const i = r.item;
+    if (r.up) { VN.closeSheet(); arm('', r.title); r.open(); VN.schedule(); return; }
     if (r.run) return openRun(r);
     // A row the classic Today handles in its own sheet (Build 701/716): open
     // that sheet, the classic row's tap, with the row's Done / Snooze / Drop
@@ -452,7 +590,7 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     body.innerHTML = '<p class="vn-td-k">' + esc(LABEL(r.mod)) + (r.when ? ' · ' + esc(r.when) : '') + (r.hot ? ' · needs you' : '') + '</p>'
       + (i && i.detail ? '<p>' + esc(plain(i.detail)) + '</p>' : (full && full !== r.title ? '<p>' + esc(full) + '</p>' : ''));
     body.appendChild(actsNode(rowActs(i)));
-    VN.sheet(r.title, body, go ? { action: { label: 'Open in ' + modName(r), run: then(() => run(go)) } } : {});
+    VN.sheet(r.title, body, go ? { action: { label: 'Open in ' + modName(r), run: then(() => { arm(i.key, r.title); run(go); }) } } : {});
   }
   function openRun(r){
     const po = r.run, ch = r.check, body = document.createElement('div'); body.className = 'vn-td-sh';
