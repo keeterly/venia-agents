@@ -679,15 +679,19 @@
       + '<input data-f="issue" class="vn-fit-wide" placeholder="What is off, e.g. waist tight, sleeve 2 cm long" aria-label="Fit issue">'
       + '<input data-f="note" class="vn-fit-wide" placeholder="Pattern note (optional)" aria-label="Pattern note">'
       + '<button type="button" class="vn-tp-b" data-fit="file">File note</button></div>'
-      + '<div class="vn-dp-h vn-fit-ph-h"><span>Fit photos' + (ph.length ? ' <small>' + ph.length + '</small>' : '') + '</span><button type="button" class="vn-tp-b" data-fit="up">Upload photo</button></div>'
+      // Build 765: the spec sheet's own photo slot (add several, drop, paste,
+      // camera, reorder, caption, mark up, remove with undo), when loaded.
+      + (typeof window.tpImgGalleryHTML === 'function'
+        ? '<div class="vn-dp-h vn-fit-ph-h"><span>Fit photos' + (ph.length ? ' <small>' + ph.length + '</small>' : '') + '</span></div><div class="vn-fit-gal">' + window.tpImgGalleryHTML(s, 'fit', { noHead: true }) + '</div>'
+        : '<div class="vn-dp-h vn-fit-ph-h"><span>Fit photos' + (ph.length ? ' <small>' + ph.length + '</small>' : '') + '</span><button type="button" class="vn-tp-b" data-fit="up">Upload photo</button></div>'
       + (ph.length ? '<div class="vn-fit-ph">' + ph.map((p, i) => '<figure><a href="' + esc(p.url) + '" target="_blank" rel="noopener"><img src="' + esc(p.url) + '" alt="' + esc(p.label || 'Fit photo') + '" loading="lazy"></a>'
           + '<figcaption>' + esc(p.round || p.label || '') + '</figcaption><button type="button" data-fit="del" data-i="' + i + '" aria-label="Remove this photo">Remove</button></figure>').join('') + '</div>'
-        : '<div class="vn-fit-none">No fit photos yet. Add sample shots from each fitting.</div>');
+        : '<div class="vn-fit-none">No fit photos yet. Add sample shots from each fitting.</div>'));
   }
   function fitExtras(s){
     const p = P(); if (!p || !s) return;
     const x = $('.vn-dp-pane .vn-fit-x', p); if (!x) return;
-    const sig = s.id + '|' + JSON.stringify((s.fitPhotos || []).map(f => [f.url, f.round, f.label])) + '|' + (s.sample || '') + '|' + (s.baseSize || '');
+    const sig = s.id + '|' + JSON.stringify((s.fitPhotos || []).map(f => [f.url, f.round, f.label, f.ar, f.annotations])) + '|' + (s.sample || '') + '|' + (s.baseSize || '');
     if (x.__sig === sig) return;
     // Keep what is being typed in the note form across a redraw.
     const keep = {}; $$('[data-f]', x).forEach(el => { keep[el.dataset.f] = el.value; });
