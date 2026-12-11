@@ -1,0 +1,370 @@
+/* Build 793: a post's photos, in the new design.
+   The post's sheet gets a Photos strip: upload straight from the device
+   (several at once, or dropped onto the strip), choose from the Photos
+   library, drag to change the order, remove one, and preview the post as a
+   carousel you can swipe through. Uploads go to VENIA's own photo storage,
+   the same place Boards and tech pack photos go, so nothing has to be in
+   Drive first. Nothing is written when the sheet opens; every change is one
+   tap, saved through the same Social records the classic design uses, with
+   one Undo each. The classic design is unchanged. */
+(function(){
+  if (window.__vnSocPhotos) return; window.__vnSocPhotos = true;
+  const H = document.documentElement;
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const on = () => H.classList.contains('vn-on');
+  const toast = (m) => { try { showToast(m); } catch(e){} };
+  const ok = () => typeof mkSocialTx === 'function' && typeof mkFind === 'function' && window.STATE;
+  const post = (id) => ok() ? mkFind('mkPosts', id) : null;
+  const asset = (id) => ok() ? mkFind('mkAssets', id) : null;
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  function pic(a){
+    if (!a) return '';
+    try { if (typeof SOC_DRIVE !== 'undefined' && SOC_DRIVE && SOC_DRIVE.thumbs && SOC_DRIVE.thumbs[a.id]) return SOC_DRIVE.thumbs[a.id]; } catch(e){}
+    return a.thumbUrl || a.sourceUrl || '';
+  }
+  function ratio(){
+    const g = document.getElementById('soc-grid');
+    const r = (g && g.dataset.ratio) || '4:5';
+    const m = /^(\d+):(\d+)$/.exec(r);
+    return m ? (+m[1]) + ' / ' + (+m[2]) : '4 / 5';
+  }
+  const touchy = () => !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
+  const busy = {};            // postId -> photos still uploading
+
+  /* ── the one write: a post's photos, in order ───────────────────────── */
+  function setPhotos(id, ids, label, added){
+    const p = post(id); if (!p) return false;
+    if (p.status === 'published') { toast('A published post cannot be changed'); return false; }
+    try {
+      mkSocialTx(label, added && added.length ? ['mkAssets', 'mkPosts'] : ['mkPosts'], function(){
+        (added || []).forEach(a => STATE.mkAssets.push(a));
+        const q = mkFind('mkPosts', id);
+        q.assetIds = ids.slice();
+        q.blockingIssues = (q.blockingIssues || []).filter(b => !/^No asset/.test(b));
+        if (q.status === 'needs_asset' && ids.length) q.status = 'draft';
+        // Two or more photos is a carousel; a story, reel or document keeps its format.
+        if (ids.length > 1 && (!q.kind || q.kind === 'single')) {
+          q.kind = 'carousel';
+          Object.keys(q.variants || {}).forEach(k => { const v = q.variants[k]; if (v && (!v.format || v.format === 'single')) v.format = 'carousel'; });
+        }
+        if (q.kind === 'carousel') {
+          const old = {};
+          ((q.carousel && q.carousel.slides) || []).forEach(s => { if (s && s.assetId && !old[s.assetId]) old[s.assetId] = s; });
+          q.carousel = Object.assign({}, q.carousel || {}, {
+            slides: ids.map((a, n) => Object.assign({}, old[a] || { id: (typeof mkSocialId === 'function' ? mkSocialId('SLD') : 'SLD_' + Date.now() + n), assetId: a }, { order: n }))
+          });
+        }
+        return typeof mkPostTouch === 'function' ? mkPostTouch(q, true) : q;
+      });
+    } catch(e) { toast((e && e.message) || 'That did not save'); return false; }
+    const k = document.getElementById('soc-p-kind'); const q = post(id);
+    if (k && q && k.value !== q.kind && !k.disabled) k.value = q.kind;
+    try { if (typeof socRender === 'function') socRender(); } catch(e){}
+    paintAll();
+    return true;
+  }
+
+  /* ── uploading from the device ──────────────────────────────────────── */
+  function pickFiles(id){
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
+    inp.style.display = 'none'; document.body.appendChild(inp);
+    inp.addEventListener('change', () => { upload(id, inp.files); inp.remove(); });
+    inp.click();
+  }
+  function upload(id, files){
+    const list = Array.prototype.filter.call(files || [], f => f && /^image\//.test(f.type || ''));
+    if (!list.length) { toast('Choose photos to add'); return; }
+    if (typeof window.veniaUploadBlob !== 'function') { toast('Photo upload is not available here'); return; }
+    const p = post(id); if (!p || p.status === 'published') return;
+    busy[id] = (busy[id] || 0) + list.length; paintAll();
+    toast(list.length === 1 ? 'Uploading 1 photo…' : 'Uploading ' + list.length + ' photos…');
+    const got = [];
+    let i = 0, failed = 0;
+    (function next(){
+      if (i >= list.length) return finish();
+      const k = i++, f = list[k];
+      window.veniaUploadBlob('social-' + id + '-' + k, f, function(url, path){
+        busy[id] = Math.max(0, (busy[id] || 1) - 1);
+        if (url) got.push({ url, path, name: f.name || ('Photo ' + (k + 1)) }); else failed++;
+        paintAll(); next();
+      });
+    })();
+    function finish(){
+      busy[id] = 0;
+      if (!got.length) { paintAll(); toast(failed ? 'Those photos did not upload. Check your connection and try again.' : 'Nothing was added'); return; }
+      const now = typeof mkNow === 'function' ? mkNow() : new Date().toISOString();
+      const added = got.map((g, n) => ({
+        id: typeof mkSocialId === 'function' ? mkSocialId('AST') + n : 'AST_' + Date.now() + n,
+        source: 'upload', mediaType: 'image', filename: String(g.name).slice(0, 120),
+        sourceUrl: g.url, storagePath: g.path || undefined, styleIds: [], tags: [],
+        rights: { status: 'owned', note: 'Uploaded from your device' },
+        variants: [], useHistory: [], status: 'available', createdAt: now, updatedAt: now,
+      }));
+      const q = post(id); if (!q) return;
+      const ids = (q.assetIds || []).filter(a => asset(a)).concat(added.map(a => a.id));
+      if (setPhotos(id, ids, 'Add ' + plural(added.length, 'photo'), added))
+        toast((added.length === 1 ? 'Photo added' : added.length + ' photos added') + (failed ? ', ' + failed + ' did not upload' : ''));
+    }
+  }
+
+  /* ── choosing from the Photos library ───────────────────────────────── */
+  function library(id){
+    const p = post(id); if (!p) return;
+    const have = new Set(p.assetIds || []);
+    const all = (STATE.mkAssets || []).filter(a => a && a.status !== 'archived' && !have.has(a.id) && pic(a));
+    const picked = [];
+    const body = document.createElement('div');
+    body.className = 'vn-sp-lib';
+    body.innerHTML = all.length
+      ? '<p class="vn-sp-libp">Tap photos to add them in the order you tap.</p><div class="vn-sp-libg">'
+        + all.slice(0, 240).map(a => '<button type="button" class="vn-sp-libt" data-aid="' + esc(a.id) + '" aria-label="' + esc(a.filename || 'Photo') + '"><img src="' + esc(pic(a)) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vn-sp-libn"></span></button>').join('')
+        + '</div>'
+      : '<p class="vn-sp-libp">Nothing else in Photos yet. Upload from your device instead.</p>';
+    const add = () => {
+      if (!picked.length) { toast('Tap the photos to add'); return; }
+      const q = post(id); if (!q) return;
+      const ids = (q.assetIds || []).filter(a => asset(a)).concat(picked);
+      if (setPhotos(id, ids, 'Add ' + plural(picked.length, 'photo'))) {
+        const x = $('.vn-sheet-wrap .vn-sheet-x'); if (x) x.click();
+        toast(picked.length === 1 ? 'Photo added' : picked.length + ' photos added');
+      }
+    };
+    body.addEventListener('click', ev => {
+      const t = ev.target.closest('.vn-sp-libt'); if (!t) return;
+      const a = t.dataset.aid, n = picked.indexOf(a);
+      if (n >= 0) picked.splice(n, 1); else picked.push(a);
+      $$('.vn-sp-libt', body).forEach(b => { const k = picked.indexOf(b.dataset.aid); b.classList.toggle('on', k >= 0); $('.vn-sp-libn', b).textContent = k >= 0 ? String(k + 1) : ''; });
+      const btn = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (btn) btn.textContent = picked.length ? 'Add ' + picked.length : 'Add';
+    });
+    if (window.VN && VN.sheet) VN.sheet('Choose from Photos', body, all.length ? { action: { label: 'Add', run: add } } : {});
+  }
+
+  /* ── preview: the post as it will swipe ─────────────────────────────── */
+  function preview(id, start){
+    const p = post(id); if (!p) return;
+    const shots = (p.assetIds || []).map(asset).filter(Boolean).map(pic).filter(Boolean);
+    if (!shots.length) { toast('Add a photo first'); return; }
+    let at = Math.max(0, Math.min(shots.length - 1, start || 0));
+    const w = document.createElement('div');
+    w.className = 'vn-sp-pv'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-label', 'Preview');
+    w.innerHTML = '<div class="vn-sp-pvbox">'
+      + '<div class="vn-sp-pvtop"><span class="vn-sp-pvn"></span><button type="button" class="vn-sp-pvx">Done</button></div>'
+      + '<div class="vn-sp-pvframe" style="aspect-ratio:' + ratio() + '"><div class="vn-sp-pvtrack">'
+      + shots.map(s => '<div class="vn-sp-pvs"><img src="' + esc(s) + '" alt="" referrerpolicy="no-referrer" draggable="false"></div>').join('')
+      + '</div>'
+      + (shots.length > 1 ? '<button type="button" class="vn-sp-pva vn-sp-pvl" aria-label="Previous photo">‹</button><button type="button" class="vn-sp-pva vn-sp-pvr" aria-label="Next photo">›</button>' : '')
+      + '</div>'
+      + (shots.length > 1 ? '<div class="vn-sp-pvdots">' + shots.map(() => '<i></i>').join('') + '</div>' : '')
+      + '<div class="vn-sp-pvcap"></div>'
+      + (p.status === 'published' ? '' : '<button type="button" class="vn-sp-pvrm">Remove this photo</button>')
+      + '</div>';
+    const v = (typeof socVariant === 'function' ? socVariant(p) : null) || {};
+    $('.vn-sp-pvcap', w).textContent = String(v.caption || '').slice(0, 400);
+    const track = $('.vn-sp-pvtrack', w);
+    const show = (n, anim) => {
+      at = Math.max(0, Math.min(shots.length - 1, n));
+      track.style.transition = anim === false ? 'none' : '';
+      track.style.transform = 'translateX(' + (-100 * at) + '%)';
+      $('.vn-sp-pvn', w).textContent = shots.length > 1 ? (at + 1) + ' of ' + shots.length : '';
+      $$('.vn-sp-pvdots i', w).forEach((d, k) => d.classList.toggle('on', k === at));
+      const l = $('.vn-sp-pvl', w), r = $('.vn-sp-pvr', w);
+      if (l) l.hidden = at === 0; if (r) r.hidden = at === shots.length - 1;
+    };
+    const close = () => { document.removeEventListener('keydown', key, true); w.remove(); };
+    const key = (ev) => {
+      if (ev.key === 'Escape') { ev.stopPropagation(); ev.preventDefault(); close(); }
+      else if (ev.key === 'ArrowRight') show(at + 1); else if (ev.key === 'ArrowLeft') show(at - 1);
+    };
+    document.addEventListener('keydown', key, true);
+    w.addEventListener('click', ev => {
+      if (ev.target === w || ev.target.closest('.vn-sp-pvx')) return close();
+      if (ev.target.closest('.vn-sp-pvl')) return show(at - 1);
+      if (ev.target.closest('.vn-sp-pvr')) return show(at + 1);
+      if (ev.target.closest('.vn-sp-pvrm')) {
+        const q = post(id); if (!q) return;
+        const ids = (q.assetIds || []).filter(a => asset(a) && pic(asset(a)));
+        const gone = ids[at]; if (!gone) return;
+        close();
+        if (setPhotos(id, (q.assetIds || []).filter(x => x !== gone), 'Remove a photo')) {
+          toast('Photo removed');
+          if (ids.length > 1) preview(id, Math.min(at, ids.length - 2));
+        }
+      }
+    });
+    // swipe
+    const fr = $('.vn-sp-pvframe', w);
+    let sx = null, dx = 0;
+    fr.addEventListener('pointerdown', ev => { if (ev.target.closest('.vn-sp-pva')) return; sx = ev.clientX; dx = 0; track.style.transition = 'none'; try { fr.setPointerCapture(ev.pointerId); } catch(e){} });
+    fr.addEventListener('pointermove', ev => { if (sx == null) return; dx = ev.clientX - sx; track.style.transform = 'translateX(calc(' + (-100 * at) + '% + ' + dx + 'px))'; });
+    const up = () => { if (sx == null) return; sx = null; const wdt = fr.clientWidth || 1; show(at + (dx < -wdt * 0.15 ? 1 : dx > wdt * 0.15 ? -1 : 0)); };
+    fr.addEventListener('pointerup', up); fr.addEventListener('pointercancel', up);
+    document.body.appendChild(w);
+    show(at, false);
+  }
+
+  /* ── drag to change the order (mouse or finger) ─────────────────────── */
+  let drag = null;
+  function dragStart(ev, sec){
+    const t = ev.target.closest('.vn-sp-t'); if (!t || ev.target.closest('.vn-sp-x')) return;
+    if (ev.button != null && ev.button !== 0) return;
+    drag = { sec, t, id: sec.dataset.id, x: ev.clientX, y: ev.clientY, on: false, pid: ev.pointerId };
+    // A finger holds still for a moment to pick a photo up, so a swipe still scrolls.
+    if (ev.pointerType === 'touch') {
+      drag.wait = true;
+      drag.timer = setTimeout(() => { if (drag && drag.wait) { drag.wait = false; drag.armed = true; drag.t.classList.add('vn-sp-arm'); try { navigator.vibrate && navigator.vibrate(8); } catch(e){} } }, 260);
+    }
+    document.addEventListener('pointermove', dragMove, true);
+    document.addEventListener('pointerup', dragEnd, true);
+    document.addEventListener('pointercancel', dragCancel, true);
+  }
+  function dragMove(ev){
+    if (!drag) return;
+    const mx = ev.clientX - drag.x, my = ev.clientY - drag.y;
+    if (drag.wait) { if (Math.abs(mx) + Math.abs(my) > 8) dragCancel(); return; }
+    if (!drag.on) {
+      if (Math.abs(mx) + Math.abs(my) < 6) return;
+      drag.on = true; drag.t.classList.add('vn-sp-drag'); drag.sec.classList.add('vn-sp-dragging');
+    }
+    ev.preventDefault();
+    drag.t.style.transform = 'translate(' + mx + 'px,' + my + 'px)';
+    const tiles = $$('.vn-sp-t', drag.sec).filter(x => x !== drag.t);
+    let best = null, bd = 1e9, after = false;
+    tiles.forEach(x => { const r = x.getBoundingClientRect(); const cx = r.left + r.width / 2, cy = r.top + r.height / 2; const d = Math.hypot(ev.clientX - cx, ev.clientY - cy); if (d < bd) { bd = d; best = x; after = ev.clientX > cx; } });
+    tiles.forEach(x => x.classList.remove('vn-sp-ins-a', 'vn-sp-ins-b'));
+    drag.to = best ? { aid: best.dataset.aid, after } : null;
+    if (best) best.classList.add(after ? 'vn-sp-ins-a' : 'vn-sp-ins-b');
+  }
+  function dragClean(){
+    document.removeEventListener('pointermove', dragMove, true);
+    document.removeEventListener('pointerup', dragEnd, true);
+    document.removeEventListener('pointercancel', dragCancel, true);
+    if (!drag) return;
+    clearTimeout(drag.timer); drag.t.classList.remove('vn-sp-arm');
+    drag.t.style.transform = ''; drag.t.classList.remove('vn-sp-drag'); drag.sec.classList.remove('vn-sp-dragging');
+    $$('.vn-sp-t', drag.sec).forEach(x => x.classList.remove('vn-sp-ins-a', 'vn-sp-ins-b'));
+  }
+  function dragEnd(){
+    const d = drag; dragClean(); drag = null;
+    if (!d) return;
+    if (!d.on) { const ids = (post(d.id) || {}).assetIds || []; preview(d.id, ids.indexOf(d.t.dataset.aid)); return; }
+    d.sec.__ate = Date.now();
+    if (!d.to) return;
+    const q = post(d.id); if (!q) return;
+    const ids = (q.assetIds || []).slice(), from = d.t.dataset.aid;
+    ids.splice(ids.indexOf(from), 1);
+    let at = ids.indexOf(d.to.aid); if (at < 0) return;
+    if (d.to.after) at++;
+    ids.splice(at, 0, from);
+    if (ids.join() === (q.assetIds || []).join()) return;
+    setPhotos(d.id, ids, 'Reorder photos');
+  }
+  function dragCancel(){ dragClean(); drag = null; }
+  document.addEventListener('touchmove', ev => { if (drag && (drag.armed || drag.on)) ev.preventDefault(); }, { passive: false });
+
+  /* ── the strip on the post's sheet ──────────────────────────────────── */
+  function postIdOf(m){
+    const b = $('.modal-body', m); if (!b) return '';
+    const btn = $$('button', b).find(x => /^socSavePost\('/.test(x.getAttribute('onclick') || ''));
+    if (btn) return (/socSavePost\('([^']+)'\)/.exec(btn.getAttribute('onclick')) || [])[1] || '';
+    return (/socSavePost\('([^']+)'\)/.exec(b.innerHTML) || [])[1] || '';
+  }
+  function html(p){
+    const live = p.status === 'published';
+    const ids = (p.assetIds || []).filter(a => asset(a));
+    const n = ids.length, up = busy[p.id] || 0;
+    const kind = n > 1 ? 'Carousel' : n === 1 ? 'Single photo' : '';
+    return '<div class="vn-sp-h"><b>Photos</b><span>' + (n ? plural(n, 'photo') + (kind ? ' · ' + kind : '') : 'None yet') + '</span>'
+      + (n ? '<button type="button" class="vn-sp-link" data-sp="pv">Preview</button>' : '') + '</div>'
+      + '<div class="vn-sp-strip" style="--vn-sp-r:' + ratio() + '">'
+      + ids.map((a, k) => '<div class="vn-sp-t" role="button" tabindex="0" aria-label="Photo ' + (k + 1) + (live ? '' : ', drag to move') + '" data-aid="' + esc(a) + '" title="' + (live ? 'Tap to preview' : 'Drag to move, tap to preview') + '">'
+          + '<img src="' + esc(pic(asset(a))) + '" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false">'
+          + '<span class="vn-sp-n">' + (k + 1) + '</span>'
+          + (live ? '' : '<button type="button" class="vn-sp-x" data-sp="rm" aria-label="Remove photo ' + (k + 1) + '">×</button>')
+          + '</div>').join('')
+      + (up ? Array.from({ length: Math.min(up, 6) }).map(() => '<div class="vn-sp-t vn-sp-wait"><span class="vn-sp-spin"></span></div>').join('') : '')
+      + (live ? '' : '<button type="button" class="vn-sp-add" data-sp="up" aria-label="Upload photos"><span>+</span><small>Upload</small></button>')
+      + '</div>'
+      + (live ? '' : '<div class="vn-sp-acts"><button type="button" class="vn-sp-btn" data-sp="up">Upload from device</button>'
+          + '<button type="button" class="vn-sp-btn" data-sp="lib">Choose from Photos</button></div>'
+          + '<div class="vn-sp-hint">' + (up ? 'Uploading ' + plural(up, 'photo') + '…'
+            : n > 1 ? (touchy() ? 'Hold a photo, then drag to change the order. Tap one to see it or remove it. The first is the cover.' : 'Drag to change the order. The first photo is the cover.')
+            : touchy() ? 'Add several photos to make a carousel.' : 'Add several photos to make a carousel. You can also drop photos here.') + '</div>');
+  }
+  function paint(m){
+    const body = $('.modal-body', m); if (!body) return;
+    let sec = $(':scope > .vn-sp', body);
+    const id = on() ? postIdOf(m) : '';
+    const p = id ? post(id) : null;
+    const img = $(':scope > img', body);
+    const repl = $$('button', body).find(b => /^socReplaceOpen\(/.test(b.getAttribute('onclick') || ''));
+    if (!p) {
+      if (sec) sec.remove();
+      if (img) img.classList.remove('vn-sp-off'); if (repl) repl.classList.remove('vn-sp-off');
+      return;
+    }
+    if (img) img.classList.add('vn-sp-off');
+    if (repl) repl.classList.add('vn-sp-off');
+    const sig = JSON.stringify([p.id, p.status, p.kind, p.assetIds, busy[p.id] || 0, ratio()]);
+    if (!sec) {
+      sec = document.createElement('div'); sec.className = 'vn-sp'; sec.dataset.id = p.id;
+      wire(sec);
+    }
+    const nx = $(':scope > .vn-mk-sheetnext', body);
+    const want = nx ? nx.nextElementSibling : body.firstElementChild;
+    if (sec !== want) { if (nx) nx.insertAdjacentElement('afterend', sec); else body.insertBefore(sec, body.firstChild); }
+    if (sec.__sig === sig && sec.dataset.id === p.id) return;
+    sec.dataset.id = p.id; sec.__sig = sig; sec.innerHTML = html(p);
+  }
+  function wire(sec){
+    sec.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-sp]'); if (!b) return;
+      const id = sec.dataset.id, a = b.dataset.sp;
+      if (a === 'up') pickFiles(id);
+      else if (a === 'lib') library(id);
+      else if (a === 'pv') preview(id, 0);
+      else if (a === 'rm') {
+        const t = b.closest('.vn-sp-t'); const q = post(id); if (!t || !q) return;
+        setPhotos(id, (q.assetIds || []).filter(x => x !== t.dataset.aid), 'Remove a photo');
+        toast('Photo removed');
+      }
+    });
+    // a photo is a real button, so a fingertip lands on it and not on its ×
+    sec.addEventListener('keydown', ev => { const t = ev.target.closest && ev.target.closest('.vn-sp-t'); if (t && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); const q = post(sec.dataset.id); preview(sec.dataset.id, ((q && q.assetIds) || []).indexOf(t.dataset.aid)); } });
+    sec.addEventListener('pointerdown', ev => { const id = sec.dataset.id, q = post(id); if (q && q.status !== 'published') dragStart(ev, sec); else if (ev.target.closest('.vn-sp-t:not(.vn-sp-wait)')) { const ids = (q && q.assetIds) || []; preview(id, ids.indexOf(ev.target.closest('.vn-sp-t').dataset.aid)); } });
+    // drop photos from the computer onto the strip
+    sec.addEventListener('dragover', ev => { if (ev.dataTransfer && Array.from(ev.dataTransfer.types || []).indexOf('Files') >= 0) { ev.preventDefault(); sec.classList.add('vn-sp-over'); } });
+    sec.addEventListener('dragleave', ev => { if (!sec.contains(ev.relatedTarget)) sec.classList.remove('vn-sp-over'); });
+    sec.addEventListener('drop', ev => {
+      sec.classList.remove('vn-sp-over');
+      const f = ev.dataTransfer && ev.dataTransfer.files; if (!f || !f.length) return;
+      ev.preventDefault(); const q = post(sec.dataset.id); if (q && q.status !== 'published') upload(sec.dataset.id, f);
+    });
+  }
+  function paintAll(){ const m = document.getElementById('soc-post-modal'); if (m) paint(m); }
+
+  // "Add photo" on the sheet's top panel uploads from the device.
+  document.addEventListener('click', ev => {
+    if (!on()) return;
+    const b = ev.target.closest('#soc-post-modal .vn-mk-sheetnext [data-act="next"]'); if (!b) return;
+    if (!/add photo/i.test(b.textContent || '')) return;
+    const sec = $('#soc-post-modal .vn-sp'); if (!sec) return;
+    ev.stopPropagation(); ev.preventDefault();
+    pickFiles(sec.dataset.id);
+  }, true);
+
+  (function watch(){
+    if (!document.body) { setTimeout(watch, 800); return; }
+    const hook = () => {
+      const m = document.getElementById('soc-post-modal');
+      if (m && !m.__vnSp) { m.__vnSp = true; new MutationObserver(() => paint(m)).observe(m, { childList: true }); }
+      if (m) paint(m);
+    };
+    new MutationObserver(hook).observe(document.body, { childList: true });
+    new MutationObserver(paintAll).observe(H, { attributes: true, attributeFilter: ['class'] });
+    hook();
+  })();
+  window.__vnSocPhotosApi = { setPhotos, upload, preview, library };
+})();
