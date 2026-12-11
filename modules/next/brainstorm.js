@@ -268,6 +268,81 @@
     });
   }
 
+  /* ── Build 789: every goal and step can be finished, changed or deleted
+     where you see it. The classic rows hide these behind a faint bin, a
+     swipe or small symbols (a bolt for Enigma, an arrow for nesting). Here:
+     the goal's own row of words gains "Mark goal done" and a plain "Delete
+     goal" that asks first (it holds every step); each step gets "…" with
+     Edit, Have Enigma do it, Nest under another step and Delete step.
+     Each runs the classic handler (dumpToggle, dumpDelete, dumpChildStartEdit,
+     dumpDelegate, dumpChildNestPick, dumpDeleteChild), only on a tap. */
+  const goalOf = (id) => ((window.STATE && STATE.dump) || []).find(i => i && i.id === id) || null;
+  function paintGoalTools(s){
+    $$('#dump-scroll button[title="Delete goal"]', s).forEach(b => {
+      const id = (/dumpDelete\('([^']+)'\)/.exec(b.getAttribute('onclick') || '') || [])[1];
+      if (!id) return;
+      if (b.textContent !== 'Delete goal') b.textContent = 'Delete goal';
+      if (!b.classList.contains('vn-bs-del')) b.classList.add('vn-bs-del');
+      const g = goalOf(id), row = b.parentElement;
+      let done = row && $(':scope > .vn-bs-gdone', row);
+      if (g && !g.done && row) {
+        if (!done) {
+          done = document.createElement('button'); done.type = 'button'; done.className = 'vn-bs-gdone';
+          done.textContent = 'Mark goal done'; done.dataset.gid = id;
+          const sp = Array.from(row.children).find(x => x.tagName === 'SPAN' && /flex:\s*1/.test(x.getAttribute('style') || ''));
+          row.insertBefore(done, sp || b);
+        }
+      } else if (done) done.remove();
+      // Delete sits with the other words, not alone at the far edge.
+      const sp = row && Array.from(row.children).find(x => x.tagName === 'SPAN' && /flex:\s*1/.test(x.getAttribute('style') || ''));
+      if (sp && b.previousElementSibling === sp) row.insertBefore(b, sp);
+    });
+    $$('#dump-scroll .dump-swipe[data-sw="step"] > .dump-swipe-fg', s).forEach(fg => {
+      if ($(':scope > .vn-bs-sdots', fg)) return;
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'vn-bs-sdots';
+      d.setAttribute('aria-label', 'Step options'); d.setAttribute('aria-haspopup', 'menu'); d.textContent = '…';
+      fg.appendChild(d);
+    });
+  }
+  function stepMenu(btn){
+    const sw = btn.closest('.dump-swipe'); if (!sw) return;
+    const gid = sw.getAttribute('data-gid'), id = sw.getAttribute('data-id');
+    const g = goalOf(gid), st = g && (g.children || []).find(c => c && c.id === id);
+    const items = [{ label: 'Edit step', run: () => call('dumpChildStartEdit', gid, id) }];
+    if (st && !st.done && !st.work) items.push({ label: 'Have Enigma do it', run: () => call('dumpDelegate', 'step', id, gid) });
+    if (g && (g.children || []).length > 1) items.push({ label: 'Nest under another step', run: () => call('dumpChildNestPick', gid, id) });
+    items.push('-');
+    items.push({ label: 'Delete step', danger: true, run: () => call('dumpDeleteChild', gid, id) });
+    VN.menu(btn, items);
+  }
+  function askDeleteGoal(id){
+    const g = goalOf(id); if (!g) return;
+    const n = (g.children || []).length;
+    const body = '<p class="vn-bs-p">“' + esc(String(g.t || 'This goal').slice(0, 80)) + '”' + (n ? ' and its ' + n + ' step' + (n === 1 ? '' : 's') : '')
+      + ' leave Brainstorm. You can undo it right after, from the note that appears.</p>';
+    VN.sheet('Delete goal', body, { action: { label: 'Delete goal', run: () => { VN.closeSheet(); call('dumpDelete', id); } } });
+  }
+  document.addEventListener('click', ev => {
+    if (!on()) return;
+    const t = ev.target; if (!t || !t.closest || !t.closest('#dump-sheet')) return;
+    const del = t.closest('button[title="Delete goal"]');
+    if (del) {
+      const id = (/dumpDelete\('([^']+)'\)/.exec(del.getAttribute('onclick') || '') || [])[1];
+      if (!id) return;
+      ev.preventDefault(); ev.stopImmediatePropagation(); ev.stopPropagation();
+      askDeleteGoal(id); return;
+    }
+    const gd = t.closest('.vn-bs-gdone');
+    if (gd) { ev.preventDefault(); ev.stopPropagation(); call('dumpToggle', gd.dataset.gid); return; }
+    const sd = t.closest('.vn-bs-sdots');
+    if (sd) { ev.preventDefault(); ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } stepMenu(sd); }
+  }, true);
+  // A press on a step's "…" is not the start of a hold or a swipe.
+  document.addEventListener('pointerdown', ev => {
+    if (!on()) return;
+    const t = ev.target; if (t && t.closest && t.closest('#dump-sheet .vn-bs-sdots, #dump-sheet .vn-bs-gdone, #dump-sheet .vn-bs-del')) ev.stopPropagation();
+  }, true);
+
   /* Plan with nothing planned yet for today or the week: say what the
      button does, so the view is not a blank page. */
   const HINT = 'Plan today puts the next step of each goal and your tasks into your working hours. You set your hours in Brainstorm settings, in the … menu.';
@@ -297,6 +372,7 @@
     if (t === 'plan') paintPlanHint(sc);
     if (t !== 'goals') { if (top) top.remove(); return; }
     paintTaskDates(s);
+    paintGoalTools(s);
     const D = data();
     const empty = !D.all.length && !D.fromToday;
     if (s.classList.contains('vn-bs-empty') !== empty) s.classList.toggle('vn-bs-empty', empty);
