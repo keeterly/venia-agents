@@ -70,21 +70,35 @@
   }
 
   /* ── Overview ─────────────────────────────────────────────────────────── */
+  /* Build 780: the page answers one question first: "can I pay what's due?"
+     Every figure is read, never worked out a new way: cash and debt from the
+     classic Overview tiles (finBankData), money in and out and the lowest
+     point from the classic cash calendar (finCashCalendar, the same weeks the
+     Cash page's table shows; 30 days for the answer, 90 for "further out"),
+     the floor from finWatchCfg. Warnings come one at a time in a "Next step"
+     panel, most important first, each with the classic fix it stands for. */
   let cache = null;   // read once per classic render of #cmd-cfo-body
+  let stepI = 0;      // which warning the Next step panel shows (view state only)
+  const money = (n) => safe(() => veniaMoney(n), '$' + Math.round(n || 0).toLocaleString());
+  const signedOutNow = () => safe(() => !!window.__syncNoSession || !!(window.__syncAuthPaused && window.__syncAuthPaused()), false);
+  function lowest(cal){
+    if (!cal || !Array.isArray(cal.weeks)) return null;
+    let lo = { i: -1, start: '', endCash: cal.startCash || 0 };
+    cal.weeks.forEach((w, i) => { if (w.endCash < lo.endCash) lo = { i, start: w.start, endCash: w.endCash }; });
+    return lo;
+  }
   function read(body){
     const stats = $$(':scope > .ag-stats .ag-stat', body).map(s => ({
       l: txt($('.ag-stat-l', s)), v: txt($('.ag-stat-v', s)), s: txt($('.ag-stat-s', s)),
       neg: /^[-−]/.test(txt($('.ag-stat-v', s)))
     }));
-    const note = $(':scope > div[onclick*="cmd-bank"]', body);
     const fold = $(':scope > .fin-brief-fold', body);
     let brief = null;
     if (fold) {
       const b = $('button', fold);
       const head = $('.micro-label', fold);
       const bodyTxt = [...fold.querySelectorAll('div')].filter(d => !d.querySelector('div,button') && d !== head).map(txt).filter(Boolean)[0] || '';
-      brief = { title: head ? txt(head).replace(/\s*·\s*unread$/i, '') : 'Money brief', unread: head ? /unread/i.test(txt(head)) : false,
-        text: bodyTxt, stale: !head, btn: b ? txt(b) : '', disabled: !!(b && b.disabled) };
+      brief = { unread: head ? /unread/i.test(txt(head)) : false, text: bodyTxt, stale: !head, btn: b ? txt(b) : '', disabled: !!(b && b.disabled) };
     }
     const wHead = $$(':scope > .ag-sec-head', body).find(h => /watching/i.test(txt(h)));
     const alerts = wHead && wHead.nextElementSibling ? $$(':scope > div', wHead.nextElementSibling).map(d => {
@@ -92,57 +106,128 @@
     }) : [];
     const ar = safe(() => cmdMoneyData().arOpen, []) || [];
     const bk = safe(() => finBankData(), null);
-    return { stats, note: note ? txt(note).replace(/^⚠\s*/, '').replace(/\s*→\s*$/, '') : '', brief, alerts, ar,
-      connected: !!(bk && bk.connected),
-      sync: bk && bk.connected ? String(bk.lastSync || '').slice(0, 10) : null };
+    const connected = !!(bk && bk.connected);
+    let cal30 = null, cal90 = null, floor = 0;
+    if (connected && has('finCashCalendar')) {
+      cal30 = safe(() => finCashCalendar(30), null);
+      cal90 = safe(() => finCashCalendar(90), null);
+      floor = safe(() => finWatchCfg().cashFloor || 0, 0);
+    }
+    return { stats, brief, alerts, ar, connected, cal30, cal90, floor, unfiled: unfiled(),
+      sync: connected ? String(bk.lastSync || '').slice(0, 10) : null,
+      landing: safe(() => window.bankLandingNow ? window.bankLandingNow() : null, null), so: signedOutNow() };
   }
   const daysAgo = (iso) => { const d = new Date(String(iso).slice(0, 10) + 'T00:00:00'); return isNaN(d) ? null : Math.round((Date.now() - d) / 86400000); };
   const niceDate = (iso) => safe(() => veniaDate(iso), String(iso || ''));
+  /* A week in the next few months reads "Jan 1" (no year): the calendar only looks 90 days ahead. */
+  const shortDate = (iso) => safe(() => new Date(String(iso).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), String(iso || ''));
+  const weekOf = (lo) => lo.i < 0 ? 'now' : lo.i === 0 ? 'this week' : 'the week of ' + shortDate(lo.start);
+
+  /* The warnings, most important first. Each: text, sub, label, run. */
+  function steps(c){
+    const out = [];
+    const L = c.landing;
+    if (L && L.action === 'signin') out.push({ k: 'signin', text: 'Changes here aren’t saving: this window is signed out', sub: 'Bank updates and anything you sort stay on this device until you sign in.', label: 'Sign in', run: () => { if (has('bankLandingAct')) bankLandingAct('signin'); } });
+    else if (L && L.tone === 'red' && !L.action) out.push({ k: 'unsaved', text: 'Bank data on this device hasn’t saved yet', sub: 'It tries again on its own. Cash shows why.', label: 'See why', run: () => show('cmd-bank') });
+    const n = c.sync ? daysAgo(c.sync) : null;
+    if ((L && L.action === 'sync') || (n != null && n > 2)) {
+      out.push({ k: 'sync', text: n != null && n > 0 ? 'Bank data is ' + n + ' day' + (n === 1 ? '' : 's') + ' old' : 'Bank data is behind',
+        sub: (c.sync ? 'Last synced ' + niceDate(c.sync) + '. ' : '') + 'The figures below may be out of date.', label: 'Sync now',
+        run: () => { if (has('bankLandingAct')) bankLandingAct('sync'); else if (has('bankSyncTxns')) bankSyncTxns(); } });
+    }
+    if (c.unfiled > 0) out.push({ k: 'sort', text: 'Sort ' + c.unfiled.toLocaleString() + ' bank transaction' + (c.unfiled === 1 ? '' : 's'),
+      sub: 'Until they’re sorted, what you spend and the months ahead are a guess.', label: 'Start sorting', run: () => { if (has('finReviewOpen')) finReviewOpen(); } });
+    c.alerts.forEach((a, i) => {
+      if (/^bank data from/i.test(a.text) || /uncategori[sz]ed|unfiled|not sorted/i.test(a.text)) return;   // said above
+      out.push({ k: 'alert' + i, text: cap(plain(a.text)), sub: '', label: 'Open', late: a.high, run: () => clickAlert(i) });
+    });
+    if (c.brief && c.brief.btn) {
+      const b = c.brief;
+      if (b.stale) out.push({ k: 'brief', text: 'This week’s money summary is out of date', sub: cap(plain(b.text.replace(/^The money brief for the week of [^:]+ is out of date:\s*/i, ''))), label: 'Write it again', disabled: b.disabled, run: clickBrief });
+      else out.push({ k: 'brief', text: b.unread ? 'This week’s money summary is ready' : 'This week’s money summary', sub: plain(b.text.replace(/^Do this:\s*/i, '')), label: 'Read', run: clickBrief });
+    }
+    return out;
+  }
+  function stepHTML(list){
+    if (!list.length) return '<div class="vn-cmd-next"><div class="vn-cmd-next-t"><span>Where it stands</span><b>Nothing needs you right now</b></div></div>';
+    if (stepI >= list.length) stepI = 0;
+    const s = list[stepI];
+    return '<div class="vn-cmd-next' + (s.k === 'signin' || s.late ? ' late' : '') + '"><div class="vn-cmd-next-t"><span>' + (stepI === 0 ? 'Next step' : 'Also (' + (stepI + 1) + ' of ' + list.length + ')') + '</span><b>' + esc(s.text) + '</b>'
+      + (s.sub ? '<small>' + esc(s.sub) + '</small>' : '') + '</div>'
+      + '<div class="vn-cmd-next-a"><button type="button" class="vn-cmd-next-b" data-act="step"' + (s.disabled ? ' disabled' : '') + '>' + esc(s.label) + '</button>'
+      + (list.length > 1 ? '<button type="button" class="vn-cmd-link vn-cmd-next-n" data-act="stepnext">' + (stepI + 1 < list.length ? 'Next (' + (stepI + 2) + ' of ' + list.length + ')' : 'Back to the first') + '</button>' : '')
+      + '</div></div>';
+  }
+
+  /* The headline: next 30 days, then one line on the next 90. */
+  function answerHTML(c){
+    const cash = c.stats[0];
+    const fig = (l, v, s, cls) => '<div class="vn-cmd-fig"><span>' + esc(l) + '</span><b' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(v) + '</b>' + (s ? '<small>' + esc(s) + '</small>' : '') + '</div>';
+    const owed = cash ? plain(cash.s) : '';
+    if (!c.cal30) {
+      // No calendar to read: cash alone, as the classic tile says it.
+      return '<section class="vn-cmd-ans"><div class="vn-cmd-figs one">' + fig('Cash on hand', cash ? cash.v : '', owed, cash && cash.neg ? 'neg' : '') + '</div></section>';
+    }
+    const w30 = c.cal30.weeks || [];
+    const cin = w30.reduce((s, w) => s + (w.in || 0), 0), cout = w30.reduce((s, w) => s + (w.out || 0), 0);
+    const lo = lowest(c.cal30), floor = c.floor;
+    let verdict, why, tone = '';
+    if (lo.endCash < 0) { verdict = 'Not on today’s numbers'; why = 'Cash runs out ' + weekOf(lo) + '.'; tone = 'neg'; }
+    else if (floor > 0 && lo.endCash < floor) { verdict = 'Yes, but it gets tight'; why = 'Cash falls to ' + money(lo.endCash) + ' ' + weekOf(lo) + ', under your ' + money(floor) + ' floor.'; tone = 'warn'; }
+    else { verdict = 'Yes'; why = 'Cash stays at ' + money(lo.endCash) + ' or more.'; }
+    // Further out (the 90-day calendar the Cash page shows).
+    let later = '';
+    const w90 = (c.cal90 && c.cal90.weeks) || [];
+    const neg = w90.findIndex(w => w.endCash < 0);
+    const lo90 = lowest(c.cal90);
+    if (neg >= 0 && !(lo.endCash < 0)) later = 'Further out, cash runs out the week of ' + shortDate(w90[neg].start) + '. Lowest ' + money(lo90.endCash) + ', ' + weekOf(lo90) + '.';
+    else if (neg >= 0) later = 'Over 90 days the lowest point is ' + money(lo90.endCash) + ', ' + weekOf(lo90) + '.';
+    else if (c.cal90 && c.cal90.floorBreach && !(floor > 0 && lo.endCash < floor)) later = 'Further out, cash falls under your floor the week of ' + shortDate(c.cal90.floorBreach.start) + '.';
+    else if (lo90) later = 'Over 90 days the lowest point is ' + money(lo90.endCash) + ', ' + weekOf(lo90) + '.';
+    const note = ['Bills and payments with dates, plus costs estimated from your bank history.', c.unfiled ? c.unfiled.toLocaleString() + ' transactions aren’t sorted yet, so spending is a guess.' : ''].filter(Boolean).join(' ');
+    return '<section class="vn-cmd-ans">'
+      + '<span class="vn-cmd-hl">Next 30 days: can you pay what’s due?</span>'
+      + '<b class="vn-cmd-verdict' + (tone ? ' ' + tone : '') + '">' + esc(verdict) + '</b>'
+      + '<span class="vn-cmd-why">' + esc(why) + '</span>'
+      + '<div class="vn-cmd-figs">'
+      + fig('Cash now', cash ? cash.v : money(c.cal30.startCash), owed, cash && cash.neg ? 'neg' : '')
+      + fig('Coming in', money(cin), 'payments due to you')
+      + fig('Going out', money(cout), 'bills and regular costs')
+      + fig('Lowest point', money(lo.endCash), lo.i < 0 ? 'today' : cap(weekOf(lo)), lo.endCash < 0 ? 'neg' : (floor > 0 && lo.endCash < floor) ? 'warn' : '')
+      + '</div>'
+      + (later ? '<div class="vn-cmd-later"><span>' + esc(later) + '</span> <button type="button" class="vn-cmd-link" data-act="cal">See the cash calendar</button></div>' : '')
+      + '<small class="vn-cmd-fine">' + esc(note) + (c.sync ? ' Bank as of ' + esc(niceDate(c.sync)) + '.' : '') + ' Read-only: nothing here can move money.</small>'
+      + '</section>';
+  }
+
+  /* An empty workspace: what Money is for, in three steps. */
+  function startHTML(){
+    return '<div class="vn-cmd-start"><b>Keep track of your money</b><p>See what you have, what is coming in and going out, and whether you can pay what’s due.</p>'
+      + '<ol class="vn-cmd-first">'
+      + '<li><b>Connect your bank</b><span>Read-only. Nothing here can move money.</span></li>'
+      + '<li><b>Sort what you spend</b><span>Give each payment a category, like rent or materials.</span></li>'
+      + '<li><b>See what’s coming</b><span>Bills and payments for the next 90 days, and your lowest point.</span></li>'
+      + '</ol><div class="vn-cmd-start-b"><button type="button" class="vn-pri" data-act="connect">Connect your bank</button>'
+      + '<button type="button" class="vn-cmd-ghost" data-go="cmd-plan">Set a cash floor</button></div></div>';
+  }
 
   function overviewHTML(c){
-    const cash = c.stats[0], ops = c.stats[3], po = c.stats[2], arT = c.stats[1];
-    let h = '';
-    if (cash && !c.connected) {
-      // No bank yet: no figure to show, one way to connect, no forecast alarm.
-      h += '<div class="vn-cmd-hero vn-cmd-hero-off"><span class="vn-cmd-hl">Cash on hand</span>'
-        + '<span class="vn-cmd-sub">Connect your bank to see your cash, what you spend and how many months of cash you have left. Read-only: nothing here can move money.</span></div>'
+    const ops = c.stats[3], po = c.stats[2], arT = c.stats[1];
+    const zero = (s) => !s || /^\$?0(\.00)?$/.test(String(s.v).replace(/[,\s]/g, ''));
+    if (!c.connected && !c.ar.length && zero(ops) && zero(po)) return startHTML();
+    let top = stepHTML(steps(c));
+    if (!c.connected) {
+      top += '<div class="vn-cmd-hero vn-cmd-hero-off"><span class="vn-cmd-hl">Cash on hand</span>'
+        + '<span class="vn-cmd-sub">Connect your bank to see your cash, what is coming in and going out, and whether you can pay what’s due. Read-only: nothing here can move money.</span></div>'
         + '<button type="button" class="vn-cmd-connect" data-act="connect">Connect your bank</button>';
-    } else if (cash) {
-      h += '<button type="button" class="vn-cmd-hero" data-go="cmd-bank"><span class="vn-cmd-hl">Cash on hand</span>'
-        + '<span class="vn-cmd-big' + (cash.neg ? ' neg' : '') + '">' + esc(cash.v) + '</span>'
-        + '<span class="vn-cmd-sub">' + esc(plain(cash.s)) + '</span></button>';
-    }
-    if (c.sync) {
-      const n = daysAgo(c.sync);
-      h += '<div class="vn-cmd-sync' + (n != null && n > 2 ? ' old' : '') + '">'
-        + esc('Bank synced ' + niceDate(c.sync) + (n != null && n > 2 ? ', ' + n + ' days ago' : ''))
-        + ' · <button type="button" class="vn-cmd-link" data-act="sync">Sync</button></div>';
-    }
-    if (c.note && c.connected) h += '<button type="button" class="vn-cmd-note" data-go="cmd-bank"><span>' + esc(plain(c.note)) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></button>';
-
-    // This week: the brief folded to one row, then what the watch flags.
-    const rows = [];
-    if (c.brief) {
-      rows.push('<div class="vn-row vn-cmd-row">'
-        + '<div class="vn-cmd-main">' + esc(c.brief.stale ? 'This week’s brief is out of date' : c.brief.title)
-        + (c.brief.unread ? ' <span class="vn-cmd-dot" aria-label="unread"></span>' : '')
-        + '<small>' + esc(plain(c.brief.stale ? c.brief.text.replace(/^The money brief for the week of [^:]+ is out of date:\s*/i, '') : c.brief.text)) + '</small></div>'
-        + (c.brief.btn ? '<button type="button" class="vn-cmd-pill" data-act="brief"' + (c.brief.disabled ? ' disabled' : '') + '>' + esc(/read/i.test(c.brief.btn) ? 'Read' : c.brief.btn) + '</button>' : '')
-        + '</div>');
-    }
-    c.alerts.forEach((a, i) => {
-      if (c.sync && /^bank data from/i.test(a.text)) return;   // said once, above
-      rows.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-alert="' + i + '"><div class="vn-cmd-main' + (a.high ? ' vn-late' : '') + '">' + esc(cap(plain(a.text))) + '</div><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
-    });
-    if (rows.length) h += '<h3 class="vn-cmd-sec">This week</h3><div class="vn-list">' + rows.join('') + '</div>';
+    } else top += answerHTML(c);
     let r = '';
-
     // Who owes us: open receivables, oldest first, then one Draft chase emails row.
     if (c.ar.length) {
-      r += '<h3 class="vn-cmd-sec">Who owes us' + (arT && c.ar.every(a => String(a.currency || 'USD').toUpperCase() === 'USD') ? ' <span class="vn-cmd-secn">' + esc(arT.v) + '</span>' : '') + '</h3><div class="vn-list">'
+      r += '<div class="vn-cmd-col"><h3 class="vn-cmd-sec">Who owes us' + (arT && c.ar.every(a => String(a.currency || 'USD').toUpperCase() === 'USD') ? ' <span class="vn-cmd-secn">' + esc(arT.v) + '</span>' : '') + '</h3><div class="vn-list">'
         + c.ar.map(a => {
           const amt = String(a.currency || 'USD').toUpperCase() !== 'USD' ? safe(() => slMoney(a.openNative, a.currency), '') : safe(() => veniaMoney(Math.round(a.open), { cents: 'auto' }), '$' + Math.round(a.open));
-          const when = a.days > 0 ? a.days + ' days over' : a.days === 0 ? 'due today' : 'due in ' + (-a.days) + ' days';
+          const when = a.days > 0 ? a.days + ' days late' : a.days === 0 ? 'due today' : 'due in ' + (-a.days) + ' days';
           return '<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-order="' + esc(a.id) + '">'
             + '<div class="vn-cmd-main">' + esc(a.account || 'Account') + '<small>' + esc(['#' + a.id, a.label ? a.label.toLowerCase() : '', when].filter(Boolean).join(' · ')) + '</small></div>'
             + '<span class="vn-cmd-amt' + (a.days > 30 ? ' vn-late' : '') + '">' + esc(amt) + '</span>'
@@ -150,44 +235,52 @@
         }).join('')
         // The classic AR Chase card drafts chase emails for EVERY open invoice,
         // so it is one action for the list, not a button on each row. Nothing is sent.
-        + '<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-act="chase"><div class="vn-cmd-main">Draft chase emails<small>For every open invoice. Nothing is sent.</small></div><span class="vn-cmd-chev" aria-hidden="true">›</span></div>'
-        + '</div>';
+        + '<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-act="chase"><div class="vn-cmd-main">Draft reminder emails<small>For every open invoice. Nothing is sent.</small></div><span class="vn-cmd-chev" aria-hidden="true">›</span></div>'
+        + '</div></div>';
     }
-
     // The year, as rows that open the page that explains each figure.
     const yr = [];
-    if (ops) yr.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-go="cmd-money"><div class="vn-cmd-main">' + esc(plain(ops.l)) + '<small>' + esc(plain(ops.s)) + '</small></div><span class="vn-cmd-amt' + (ops.neg ? ' vn-late' : '') + '">' + esc(ops.v) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
-    if (po) yr.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-go="cmd-plan"><div class="vn-cmd-main">' + esc(plain(po.l)) + '<small>' + esc(plain(po.s)) + '</small></div><span class="vn-cmd-amt">' + esc(po.v) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
-    if (yr.length) r += '<h3 class="vn-cmd-sec">This year</h3><div class="vn-list">' + yr.join('') + '</div>';
-    if (!h && !r) return '<div class="vn-cmd-quiet">Money is still loading.</div>';
-    // Two columns on a wide desktop: cash and the week, then who owes us and the year.
-    return '<div class="vn-cmd-cols"><div class="vn-cmd-col">' + h + '</div><div class="vn-cmd-col">' + r + '</div></div>';
+    if (ops && !(zero(ops) && !c.connected)) {
+      const l = /before/i.test(ops.l) ? 'Profit or loss this year, before cost of goods' : 'Profit or loss this year';
+      const s = plain(ops.s).replace(/^on (\S+) revenue/i, 'On $1 of sales').replace(/(\S+) not sorted/, '$1 of spending not sorted yet').replace(/no cost of goods without Product/i, 'no product costs yet');
+      yr.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-go="cmd-money"><div class="vn-cmd-main">' + esc(l) + '<small>' + esc(s) + '</small></div><span class="vn-cmd-amt' + (ops.neg ? ' vn-late' : '') + '">' + esc(ops.v) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
+    }
+    if (po && !(zero(po) && !c.connected)) yr.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-go="cmd-plan"><div class="vn-cmd-main">' + esc(plain(po.l)) + '<small>' + esc(cap(plain(po.s))) + '</small></div><span class="vn-cmd-amt">' + esc(po.v) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
+    if (yr.length) r += '<div class="vn-cmd-col"><h3 class="vn-cmd-sec">This year</h3><div class="vn-list">' + yr.join('') + '</div></div>';
+    if (!top && !r) return '<div class="vn-cmd-quiet">Money is still loading.</div>';
+    return top + (r ? '<div class="vn-cmd-cols">' + r + '</div>' : '');
   }
 
   function classicBody(){ return document.getElementById('cmd-cfo-body'); }
   function chaseCard(){ return $$('#cmd-cfo-body .ag-wf').find(w => /AR Chase List/i.test(txt($('.ag-wf-title', w)))) || null; }
+  function clickBrief(){ const body = classicBody(); const b = body && $(':scope > .fin-brief-fold button', body); if (b && !b.disabled) b.click(); }
+  function clickAlert(i){
+    const body = classicBody(); if (!body) return;
+    const wHead = $$(':scope > .ag-sec-head', body).find(h => /watching/i.test(txt(h)));
+    const d = wHead && wHead.nextElementSibling && $$(':scope > div', wHead.nextElementSibling)[i];
+    if (d) d.click();
+  }
+  /* Cash, then its calendar in view (the Cash page draws it last). */
+  function openCalendar(){
+    show('cmd-bank');
+    setTimeout(() => { const h = calHead(); if (h) h.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 350);
+  }
   function wireOverview(p){
     if (p.__vnWired) return; p.__vnWired = true;
     const act = (ev) => {
       const t = ev.target;
       const a = t.closest('[data-act]');
-      const body = classicBody();
       if (a) {
         ev.stopPropagation();
         const k = a.dataset.act;
-        if (k === 'sync' && has('bankSyncTxns')) bankSyncTxns();
-        else if (k === 'brief') { const b = body && $(':scope > .fin-brief-fold button', body); if (b && !b.disabled) b.click(); }
+        if (k === 'step') { const s = (p.__steps || [])[stepI]; if (s && s.run) s.run(); }
+        else if (k === 'stepnext') { stepI = stepI + 1 < (p.__steps || []).length ? stepI + 1 : 0; p.__html = ''; }
         else if (k === 'chase') { const c = chaseCard(); if (c) c.click(); }
         else if (k === 'connect') connectBank();
+        else if (k === 'cal') openCalendar();
         VN.schedule(); return;
       }
       const g = t.closest('[data-go]'); if (g) { show(g.dataset.go); return; }
-      const al = t.closest('[data-alert]');
-      if (al && body) {
-        const wHead = $$(':scope > .ag-sec-head', body).find(h => /watching/i.test(txt(h)));
-        const d = wHead && wHead.nextElementSibling && $$(':scope > div', wHead.nextElementSibling)[+al.dataset.alert];
-        if (d) d.click(); VN.schedule(); return;
-      }
       const o = t.closest('[data-order]'); if (o && has('slOpenOrderDetail')) slOpenOrderDetail(o.dataset.order);
     };
     p.addEventListener('click', act);
@@ -198,9 +291,14 @@
     if (!secEl || !body) return;
     let p = $(':scope > .vn-cmd-pane', secEl);
     if (!p) { p = document.createElement('div'); p.className = 'vn-cmd-pane'; secEl.appendChild(p); wireOverview(p); }
-    // Re-read only when the app has rendered the classic Overview again.
+    // Re-read only when the app has rendered the classic Overview again, or
+    // when this window signs in or out (the first warning changes).
     const first = body.firstElementChild;
-    if (!cache || !first || !first.__vnSeen) { if (first) first.__vnSeen = true; cache = read(body); }
+    if (!cache || !first || !first.__vnSeen || cache.so !== signedOutNow()) { if (first) first.__vnSeen = true; cache = read(body); }
+    p.__steps = steps(cache);
+    // A new warning on top (signed out, say) shows first again.
+    const sig = p.__steps.map(x => x.k).join('|');
+    if (p.__sig !== sig) { if (p.__sig != null) stepI = 0; p.__sig = sig; }
     const html = overviewHTML(cache);
     if (p.__html !== html) { p.__html = html; p.innerHTML = html; }
   }
@@ -257,6 +355,7 @@
       if (b.classList.contains('empty') !== empty) b.classList.toggle('empty', empty);
     });
     try { tidyLedger(body); } catch(e){ console.warn('[VN money] ledger', e); }
+    try { relabel(body, CASH_WORDS, CASH_RES); paintCalendar(body); } catch(e){ console.warn('[VN money] calendar', e); }
   }
   /* ── Build 772: the ledger opens on what needs sorting ──────────────────
      With the classic filter at its default (All, no category, no search),
@@ -363,6 +462,117 @@
   const onCash = () => section() === 'cmd-bank';
   const cashMore = (label, re) => ({ label, when: () => onCash() && !!moreBtn(re), go: () => { const b = moreBtn(re); if (b) b.click(); } });
 
+  /* ── Build 780: plain words, by exact text (display only) ───────────────
+     Only whole text nodes that match exactly are swapped, inside the
+     classic section they belong to, so user data (names, categories, plan
+     text) is never touched. Idempotent: no new text is itself a key. */
+  function relabel(root, map, res){
+    if (!root) return;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const todo = [];
+    let n; while ((n = w.nextNode())) {
+      const v = n.nodeValue, t = v.trim(); if (!t) continue;
+      if (Object.prototype.hasOwnProperty.call(map, t)) { todo.push([n, v.replace(t, map[t])]); continue; }
+      if (res) for (const r of res) { if (r[0].test(v)) { todo.push([n, v.replace(r[0], r[1])]); break; } }
+    }
+    todo.forEach(([n, v]) => { if (n.nodeValue !== v) n.nodeValue = v; });
+  }
+  const CASH_WORDS = { 'Uncategorized': 'Not sorted', 'Owed (cards + loans)': 'Owed on cards and loans', 'Cash calendar · next 90 days': 'Cash calendar, next 90 days',
+    'Dated items': 'Bills and payments with a date', 'Not yet categorized': 'Not sorted yet' };
+  const CASH_RES = [[/\bthe CFO agent real expenses, burn, and runway\b/, 'Money your real spending and how many months of cash you have left'],
+    [/^\s*Tick rows to set a category on several at once — or just tell the CFO in chat,/, 'Tick rows to set a category on several at once, or ask Enigma in plain words,']];
+  function calHead(){ return $$('#cmd-bank-body .ag-sec-head').find(h => /^Cash calendar/.test(txt(h))) || null; }
+  /* "12-11" reads "Dec 11" in the calendar (its weeks start today, so a
+     month earlier than this one is next year). */
+  function mdNice(md){
+    const m = /^(\d{2})-(\d{2})$/.exec(md); if (!m) return md;
+    const now = new Date(), mo = +m[1];
+    const y = now.getFullYear() + (mo < now.getMonth() + 1 ? 1 : 0);
+    return shortDate(y + '-' + m[1] + '-' + m[2]);
+  }
+  function paintCalendar(body){
+    const h = calHead(); if (!h) return;
+    const box = h.nextElementSibling;
+    if (box) {
+      if (!box.classList.contains('vn-cmd-calbox')) box.classList.add('vn-cmd-calbox');
+      $$('td, span', box).forEach(el => {
+        if (el.children.length) return;
+        const t = (el.textContent || '').trim();
+        if (el.dataset.vnMd == null && /^\d{2}-\d{2}$/.test(t)) el.dataset.vnMd = t;
+        if (el.dataset.vnMd != null) { const want = mdNice(el.dataset.vnMd); if (el.textContent !== want) el.textContent = want; }
+      });
+    }
+    // A short way to it near the top: the lowest point of the same 90 days.
+    const stats = $(':scope > .ag-stats', body); if (!stats) return;
+    const first = body.firstElementChild;
+    if (!first.__vnCal) {
+      first.__vnCal = true;
+      body.__vnLo = safe(() => { const c = finCashCalendar(90); const neg = (c.weeks || []).findIndex(w => w.endCash < 0); return { lo: lowest(c), neg: neg >= 0 ? c.weeks[neg].start : '' }; }, null);
+    }
+    const d = body.__vnLo;
+    let row = $(':scope > .vn-cmd-calrow', body);
+    if (!d || !d.lo) { if (row) row.style.display = 'none'; return; }
+    if (!row) {
+      row = document.createElement('button'); row.type = 'button'; row.className = 'vn-row vn-cmd-calrow';
+      row.addEventListener('click', () => { const hh = calHead(); if (hh) hh.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    }
+    if (row.style.display) row.style.display = '';
+    if (stats.nextElementSibling !== row) stats.insertAdjacentElement('afterend', row);
+    const lo = 'Lowest ' + money(d.lo.endCash) + ', ' + weekOf(d.lo);
+    const t = d.neg ? 'Cash runs out the week of ' + shortDate(d.neg) + '. ' + lo : lo;
+    const html = '<span class="vn-cmd-main">Next 90 days<small' + (d.neg || d.lo.endCash < 0 ? ' class="vn-late"' : '') + '>' + esc(t + '.') + '</small></span><span class="vn-cmd-calgo">Cash calendar</span><span class="vn-cmd-chev" aria-hidden="true">›</span>';
+    if (row.__h !== html) { row.__h = html; row.innerHTML = html; }
+  }
+
+  /* ── Profit (the classic P&L) and Plan, in plain words ────────────────── */
+  const PL_WORDS = {
+    'Revenue YTD': 'Sales this year', 'Real COGS YTD': 'Cost of goods this year', 'landed cost × units sold': 'what the items sold cost to make and ship',
+    'Operating expense YTD': 'Running costs this year', 'Operating YTD': 'Profit or loss this year', 'Operating YTD, before COGS': 'Profit or loss, before cost of goods',
+    'revenue − COGS − operating expense': 'sales, minus cost of goods and running costs', 'revenue − operating expense; cost of goods not counted': 'sales minus running costs; cost of goods not counted',
+    'P&L — this year': 'Profit and loss this year', 'Accounts receivable — open invoices': 'Who owes us', 'Pipeline — not yet revenue': 'Quotes, not sales yet',
+    'Style profitability — needs Shopify': 'Profit by product (needs Shopify)', 'Style profitability': 'Profit by product',
+    'DTC revenue': 'Online store sales', 'Booked this year': 'Wholesale booked', 'Wholesale collected': 'Wholesale paid to us',
+    'Operating expense': 'Running costs', 'Operating': 'Profit or loss', 'Operating, before cost of goods': 'Profit or loss, before cost of goods', 'Not yet categorized': 'Not sorted yet'
+  };
+  const PL_RES = [[/ is still uncategorized, so operating is flattered by up to that much\. File it in Cash →/, ' isn’t sorted yet, so the profit figure may look better than it is by up to that much. Sort it in Cash ›'],
+    [/· left out of operating until filed in Cash/, '· left out until sorted in Cash'], [/still open — see AR below$/, 'still open, see Who owes us']];
+  const PLAN_WORDS = {
+    'Money Watch': 'Money alerts', 'Runway floor': 'Months of cash, at least', 'Burn spike': 'Spending jump', '30d spend above the 90d average': 'Last 30 days above the 90-day average',
+    'Margin floor': 'Lowest margin', 'Flag styles under this wholesale margin': 'Flag products under this wholesale margin',
+    'Uncategorized limit': 'Unsorted limit', 'Warn that burn is an estimate past': 'Warn that spending is a guess past',
+    'Surface money alerts in Today + morning push': 'Show money alerts in Today and the morning notification',
+    'Write a weekly money brief (once a week, automatically)': 'Write a money summary once a week'
+  };
+  const PLAN_RES = [[/^(\s*)The CFO builds a month-by-month plan from your live data — revenue by channel, COGS from real landed costs,/, '$1The assistant builds a month-by-month plan from your live numbers: sales by channel, cost of goods from real product costs,']];
+  function paintPL(){
+    const b = document.getElementById('cmd-money-body'); if (!b) return;
+    relabel(b, PL_WORDS, PL_RES);
+    const host = b.parentElement; if (!host) return;
+    let lede = $(':scope > .vn-cmd-lede', host);
+    if (!lede) { lede = document.createElement('div'); lede.className = 'vn-cmd-lede'; lede.innerHTML = 'What came in, what it cost and what is left, this year. <small>Also called P&amp;L.</small>'; }
+    if (b.previousElementSibling !== lede) host.insertBefore(lede, b);
+  }
+  function planTarget(k){
+    if (k === 'plan') return $$('#cmd-plan-body .ag-sec-title').find(h => /financial plan/i.test(txt(h)));
+    if (k === 'watch') return $$('#cmd-plan-body .ag-sec-title').find(h => /money (watch|alerts)/i.test(txt(h)));
+    if (k === 'goals') return document.getElementById('cmd-revenue');
+    if (k === 'budget') return document.getElementById('cmd-budget');
+    return null;
+  }
+  function paintPlan(){
+    const b = document.getElementById('cmd-plan-body'); if (!b) return;
+    relabel(b, PLAN_WORDS, PLAN_RES);
+    const host = b.parentElement; if (!host) return;
+    let j = $(':scope > .vn-cmd-jump', host);
+    if (!j) {
+      j = document.createElement('div'); j.className = 'vn-cmd-jump';
+      j.innerHTML = '<p>Plan ahead: a month-by-month plan, the alerts you get, your goals and a budget.</p><div class="vn-cmd-jump-b" role="group" aria-label="Jump to">'
+        + [['plan', 'Financial plan'], ['watch', 'Money alerts'], ['goals', 'Goals'], ['budget', 'Budget']].map(x => '<button type="button" data-j="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>';
+      j.addEventListener('click', ev => { const x = ev.target.closest('[data-j]'); if (!x) return; const t = planTarget(x.dataset.j); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    }
+    if (b.previousElementSibling !== j) host.insertBefore(j, b);
+  }
+
   /* ── the one main action ──────────────────────────────────────────────── */
   function primary(act){
     const n = unfiled();
@@ -398,6 +608,8 @@
     if (sc.dataset.vnCmd !== s) sc.dataset.vnCmd = s;
     if (s === 'cmd-cfo') paintOverview();
     if (s === 'cmd-bank') paintCash();
+    if (s === 'cmd-money') paintPL();
+    if (s === 'cmd-plan') paintPlan();
   }
 
   VN.module('cmd', {
@@ -405,7 +617,7 @@
     views: [
       { label: 'Overview', nav: "'cmd-cfo'", also: ["'cmd-overview'"] },
       { label: 'Cash', nav: "'cmd-bank'" },
-      { label: 'P&L', nav: "'cmd-money'" },
+      { label: 'Profit', nav: "'cmd-money'" },
       { label: 'Plan', nav: "'cmd-plan'", also: ["'cmd-revenue'", "'cmd-budget'"] }
     ],
     more: [
@@ -418,7 +630,8 @@
       cashMore('Sort them with the assistant', /ask the cfo/i),
       { label: 'Ask about your money', when: () => !!$('#cmd-cfo-body .ag-wf'), go: cfoSheet },
       { label: 'Connect your bank', when: () => has('bankConnect') && !bankOn(), go: connectBank },
-      { label: 'Past briefs', nav: "'cmd-briefs'" },
+      { head: 'Pages' },
+      { label: 'Past summaries and plans', nav: "'cmd-briefs'" },
       { label: 'Online orders', nav: "'cmd-orders'" }
     ],
     primary,
