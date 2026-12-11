@@ -256,11 +256,95 @@
       const empty = !s.value;
       if (b.classList.contains('empty') !== empty) b.classList.toggle('empty', empty);
     });
+    try { tidyLedger(body); } catch(e){ console.warn('[VN money] ledger', e); }
+  }
+  /* ── Build 772: the ledger opens on what needs sorting ──────────────────
+     With the classic filter at its default (All, no category, no search),
+     the bank lines show only the ones with no category, ten at a time, and
+     one "Show every transaction" row brings back the classic list as drawn.
+     A bank line also reads as a short name ("PayPal · Apple.com bill") with
+     the bank's own text in its tooltip and in the category sheet. Display
+     only: the stored description is never changed, and rows are hidden with
+     a class, never removed. */
+  const LG = { all: false, n: 10 };
+  const BRAND = { PAYPAL: 'PayPal', SHOPIFY: 'Shopify', STRIPE: 'Stripe', 'APPLE.COM': 'Apple.com', ZELLE: 'Zelle', VENMO: 'Venmo', AMAZON: 'Amazon', GOOGLE: 'Google', ADOBE: 'Adobe', UBER: 'Uber', USPS: 'USPS', UPS: 'UPS', FEDEX: 'FedEx', DHL: 'DHL' };
+  const word = (w) => BRAND[w.toUpperCase()] || (w.length <= 2 ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+  const titleCase = (t) => /[a-z]/.test(t) ? t : t.split(/(\s+)/).map(w => /\s/.test(w) ? w : word(w)).join('');
+  const strip = (t) => String(t || '').replace(/\+?\d[\d\-]{5,}/g, ' ').replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, ' ').replace(/\b[A-Z]{2}\s+\d{3,5}\b/g, ' ')
+    .replace(/\b\d{4,}\b/g, ' ').replace(/\s*#\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  function cleanDesc(raw){
+    const t = String(raw || '').replace(/\s+/g, ' ').trim(); if (!t) return '';
+    // ACH lines: "ORIG CO NAME:PAYPAL ... CO ENTRY DESCR:PURCHASE ... IND ID:APPLE.COM BILL ..."
+    if (/ORIG CO NAME:/i.test(t)) {
+      const f = (k) => { const m = new RegExp(k + ':\\s*(.*?)(?=\\s+[A-Z][A-Z .#]{1,14}:|$)', 'i').exec(t); return m ? m[1].trim() : ''; };
+      const name = titleCase(f('ORIG CO NAME'));
+      const ind = f('IND ID'), descr = f('CO ENTRY DESCR');
+      const second = ind && /[A-Za-z]{3,}/.test(ind) && !/\d{3,}/.test(ind) && !/^[A-Z]{1,3}-/.test(ind) ? ind : descr;
+      return [name, second ? titleCase(second).replace(/^./, c => c.toUpperCase()) : ''].filter(Boolean).join(' · ');
+    }
+    let s = t.replace(/^(POS DEBIT|POS PURCHASE|DEBIT CARD PURCHASE|CHECKCARD|PURCHASE AUTHORIZED ON \S+|RECURRING PAYMENT)\s+/i, '');
+    const star = /^([A-Za-z0-9.&' ]+?)\s*\*\s*(.*)$/.exec(s);
+    if (star) {
+      const a = titleCase(star[1].trim()), b = strip(star[2]);
+      return /[A-Za-z]{3,}/.test(b) ? a + ' · ' + titleCase(b) : a;
+    }
+    s = strip(s);
+    return s.length >= 3 ? titleCase(s) : t;
+  }
+  function tidyLedger(body){
+    const sels = $$(CAT_SEL, body); if (!sels.length) return;
+    const rows = sels.map(s => s.closest('div[style*="grid-template-columns"]')).filter(Boolean);
+    if (!rows.length) return;
+    // short names (the first text node of the description span)
+    rows.forEach(r => {
+      const sp = [...r.children].find(c => c.tagName === 'SPAN'); if (!sp) return;
+      const tn = [...sp.childNodes].find(n => n.nodeType === 3); if (!tn) return;
+      if (sp.dataset.vnRaw == null) sp.dataset.vnRaw = tn.nodeValue.trim();
+      const raw = sp.dataset.vnRaw, nice = cleanDesc(raw) || raw;
+      const want = nice + (tn.nextSibling ? ' ' : '');
+      if (tn.nodeValue !== want) tn.nodeValue = want;
+      if (nice !== raw && sp.title !== raw) sp.title = raw;
+    });
+    const f = safe(() => FIN_TX_FILTER, null);
+    const plainView = !!f && !f.q && !f.cat && f.mode === 'all';
+    const need = rows.filter(r => { const s = $(CAT_SEL, r); return s && !s.value; });
+    const sorting = plainView && !LG.all && need.length > 0;
+    const keep = sorting ? need.slice(0, LG.n) : rows;
+    if (body.classList.contains('vn-cmd-sorting') !== sorting) body.classList.toggle('vn-cmd-sorting', sorting);
+    rows.forEach(r => { const off = keep.indexOf(r) < 0; if (r.classList.contains('vn-cmd-txoff') !== off) r.classList.toggle('vn-cmd-txoff', off); });
+    const box = rows[0].parentElement;
+    let head = $(':scope > .vn-cmd-txhead', box), more = $(':scope > .vn-cmd-txmore', box);
+    if (!plainView) { if (head) head.remove(); if (more) more.remove(); return; }
+    if (!head) { head = document.createElement('div'); head.className = 'vn-cmd-txhead'; }
+    if (rows[0].previousElementSibling !== head) rows[0].insertAdjacentElement('beforebegin', head);
+    const n = unfiled();
+    const ht = sorting ? (n || need.length) + ' to sort' : 'Every transaction';
+    if (head.textContent !== ht) head.textContent = ht;
+    if (!more) {
+      more = document.createElement('button'); more.type = 'button'; more.className = 'vn-row vn-cmd-txmore';
+      more.addEventListener('click', () => { const a = more.dataset.a; if (a === 'next') LG.n += 10; else if (a === 'all') LG.all = true; else { LG.all = false; LG.n = 10; } VN.schedule(); });
+    }
+    const last = rows[rows.length - 1];
+    if (last.nextElementSibling !== more) last.insertAdjacentElement('afterend', more);
+    const leftN = need.length - keep.length;
+    const a = sorting ? (leftN > 0 ? 'next' : 'all') : (need.length ? 'sort' : '');
+    const label = a === 'next' ? 'Show ' + Math.min(10, leftN) + ' more to sort' : a === 'all' ? 'Show every transaction' : a === 'sort' ? 'Show only the ones to sort' : '';
+    if (!label) { more.remove(); return; }
+    more.dataset.a = a;
+    const mh = '<span>' + esc(label) + '</span><span class="vn-chev" aria-hidden="true">›</span>';
+    if (more.__h !== mh) { more.__h = mh; more.innerHTML = mh; }
+    // with more still to sort, a second way to see everything
+    let all2 = $(':scope > .vn-cmd-txall', box);
+    if (a === 'next') {
+      if (!all2) { all2 = document.createElement('button'); all2.type = 'button'; all2.className = 'vn-row vn-cmd-txmore vn-cmd-txall'; all2.innerHTML = '<span>Show every transaction</span><span class="vn-chev" aria-hidden="true">›</span>'; all2.addEventListener('click', () => { LG.all = true; VN.schedule(); }); }
+      if (more.nextElementSibling !== all2) more.insertAdjacentElement('afterend', all2);
+    } else if (all2) all2.remove();
   }
   function pickCat(sel){
     if (!sel || !sel.isConnected) return;
     const row = sel.closest('div[style*="grid-template-columns"]');
-    const what = row ? txt([...row.children].find(c => c.tagName === 'SPAN')) : '';
+    const dsp = row ? [...row.children].find(c => c.tagName === 'SPAN') : null;
+    const what = dsp ? (dsp.dataset.vnRaw || txt(dsp)) : '';
     const box = document.createElement('div');
     box.innerHTML = (what ? '<div class="vn-cmd-note2">' + esc(what) + '</div>' : '')
       + '<div class="vn-list">' + [...sel.options].map((o, i) => '<button type="button" class="vn-row' + (i === sel.selectedIndex ? ' on' : '') + '" data-i="' + i + '">'

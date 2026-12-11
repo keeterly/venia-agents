@@ -52,17 +52,17 @@
   /* Build 761: the "…" menu in three groups, plain words first. Every tool
      is still here; each item still runs the same handler. grp names its
      heading ('' = the Line's own season tools, listed first, no heading). */
-  const GROUPS = [['', ''], ['item', 'This product'], ['make', 'Making it'], ['out', 'Export and connections']];
+  /* Build 772: Spec sheet, Materials list, Measurements and Costs left the
+     menu: each is a tab of the product itself (Spec sheet, Materials, Fit,
+     Cost), and the season's Costs page opens from the Line's Margin figure.
+     Samples and Fit notes stay as the season's lists. */
+  const GROUPS = [['', ''], ['item', 'Season lists'], ['make', 'Making it'], ['out', 'Connections and templates']];
   const MORE = [
     { grp: '', label: 'Edit season targets', when: () => curPage() === 'dashboard' && !!rpBtn(/^rpOpenModal/), go: () => { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); } },
     { grp: '', label: 'Season retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroOpen/), go: () => { const b = rpBtn(/^seasonRetroOpen/); if (b) b.click(); } },
     { grp: '', label: 'Saved retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroView/), go: () => { const b = rpBtn(/^seasonRetroView/); if (b) b.click(); } },
-    { grp: 'item', label: 'Spec sheet', go: () => goPage('techpack'), is: () => curPage() === 'techpack' },
-    { grp: 'item', label: 'Materials list', go: () => goPage('bom'), is: () => curPage() === 'bom' },
-    { grp: 'item', label: 'Measurements', go: () => goPage('pom'), is: () => curPage() === 'pom' },
     { grp: 'item', label: 'Samples', go: () => goPage('samples'), is: () => curPage() === 'samples' },
     { grp: 'item', label: 'Fit notes', go: () => goPage('fitnotes'), is: () => curPage() === 'fitnotes' },
-    { grp: 'item', label: 'Costs', go: () => goPage('costs'), is: () => curPage() === 'costs' },
     /* "+ Run" is the primary on Production; these are its other ways in. */
     { grp: 'make', label: 'Start a production run', when: () => !onProd(), go: () => call('rsPickStyle') },
     { grp: 'make', label: 'Produce one product', when: () => onProd() && !!(VN.production && curPage() === 'production' && VN.production.primary()), go: () => call('rsPickStyle') },
@@ -171,6 +171,8 @@
     // Build 771: Timeline and Inventory as lists (production.js).
     try { if (curPage() === 'timeline' && VN.production && VN.production.timeline) VN.production.timeline(); } catch(e){ console.warn('[VN product] timeline', e); }
     try { if (curPage() === 'inventory' && VN.production && VN.production.inventory) VN.production.inventory(); } catch(e){ console.warn('[VN product] inventory', e); }
+    // Build 772: Stock as one row per product (production.js).
+    try { if (curPage() === 'articles' && VN.production && VN.production.stock) VN.production.stock(); } catch(e){ console.warn('[VN product] stock', e); }
     try { syncPanel(); } catch(e){ console.warn('[VN product] panel', e); }
     // Build 760: the Tech packs page wears the same checklist card as the
     // panel's Tech pack tab (techpack.js); its own "Next" is the one primary

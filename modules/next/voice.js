@@ -200,11 +200,80 @@
       card.appendChild(b);
     });
   }
+  /* ── Build 772: Press tidy ─────────────────────────────────────────────
+     Pitches and Coverage: figures that are 0 or "—" step aside (the whole
+     row of tiles when every one is empty), and the filter chips read in
+     sentence case (they scroll in one row on a phone, next.css). Text and
+     classes only, and only when they differ. */
+  const PILL_WORD = [[/\bIn Flight\b/, 'In flight'], [/\bFollow-Up Due\b/, 'Follow-up due']];
+  function tidyPress(sc, s){
+    if (s !== 'pitches' && s !== 'hits') return;
+    const c = content(sc); if (!c) return;
+    $$('.ag-stats', c).forEach(box => {
+      const st = $$(':scope > .ag-stat', box); let shown = 0;
+      st.forEach(x => { const v = txt($('.ag-stat-v', x)); const empty = /^(0|0%|—|-|\$0|\$0\.0k)$/.test(v); setCls(x, 'vn-empty-stat', empty); if (!empty) shown++; });
+      setCls(box, 'vn-empty-stats', st.length > 0 && !shown);
+    });
+    $$('.ag-pill', c).forEach(p => {
+      if (p.children.length) return;
+      let w = p.textContent; PILL_WORD.forEach(r => { w = w.replace(r[0], r[1]); });
+      if (w !== p.textContent) p.textContent = w;
+    });
+    $$('button', c).forEach(b => { if (!b.children.length && b.textContent === 'Mark Sent') b.textContent = 'Mark sent'; });
+  }
+  /* The sample sheet (prOpenDetail) ended in six or more stacked buttons.
+     It shows one: the sheet's own primary (Return all, Mark complete, or
+     Sign when unsigned), else Edit; every other button is in "More", each
+     line clicking the classic button it stands for (hidden, still in the
+     sheet). Close is the sheet's ✕; the footer's Re-sign is left out of
+     "More" while the sheet already shows its own Re-sign. */
+  const POCK = (b) => b.getAttribute('onclick') || '';
+  const PULL_WORD = [[/^Edit Pull$/, 'Edit'], [/^Re-send Sheet$/, 'Re-send the sheet'], [/^Pull Sheet PDF$/, 'Sheet as a PDF'], [/^Delete Pull$/, 'Delete'],
+    [/^Update Payment$/, 'Update payment'], [/^NFC Return$/, 'Return by tag'], [/^Send to sign$/, 'Send to sign']];
+  const pullLabel = (b) => { let t = txt(b).replace(/^[^A-Za-z0-9]+/, '').trim(); PULL_WORD.forEach(r => { t = t.replace(r[0], r[1]); }); return t || 'Action'; };
+  function pullFoot(){
+    const foot = document.getElementById('pr-detail-foot'); if (!foot) return;
+    const row = foot.firstElementChild; if (!row) return;
+    const btns = $$(':scope > button:not(.vn-pr-more)', row);
+    if (!btns.length) return;
+    const sig = btns.map(POCK).join('|');
+    if (row.__vnSig === sig && $(':scope > .vn-pr-more', row)) return;
+    row.__vnSig = sig;
+    const isClose = (b) => /^closeModal\('pr-detail-modal'\)$/.test(POCK(b));
+    const pri = btns.find(b => b.classList.contains('btn-gold')) || btns.find(b => !isClose(b) && !/prDeletePull/.test(POCK(b))) || null;
+    btns.forEach(b => { setCls(b, 'vn-pr-off', b !== pri); setCls(b, 'vn-pr-pri', b === pri); });
+    if (pri) { const tn = [...pri.childNodes].reverse().find(n => n.nodeType === 3 && n.nodeValue.trim()); if (tn) { const w = pullLabel(pri); if (tn.nodeValue.trim() !== w) tn.nodeValue = ' ' + w; } }
+    let more = $(':scope > .vn-pr-more', row);
+    if (!more) {
+      more = document.createElement('button'); more.type = 'button'; more.className = 'btn btn-ghost btn-sm vn-pr-more'; more.textContent = 'More'; more.setAttribute('aria-haspopup', 'menu');
+      more.addEventListener('click', ev => {
+        ev.stopPropagation();
+        const all = $$(':scope > button:not(.vn-pr-more)', row);
+        const p = all.find(b => b.classList.contains('vn-pr-pri'));
+        const modal = document.getElementById('pr-detail-modal');
+        const bodySign = !!modal && $$('button', modal).some(b => !foot.contains(b) && /^prSignOpen\(/.test(POCK(b)));
+        const items = all.filter(b => b !== p && !isClose(b) && !(bodySign && /^prSignOpen\(/.test(POCK(b))));
+        const del = items.filter(b => /prDeletePull/.test(POCK(b))), rest = items.filter(b => del.indexOf(b) < 0);
+        const menu = rest.map(b => ({ label: pullLabel(b), run: () => b.click() }));
+        if (del.length) { menu.push('-'); del.forEach(b => menu.push({ label: pullLabel(b), danger: true, run: () => b.click() })); }
+        if (menu.length) VN.menu(more, menu);
+      });
+    }
+    if (row.lastElementChild !== more) row.appendChild(more);
+  }
+  (function watchPull(){
+    const foot = document.getElementById('pr-detail-foot');
+    if (!foot) { setTimeout(watchPull, 1500); return; }
+    if (foot.__vnWatch) return; foot.__vnWatch = true;
+    new MutationObserver(() => pullFoot()).observe(foot, { childList: true });
+    pullFoot();
+  })();
   function prAfter(sc){
     watch('pr');
     $$('.ag-actions button[onclick^="openPrCart"]', sc).forEach(b => { if (b.getAttribute('aria-label') !== '+ Send samples') b.setAttribute('aria-label', '+ Send samples'); });
     const s = section('pr');
     if (sc.dataset.vnPr !== s) sc.dataset.vnPr = s;
+    tidyPress(sc, s);
     if (s === 'hits') { const c = content(sc); if (c) covDots(c); return; }
     if (s !== 'pulls') return;
     const c = content(sc); const list = c && $('#ag-pr-pulls-list', c);
