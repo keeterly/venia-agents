@@ -114,11 +114,24 @@
   }
   function bankRead(){
     const fb = safe(() => (window.STATE || {}).finBank || {}, {});
-    const n = (fb.accounts || []).filter(a => a && a.status !== 'disconnected').length;
-    const L = safe(() => window.bankLandingNow ? window.bankLandingNow() : null, null);
+    const linked = (fb.accounts || []).filter(a => a && a.status !== 'disconnected');
+    const n = linked.length;
     if (!n) return { w: 'Not connected', tone: 'bad', fix: 'Connect', act: 'bank-connect' };
-    if (L && L.action === 'sync') return { w: 'Behind, needs a sync', tone: 'warn', fix: 'Sync now', act: 'bank-sync' };
-    return { w: n === 1 ? 'Connected, 1 account' : 'Connected, ' + n + ' accounts', tone: 'ok', fix: 'Open', act: 'bank-open' };
+    // Build 787: Stripe marks an account "inactive" when it can no longer read
+    // it, and the sync skips those. With none active, Sync now can only answer
+    // "up to date", so the fix is to reconnect, not to sync again.
+    const live = linked.filter(a => a.status === 'active').length;
+    const since = safe(() => window.bankDataDay ? window.bankDataDay(fb, (window.STATE || {}).finTxns || []) : '', '');
+    if (!live) return { w: 'Stopped updating, needs reconnecting', tone: 'bad', fix: 'Reconnect', act: 'bank-connect', reconnect: true, since: since };
+    const L = safe(() => window.bankLandingNow ? window.bankLandingNow() : null, null);
+    // A sync that already ran today can't make the bank send more, so only an
+    // actual missed sync (red) asks for Sync now; Money's Cash page explains a
+    // bank that is slow to send (amber).
+    const today = safe(() => window.bankPacificDay ? window.bankPacificDay() : '', '');
+    const syncedToday = !!(fb.lastSync && today && safe(() => window.bankPacificDay(fb.lastSync), '') === today);
+    if (L && L.action === 'sync' && (L.tone === 'red' || !syncedToday)) return { w: 'Behind, needs a sync', tone: 'warn', fix: 'Sync now', act: 'bank-sync' };
+    const part = live < n ? ', ' + (n - live) + ' stopped updating' : '';
+    return { w: (live === 1 ? 'Connected, 1 account' : 'Connected, ' + live + ' accounts') + part, tone: live < n ? 'warn' : 'ok', fix: live < n ? 'Reconnect' : 'Open', act: live < n ? 'bank-connect' : 'bank-open', partial: live < n };
   }
   // The connections, in the order a business owner meets them.
   function conns(){
@@ -143,7 +156,7 @@
     const stp = plainSt(lbl('stripe'));
     out.push({ k: 'stripe', name: 'Stripe', what: 'Card payments and deposits', st: stp,
       fix: stp.tone === 'bad' ? 'Set up' : 'Check', btn: stp.tone === 'bad' ? null : cardBtn('stripe', /setTestStripe/) });
-    if (modsOn('money')) { const b = bankRead(); out.push({ k: 'bank', name: 'Bank', what: 'Cash and spending, read only', st: b, fix: b.fix, act: b.act }); }
+    if (modsOn('money')) { const b = bankRead(); out.push({ k: 'bank', name: 'Bank', what: 'Cash and spending, read only', st: b, fix: b.fix, act: b.act, reconnect: b.reconnect, partial: b.partial, since: b.since }); }
     if (modsOn('social')) { const i = igRead(); out.push({ k: 'ig', name: 'Instagram', what: 'Your posts and how they do', st: i, fix: i.fix, btn: i.btn || null, act: i.act }); }
     const c = plainSt(lbl('claude'));
     out.push({ k: 'claude', name: 'Enigma', what: 'The assistant, powered by Claude', st: c, fix: c.tone === 'ok' ? 'Open' : 'See how' });
@@ -152,7 +165,27 @@
   // The name the workspace set for itself (veniaBrandName's own source, read
   // only); '' when it was never set, so a new business doesn't read "VENIA".
   const ownName = () => safe(() => { const cd = window.VeniaOS && window.VeniaOS.get('product.careDefaults'); return cd && typeof cd === 'object' ? String(cd.brand || '').trim() : ''; }, '');
-  const openName = () => { const g = document.getElementById('set-carelabel-go'); if (g) g.click(); else if (fn('setOpenCareLabel')) window.setOpenCareLabel(); };
+  // Build 787: the name is edited here, in Settings. It is still kept where
+  // labels and drafts already read it (veniaBrandName), saved by the care
+  // label form's own handler, only when the person taps Save.
+  const usedName = () => ownName() || safe(() => window.veniaBrandName ? window.veniaBrandName() : '', '') || '';
+  function openName(){
+    const cur = usedName();
+    const body = document.createElement('div');
+    body.innerHTML = '<p class="vn-set-p">Your labels, line sheets and every draft use this name.</p>'
+      + '<label class="vn-set-field"><span>Business name</span><input type="text" autocomplete="organization" maxlength="80" value="' + esc(cur) + '" placeholder="Your business name"></label>'
+      + (ownName() ? '' : '<p class="vn-set-p vn-set-note">' + (cur ? 'Nothing is saved yet, so ' + esc(cur) + ' is used for now.' : 'Nothing is saved yet.') + '</p>');
+    const inp = body.querySelector('input');
+    const save = () => {
+      const v = String(inp.value || '').trim();
+      if (!v) { inp.focus(); return; }
+      if (v !== ownName() && fn('careDefaultsSet')) { try { window.careDefaultsSet('brand', v); } catch(e){} }
+      VN.closeSheet(); lastHome = ''; setTimeout(VN.schedule, 50);
+    };
+    inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); save(); } });
+    VN.sheet('Business name', body, { action: { label: 'Save', run: save } });
+    setTimeout(() => { try { inp.focus(); inp.select(); } catch(e){} }, 60);
+  }
   // What needs attention, most important first. Each: text, sub, label, run.
   function nextSteps(C){
     const out = [], by = (k) => C.find(x => x.k === k);
@@ -165,15 +198,18 @@
     if (ml && ml.st.w === 'Last email didn’t send') out.push({ k: 'mail', late: true, text: 'Your last email didn’t send', sub: 'The Email card says why and how to fix it.', label: 'See why', run: () => fixConn(ml) });
     else if (ml && ml.st.tone === 'warn') out.push({ k: 'mail', text: 'Email goes out from a different address', sub: 'Gmail is using your own address. The Email card says how to fix it.', label: 'See why', run: () => fixConn(ml) });
     const bk = by('bank');
-    if (bk && bk.st.tone === 'warn') out.push({ k: 'bank', text: 'Bank data is behind', sub: 'Cash and spending may be out of date until it syncs.', label: 'Sync now', run: () => fixConn(bk) });
+    const niceDay = (d) => safe(() => window.veniaDate ? window.veniaDate(d) : d, d);
+    if (bk && bk.reconnect) out.push({ k: 'bankr', late: true, text: 'Reconnect your bank', sub: 'Your bank stopped sending new transactions' + (bk.since ? ' after ' + niceDay(bk.since) : '') + ', so Sync now has nothing new to bring in. Reconnecting is read only.', label: 'Reconnect', run: () => fixConn(bk) });
+    else if (bk && bk.partial) out.push({ k: 'bankr', text: 'Reconnect a bank account', sub: 'One or more accounts stopped sending new transactions. Reconnecting is read only.', label: 'Reconnect', run: () => fixConn(bk) });
+    else if (bk && bk.st.tone === 'warn') out.push({ k: 'bank', text: 'Bank data is behind', sub: 'Cash and spending may be out of date until it syncs.', label: 'Sync now', run: () => fixConn(bk) });
     const go = by('google');
     if (go && go.st.tone === 'warn') out.push({ k: 'google', text: 'Sign in to Google on this device', sub: 'Drive, Calendar and Gmail work here once you do.', label: 'Sign in', run: () => fixConn(go) });
     // The one setup item Today counts ("1 to set up" on the Settings tile).
     const nag = safe(() => JSON.parse(localStorage.getItem('venia-dismissed-nags') || '[]'), []);
     const sh = by('shopify');
     if (sh && sh.st.tone !== 'ok' && nag.indexOf('shopify') < 0) out.push({ k: 'shopify', text: 'Set up Shopify', sub: 'This is the 1 to set up that Today shows. It brings in your online orders and stock.', label: 'Set up', run: () => fixConn(sh) });
-    if (bk && bk.st.tone === 'bad') out.push({ k: 'bankc', text: 'Connect your bank', sub: 'Read only, so nothing here can move money. Cash and spending then fill in on their own.', label: 'Connect', run: () => fixConn(bk) });
-    if (!ownName() && modsOn('product')) out.push({ k: 'name', text: 'Add your business name', sub: 'It goes on your labels and in every draft. It’s kept with the care label in Product.', label: 'Add name', run: openName });
+    if (bk && bk.st.tone === 'bad' && !bk.reconnect) out.push({ k: 'bankc', text: 'Connect your bank', sub: 'Read only, so nothing here can move money. Cash and spending then fill in on their own.', label: 'Connect', run: () => fixConn(bk) });
+
     return out;
   }
   // A connection's own button: the classic card's button, or its exact handler.
@@ -239,7 +275,7 @@
     const build = safe(() => String(window.VENIA_BUILD || ''), '');
     const grp = (id, h, body) => '<section class="vn-set-grp" data-grp="' + id + '"' + (id === 'conns' ? ' id="vn-set-conns"' : '') + '><div class="vn-sec">' + esc(h) + '</div><div class="vn-list">' + body + '</div></section>';
     const biz = grp('biz', 'Your business',
-      row('data-act="name"', 'Business name', modsOn('product') ? 'Shown on labels and in drafts. Change it on the care label in Product.' : 'Shown on labels and in drafts', brand ? esc(brand) : '<span class="vn-set-warn">Not set</span>')
+      row('data-act="name"', 'Business name', 'Shown on labels, line sheets and drafts', brand ? esc(brand) : usedName() ? esc(usedName()) : '<span class="vn-set-warn">Not set</span>')
       + row('data-act="brand"', 'Brand look and voice', 'So every draft sounds like you', '')
       + (fn('todayDigestToggle') ? row('data-digest="1"', 'Morning brief', 'What needs you, at 7:00 AM on this device', digestOn() ? 'On' : 'Off') : '')
       + (n ? row('data-claude="1"', 'Changes from Enigma', 'Nothing is applied until you say yes', '<span class="vn-set-bdg">' + n + '</span>') : ''));
@@ -378,7 +414,7 @@
     if (b.dataset.card) { openCard(b.dataset.card); return; }
     if (b.dataset.sec) { openSection(b.dataset.sec); return; }
     const act = b.dataset.act;
-    if (act === 'name') { if (modsOn('product')) openName(); return; }
+    if (act === 'name') { openName(); return; }
     if (act === 'brand') { try { window.cpGoto('br'); } catch(e){} return; }
     if (act === 'portal') { openSection('set-team', near('#set-team-portal')); return; }
     if (act === 'versions') { openSection('set-data', near('#set-versions', 'div[style*="padding:20px"]')); return; }
