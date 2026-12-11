@@ -714,13 +714,47 @@
     if (x.clash) return 'Same day';
     return '';
   }
+  // Build 788: the post type in a word ("Reel"), in place of the small glyph
+  // the classic tile draws, so the grid says what each post is.
+  const TYPE_WORD = { '\u25A3': 'Photo', '\u2750': 'Carousel', '\u25B6': 'Reel', '\u25CD': 'Story', '\u25A4': 'Document' };
   function socTiles(sc, pl){
     const m = {}; pl.planned.forEach(x => { m[x.p.id] = x; });
     $$('.soc-grid .soc-tile[data-plan="1"]', sc).forEach(t => {
       const x = m[t.dataset.id], w = x ? tileWord(x) : '';
       if ((t.getAttribute('data-vn-miss') || '') !== w) { if (w) t.setAttribute('data-vn-miss', w); else t.removeAttribute('data-vn-miss'); }
+      const k = $('.soc-tile-bot > .soc-chip:first-child', t);
+      if (k && !k.children.length) {
+        const g = k.textContent.trim(), word = TYPE_WORD[g];
+        if (word) { k.textContent = word; k.classList.add('vn-mk-type'); }
+        if (k.classList.contains('vn-mk-type')) {
+          const lab = k.textContent + ': ' + (t.getAttribute('title') || '') + '. Opens the post.';
+          if (t.getAttribute('aria-label') !== lab) t.setAttribute('aria-label', lab);
+        }
+      }
     });
   }
+  /* Build 788: tapping a planned post opens it; the square at its top left
+     still selects it for the bar (Earlier, Later, Replace and the rest).
+     Dragging still swaps two posts, now with a finger too: once a press has
+     held long enough to lift the tile, the page stops scrolling under it,
+     so the move reaches the classic drag instead of being taken as a scroll.
+     The classic handlers do the work (socOpenPost, socToggle through the
+     classic click, socSwap through the classic drag); nothing is written here. */
+  const inGrid = (el) => el && el.closest && el.closest('html.vn-on #cp-screen-mk #soc-grid');
+  document.addEventListener('click', ev => {
+    const t = ev.target.closest && ev.target.closest('.soc-tile[data-plan="1"]');
+    if (!t || !inGrid(t) || ev.target.closest('.soc-sel')) return;
+    if (safe(() => SOC_ATE_CLICK, false)) return;          // a drag just ended: the classic handler eats it
+    if (safe(() => (SOC.sel || []).length, 0)) return;     // while picking several, a tap adds or removes one
+    if (!has('socOpenPost')) return;
+    ev.preventDefault(); ev.stopPropagation();
+    socOpenPost(t.dataset.id);
+  }, true);
+  document.addEventListener('touchmove', ev => {
+    if (!inGrid(ev.target)) return;
+    const d = safe(() => SOC_DRAG, null);
+    if (d && d.armed && ev.cancelable) ev.preventDefault();
+  }, { passive: false, capture: true });
   function socAgenda(sc, pl){
     const m = {}; pl.planned.forEach(x => { m[x.p.id] = x; });
     const t = todayKey();
