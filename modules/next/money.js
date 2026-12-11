@@ -115,7 +115,12 @@
     }
     return { stats, brief, alerts, ar, connected, cal30, cal90, floor, unfiled: unfiled(),
       sync: connected ? String(bk.lastSync || '').slice(0, 10) : null,
-      landing: safe(() => window.bankLandingNow ? window.bankLandingNow() : null, null), so: signedOutNow() };
+      landing: safe(() => window.bankLandingNow ? window.bankLandingNow() : null, null), so: signedOutNow(),
+      // Build 787: Stripe's own account status. With none "active" the sync
+      // skips them all and answers "up to date", so the step is to reconnect.
+      accts: safe(() => { const a = ((window.STATE || {}).finBank || {}).accounts || []; const l = a.filter(x => x && x.status !== 'disconnected'); return { linked: l.length, live: l.filter(x => x.status === 'active').length }; }, { linked: 0, live: 0 }),
+      dataDay: safe(() => window.bankDataDay ? window.bankDataDay((window.STATE || {}).finBank || {}, (window.STATE || {}).finTxns || []) : '', ''),
+      syncedToday: safe(() => { const ls = ((window.STATE || {}).finBank || {}).lastSync; return !!(ls && window.bankPacificDay && window.bankPacificDay(ls) === window.bankPacificDay()); }, false) };
   }
   const daysAgo = (iso) => { const d = new Date(String(iso).slice(0, 10) + 'T00:00:00'); return isNaN(d) ? null : Math.round((Date.now() - d) / 86400000); };
   const niceDate = (iso) => safe(() => veniaDate(iso), String(iso || ''));
@@ -130,7 +135,11 @@
     if (L && L.action === 'signin') out.push({ k: 'signin', text: 'Changes here aren’t saving: this window is signed out', sub: 'Bank updates and anything you sort stay on this device until you sign in.', label: 'Sign in', run: () => { if (has('bankLandingAct')) bankLandingAct('signin'); } });
     else if (L && L.tone === 'red' && !L.action) out.push({ k: 'unsaved', text: 'Bank data on this device hasn’t saved yet', sub: 'It tries again on its own. Cash shows why.', label: 'See why', run: () => show('cmd-bank') });
     const n = c.sync ? daysAgo(c.sync) : null;
-    if ((L && L.action === 'sync') || (n != null && n > 2)) {
+    const ac = c.accts || { linked: 0, live: 0 };
+    if (c.connected && ac.linked && !ac.live) {
+      out.push({ k: 'reconnect', text: 'Reconnect your bank', sub: 'Your bank stopped sending new transactions' + (c.dataDay ? ' after ' + niceDate(c.dataDay) : '') + ', so the figures below stop there. Sync now can’t bring more in. Reconnecting is read only.', label: 'Reconnect',
+        run: () => { if (has('bankConnect')) bankConnect(); } });
+    } else if ((L && L.action === 'sync' && (L.tone === 'red' || !c.syncedToday)) || (n != null && n > 2)) {
       out.push({ k: 'sync', text: n != null && n > 0 ? 'Bank data is ' + n + ' day' + (n === 1 ? '' : 's') + ' old' : 'Bank data is behind',
         sub: (c.sync ? 'Last synced ' + niceDate(c.sync) + '. ' : '') + 'The figures below may be out of date.', label: 'Sync now',
         run: () => { if (has('bankLandingAct')) bankLandingAct('sync'); else if (has('bankSyncTxns')) bankSyncTxns(); } });
