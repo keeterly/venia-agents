@@ -619,7 +619,9 @@
     if (head) head.innerHTML = '<div class="vn-dp-tools" data-tp-tools></div>';
     lend('tp', pane);
     selectFor('tp-style-select', s.id);
-    try { if (typeof TP_MODE !== 'undefined' && TP_MODE === 'board') call('setTpMode', 'work'); } catch(e){}
+    // Build 764: the tab opens on the working checklist (not a preview left
+    // open earlier, nor the board).
+    try { if (typeof TP_MODE !== 'undefined' && TP_MODE !== 'work') call('setTpMode', 'work'); } catch(e){}
     call('renderTechPack', s.id);
     // Build 759: the checklist card (techpack.js) when it is loaded.
     if (VN.techpack) VN.techpack.paint(head, pane, s); else paintTpTools(head);
@@ -655,11 +657,60 @@
   /* Fit: sample rounds and fit notes (the panel's own section, above) and the
      measurement sheet the panel's "POM" button opens (dpViewPom). */
   function showPom(s, pane, head){
-    if (head) head.innerHTML = '<div class="vn-dp-h">Measurements</div>';
+    if (head) head.innerHTML = '<div class="vn-fit-x"></div><div class="vn-dp-h">Measurements</div>';
+    fitExtras(s);
     lend('pom', pane);
     selectFor('pom-style-select', s.id);
     call('pomSelectStyle', s.id);
   }
+  /* Build 764: one place for fit. Under the sample rounds and their fit notes
+     (the panel's own section, above): file a fit note for this style, then
+     its fit photos (moved here from Flats), then the measurements. Every
+     button calls the classic handler (fnAddFor, tpUploadFitPhoto,
+     tpRemoveFitPhoto) on the person's tap. */
+  const FIT_ROUNDS = () => { let a = null; try { a = SAMPLE_STAGES; } catch(e){} return (Array.isArray(a) ? a : ['Proto','SMS1','SMS2','PP','TOP','Approved']).filter(r => r !== 'Approved'); };
+  function fitExtrasHtml(s){
+    const rounds = FIT_ROUNDS(), cur = rounds.indexOf(s.sample) >= 0 ? s.sample : '';
+    const ph = s.fitPhotos || [];
+    return '<div class="vn-dp-h">File a fit note</div>'
+      + '<div class="vn-fit-form">'
+      + '<select data-f="round" aria-label="Round"><option value="">Round</option>' + rounds.map(r => '<option value="' + esc(r) + '"' + (r === cur ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select>'
+      + '<input data-f="size" placeholder="Size" aria-label="Size" value="' + esc(s.baseSize || '') + '">'
+      + '<input data-f="issue" class="vn-fit-wide" placeholder="What is off, e.g. waist tight, sleeve 2 cm long" aria-label="Fit issue">'
+      + '<input data-f="note" class="vn-fit-wide" placeholder="Pattern note (optional)" aria-label="Pattern note">'
+      + '<button type="button" class="vn-tp-b" data-fit="file">File note</button></div>'
+      + '<div class="vn-dp-h vn-fit-ph-h"><span>Fit photos' + (ph.length ? ' <small>' + ph.length + '</small>' : '') + '</span><button type="button" class="vn-tp-b" data-fit="up">Upload photo</button></div>'
+      + (ph.length ? '<div class="vn-fit-ph">' + ph.map((p, i) => '<figure><a href="' + esc(p.url) + '" target="_blank" rel="noopener"><img src="' + esc(p.url) + '" alt="' + esc(p.label || 'Fit photo') + '" loading="lazy"></a>'
+          + '<figcaption>' + esc(p.round || p.label || '') + '</figcaption><button type="button" data-fit="del" data-i="' + i + '" aria-label="Remove this photo">Remove</button></figure>').join('') + '</div>'
+        : '<div class="vn-fit-none">No fit photos yet. Add sample shots from each fitting.</div>');
+  }
+  function fitExtras(s){
+    const p = P(); if (!p || !s) return;
+    const x = $('.vn-dp-pane .vn-fit-x', p); if (!x) return;
+    const sig = s.id + '|' + JSON.stringify((s.fitPhotos || []).map(f => [f.url, f.round, f.label])) + '|' + (s.sample || '') + '|' + (s.baseSize || '');
+    if (x.__sig === sig) return;
+    // Keep what is being typed in the note form across a redraw.
+    const keep = {}; $$('[data-f]', x).forEach(el => { keep[el.dataset.f] = el.value; });
+    const same = x.__sid === s.id;
+    x.__sig = sig; x.__sid = s.id;
+    x.innerHTML = fitExtrasHtml(s);
+    if (same) $$('[data-f]', x).forEach(el => { if (keep[el.dataset.f] != null) el.value = keep[el.dataset.f]; });
+    if (!x.__wired) {
+      x.__wired = true;
+      x.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-fit]'); if (!b) return;
+        const sid = x.__sid; if (!sid) return;
+        if (b.dataset.fit === 'up') { call('tpUploadFitPhoto', sid); return; }
+        if (b.dataset.fit === 'del') { call('tpRemoveFitPhoto', sid, +b.dataset.i); x.__sig = ''; setTimeout(() => fitExtras(styleById(sid)), 60); return; }
+        if (b.dataset.fit === 'file') {
+          const v = k => { const el = $('[data-f="' + k + '"]', x); return el ? el.value : ''; };
+          const ok = call('fnAddFor', sid, v('round'), v('size'), v('issue'), v('note'));
+          if (ok) ['issue', 'note'].forEach(k => { const el = $('[data-f="' + k + '"]', x); if (el) el.value = ''; });
+        }
+      });
+    }
+  }
+
   /* Cost: the panel's Costing section (prices, the one margin) and the cost
      sheet its "Cost sheet" link opens (csOpenFor -> editCostSheet). */
   function showCost(s, pane, head){
@@ -761,6 +812,7 @@
     if (p.dataset.vnTab !== dp.tab) p.dataset.vnTab = dp.tab;
     // Same style redrawn (an edit, a price, a sync): refresh the overview.
     if (dp.tab === 'overview') placeSummary(styleById(sid));
+    else if (dp.tab === 'fit') fitExtras(styleById(sid));
   }
 
   /* Closing the panel hands the lent containers back at once, before any page
@@ -795,6 +847,9 @@
     pageMo = new MutationObserver(() => VN.schedule());
     els.forEach(el => pageMo.observe(el, { childList: true }));
   }
+  /* Build 764: the spec sheet's own buttons open these tabs (techpack.js). */
+  VN.product = Object.assign(VN.product || {}, { setTab: t => { if (P() && P().classList.contains('open')) setTab(t); } });
+
   function boot(){
     if (!H.classList.contains('vn-on')) { setTimeout(boot, 200); return; }
     wrapClose(); watchPanel(); watchPages();

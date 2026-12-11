@@ -35,8 +35,29 @@
     { k: 'design',  n: 'Design',          secs: [['ov', 'Overview', 'Name, fabric, sizes, factory'], ['sk', 'Flats and callouts', 'Front and back sketches']] },
     { k: 'make',    n: 'Make',            secs: [['con', 'Construction', 'Seams, sewing operations, dye'], ['care', 'Care label and origin', 'Fibre, origin, care symbols']] },
     { k: 'fit',     n: 'Fit and pattern', secs: [['pom', 'Measurements', 'Base size and grading'], ['pat', 'Pattern card', 'Pieces, yield, pattern file']] },
-    { k: 'factory', n: 'Factory',         secs: [['bom', 'Materials list', 'Fabric, trims, how much each uses'], ['cost', 'Sign-offs and sending', 'Approvals, notes, revisions']] }
+    { k: 'factory', n: 'Factory',         secs: [['bom', 'Materials list', 'Fabric, trims, how much each uses'], ['cost', 'Send to factory', 'Sign-offs, notes, revisions']] }
   ];
+  /* Build 764: every "Next" follows the steps as they read on screen. */
+  const SEC_ORDER = []; STEPS.forEach(st => st.secs.forEach(x => SEC_ORDER.push(x[0])));
+  const secIdx = k => { const i = SEC_ORDER.indexOf(k); return i < 0 ? 99 : i; };
+  const byStep = list => list.slice().sort((a, b) => secIdx(a.sec) - secIdx(b.sec));
+  /* The next section with something missing, after `from` (wrapping round). */
+  function nextMissing(miss, from){
+    const m = byStep(miss);
+    if (!from) return m[0] || null;
+    const fi = secIdx(from);
+    return m.find(i => secIdx(i.sec) > fi) || m.find(i => i.sec !== from) || null;
+  }
+  /* What the factory has: "Not sent", "Sent Dec 10", "2 changes since". */
+  function sendState(s){
+    let last = null, pend = [];
+    try { last = window.tpIssueLast(s); } catch(e){}
+    if (!last) return { t: 'Not sent', warn: true };
+    try { pend = window.tpIssuePending(s) || []; } catch(e){}
+    if (pend.length) return { t: pend.length + ' change' + (pend.length > 1 ? 's' : '') + ' since Rev ' + last.rev, warn: true };
+    let when = ''; try { when = window.veniaDate(last.at); } catch(e){ when = String(last.at || '').slice(0, 10); }
+    return { t: 'Rev ' + last.rev + ' sent ' + when, warn: false };
+  }
   /* Build 761: the classic check names, in plain words (display only; the
      checks themselves are the classic tpReadiness). */
   const LBL = { 'Fabric on the BOM': 'Fabric on the materials list', 'Fabric yield per garment': 'Fabric used per item', 'Fiber content + origin': 'Fibre content and origin' };
@@ -87,25 +108,30 @@
     // On the page the filter row has the one "…"; in the panel the card has it.
     const dots = onPage() ? '' : '<button type="button" class="vn-dots vn-tp-dots" aria-label="More spec sheet actions" aria-haspopup="menu" data-a="more">…</button>';
     if (mode === 'print') {
+      const inner = !!window.__vnTpInternal;
       return '<div class="vn-tp-card vn-tp-print">'
-        + '<div class="vn-tp-top"><div>' + EYE + '<div class="vn-tp-h">Factory copy</div><div class="vn-tp-sub">What the factory sees. Costs, prices and internal notes are left out. ' + esc(revLine(s)) + '.</div></div></div>'
+        + '<div class="vn-tp-top"><div>' + EYE + '<div class="vn-tp-h">' + (inner ? 'Internal copy' : 'Factory copy') + '</div><div class="vn-tp-sub">'
+        + (inner ? 'With target cost, landed cost and material costs. Keep this one in house. ' : 'What the factory sees. Costs and prices are left out. ')
+        + esc(revLine(s)) + '.</div></div></div>'
         + '<div class="vn-tp-acts">' + (btn('tp-print-btn') ? '<button type="button" class="vn-pri" data-a="pdf">Download PDF</button>' : '')
+        + '<button type="button" class="vn-tp-b" data-a="costs">' + (inner ? 'Factory copy' : 'Show costs') + '</button>'
         + (btn('tp-share-btn') ? '<button type="button" class="vn-tp-b" data-a="share">Share link</button>' : '')
         + (onPage() ? '' : '<button type="button" class="vn-tp-b" data-a="work">Back to editing</button>')
         + dots + '</div></div>';
     }
     if (V.focus && V.focus !== 'all') {
       const mine = items.filter(i => i.sec === V.focus), left = mine.filter(i => !i.ok);
-      const nx = miss.find(i => i.sec !== V.focus);
+      const nx = nextMissing(miss, V.focus);
       return '<div class="vn-tp-card vn-tp-focus">'
         + '<div class="vn-tp-fbar"><button type="button" class="vn-tp-back" data-a="list">‹ Checklist</button>'
         + '<div class="vn-tp-ft"><b>' + esc(SEC_NAME[V.focus] || 'Section') + '</b><small>' + esc(!mine.length ? 'Optional for the factory' : left.length ? 'Still needs: ' + left.map(i => i.label.toLowerCase()).join(', ') : 'Done') + '</small></div>'
         + (nx ? '<button type="button" class="vn-tp-b" data-a="go" data-sec="' + esc(nx.sec) + '">Next: ' + esc(SEC_NAME[nx.sec] || nx.label) + '</button>' : '<button type="button" class="vn-tp-b" data-a="list">Done</button>')
+        + '<button type="button" class="vn-dots vn-tp-dots vn-tp-fdots" aria-label="Preview, PDF and more" aria-haspopup="menu" data-a="more">…</button>'
         + '</div></div>';
     }
     const pctW = total ? Math.round(ok / total * 100) : 0;
     const head = miss.length ? ok + ' of ' + total + ' ready for a factory' : 'Ready for a factory';
-    const first = miss[0];
+    const first = nextMissing(miss, '');
     const pri = first
       ? '<button type="button" class="vn-pri" data-a="go" data-sec="' + esc(first.sec) + '">Next: ' + esc(first.label) + '</button>'
       : (issueBtn() ? '<button type="button" class="vn-pri" data-a="issue">Send to factory</button>' : '');
@@ -128,7 +154,9 @@
         + '<span>' + esc(st.n) + '</span><em>' + (its.length ? (left ? left + ' to do' : 'Done') : '') + '</em></div><div class="vn-list">';
       st.secs.forEach(x => {
         const sec = x[0], m = items.filter(y => y.sec === sec), l = m.filter(y => !y.ok);
-        const state = !m.length ? '<span class="vn-tp-opt">Optional</span>' : l.length ? '<span class="vn-tp-todo">' + l.length + ' to do</span>' : '<span class="vn-tp-ok">✓</span>';
+        const snd = sec === 'cost' ? sendState(s) : null;
+        const state = snd ? '<span class="' + (snd.warn ? 'vn-tp-todo' : 'vn-tp-ok vn-tp-sent') + '">' + esc(snd.t) + '</span>'
+          : !m.length ? '<span class="vn-tp-opt">Optional</span>' : l.length ? '<span class="vn-tp-todo">' + l.length + ' to do</span>' : '<span class="vn-tp-ok">✓</span>';
         const sub = l.length ? 'Needs ' + l.map(y => y.label.toLowerCase()).join(', ') : x[2];
         h += '<button type="button" class="vn-row vn-tp-row" data-a="go" data-sec="' + sec + '"><span class="vn-tp-rn"><b>' + esc(x[1]) + '</b><small' + (l.length ? ' class="warn"' : '') + '>' + esc(sub) + '</small></span><span class="vn-rt">' + state + '</span><i aria-hidden="true">›</i></button>';
       });
@@ -180,17 +208,18 @@
     }
     if (a === 'list') { V.focus = ''; mark(); repaint(); toTop(); return; }
     if (a === 'all') { V.focus = 'all'; mark(); repaint(); return; }
-    if (a === 'preview') { const b = btn('tp-mode-print'); if (b) b.click(); V.focus = ''; mark(); setTimeout(repaint, 60); toTop(); return; }
+    if (a === 'preview') { window.__vnTpInternal = false; const b = btn('tp-mode-print'); if (b) b.click(); V.focus = ''; mark(); setTimeout(() => { repaint(); fitDoc(); }, 60); toTop(); return; }
     if (a === 'work') { const b = btn('tp-mode-work'); if (b) b.click(); V.focus = ''; mark(); setTimeout(repaint, 60); return; }
     if (a === 'pdf') {
-      if (tpMode() !== 'print') { const b = btn('tp-mode-print'); if (b) b.click(); mark(); setTimeout(repaint, 60); }
+      if (tpMode() !== 'print') { window.__vnTpInternal = false; V.focus = ''; const b = btn('tp-mode-print'); if (b) b.click(); mark(); setTimeout(repaint, 60); }
       setTimeout(() => { const p = btn('tp-print-btn'); if (p) p.click(); }, 250);
       return;
     }
     if (a === 'share') { const b = btn('tp-share-btn'); if (b) b.click(); return; }
     if (a === 'import') { const b = btn('tp-import-btn'); if (b) b.click(); return; }
     if (a === 'save') { const b = btn('tp-save-btn'); if (b) b.click(); return; }
-    if (a === 'issue') { const b = issueBtn(); if (b) b.click(); setTimeout(repaint, 300); return; }
+    if (a === 'issue') { openSend(s); return; }
+    if (a === 'costs') { window.__vnTpInternal = !window.__vnTpInternal; call('renderTechPack', s.id); setTimeout(() => { repaint(); fitDoc(); }, 30); return; }
     if (a === 'board') {
       // The tech pack page's Board: close the panel (which hands the pack back)
       // and tap the rail's Tech packs, then the page's own Board pill.
@@ -229,7 +258,86 @@
     mark();
     const h = none ? emptyHtml() : cardHtml(s);
     if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
+    fitDoc();
   }
+
+  /* Build 764: on a narrow screen the factory copy (a 760px-wide document)
+     is scaled to the width it has, so nothing is cut off; print is never
+     scaled (the variable is read under @media screen only). */
+  function fitDoc(){
+    const d = document.getElementById('tp-doc'); if (!d) return;
+    const wrap = d.parentElement; if (!wrap) return;
+    const w = wrap.clientWidth;
+    const z = (tpMode() === 'print' && w > 0 && w < 760) ? (Math.floor(w / 760 * 1000) / 1000) : 1;
+    const want = z === 1 ? '' : String(z);
+    if (wrap.style.getPropertyValue('--vn-tpz') !== want) { if (want) wrap.style.setProperty('--vn-tpz', want); else wrap.style.removeProperty('--vn-tpz'); }
+  }
+  let rz = 0;
+  window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(fitDoc, 150); });
+
+  /* ── Build 764: Send to factory, as a sheet ──────────────────────────────
+     What is still missing, what changed since the factory's copy, and a note.
+     Send calls the classic tpIssue with the note, so the issue (the frozen
+     copy, the rev, the log line) is exactly the classic one, minus the
+     browser prompt. Nothing is emailed. */
+  function openSend(s){
+    if (!s) return;
+    let last = null, changes = [], r = { items: [] };
+    try { last = window.tpIssueLast(s); } catch(e){}
+    try { changes = window.tpIssueDiff(last, window.tpIssueSnapshot(s)) || []; } catch(e){ changes = []; }
+    r = readiness(s);
+    const miss = byStep((r.items || []).filter(i => !i.ok));
+    const nextRev = last ? (Math.max(last.rev || 1, s.rev || 1) + 1) : (s.rev || 1);
+    const same = !!last && !changes.length;
+    let h = '<div class="vn-tp-send">';
+    if (same) {
+      h += '<p class="vn-tp-send-p">Nothing has changed since Rev ' + esc(last.rev) + ' was sent. The factory already has this copy.</p>';
+    } else {
+      if (miss.length) {
+        h += '<div class="vn-sec">Still missing (' + miss.length + ')</div><div class="vn-list">'
+          + miss.map(i => '<button type="button" class="vn-row vn-tp-row" data-go="' + esc(i.sec) + '"><span class="vn-tp-rn"><b>' + esc(i.label) + '</b><small>' + esc(SEC_NAME[i.sec] || '') + '</small></span><i aria-hidden="true">›</i></button>').join('')
+          + '</div><p class="vn-tp-send-note">You can still send it. The factory will see these as blank.</p>';
+      }
+      h += '<div class="vn-sec">' + (last ? 'Rev ' + nextRev + ': what changed since Rev ' + esc(last.rev) + ' (' + changes.length + ')' : 'Rev ' + nextRev + ', the first copy for the factory') + '</div>';
+      if (last) h += '<ul class="vn-tp-chg">' + changes.slice(0, 40).map(c => '<li>' + esc(c) + '</li>').join('') + (changes.length > 40 ? '<li>and ' + (changes.length - 40) + ' more</li>' : '') + '</ul>';
+      else h += '<p class="vn-tp-send-p">From now on the factory link shows this copy, until you send the next one.</p>';
+      h += '<label class="vn-sec" for="vn-tp-send-note">Note for the factory (optional)</label>'
+        + '<textarea id="vn-tp-send-note" class="vn-tp-send-ta" rows="3" placeholder="e.g. Shortened the body by 1/2 inch after the SMS fitting"></textarea>'
+        + '<p class="vn-tp-send-note">Nothing is emailed. You hand over the PDF or the link yourself.</p>';
+    }
+    h += '</div>';
+    const body = VN.sheet('Send to factory', h, same ? {} : { action: { label: 'Send Rev ' + nextRev, run: () => {
+      const ta = document.getElementById('vn-tp-send-note');
+      const note = ta ? String(ta.value || '') : '';
+      VN.closeSheet();
+      call('tpIssue', s.id, note);
+      setTimeout(() => { repaint(); fitDoc(); VN.schedule(); }, 120);
+    } } });
+    if (body) body.addEventListener('click', ev => {
+      const g = ev.target.closest('[data-go]'); if (!g) return;
+      VN.closeSheet(); act('go', g.dataset.go);
+    });
+  }
+
+  /* Build 764: inside the style panel, "+ Add POM", "Manage POM", "+ Add BOM"
+     and "Manage BOM" open the panel's own Fit or Materials tab instead of
+     closing the style; the pack's "Send to factory" opens the sheet above.
+     A capture listener runs before the button's own handler and only in the
+     new design; anywhere else the classic handler runs as before. */
+  document.addEventListener('click', ev => {
+    if (!document.documentElement.classList.contains('vn-on')) return;
+    const b = ev.target.closest && ev.target.closest('#techpack-content button[onclick]'); if (!b) return;
+    const oc = b.getAttribute('onclick') || '';
+    let run = null;
+    if (/^\s*tpIssue\(/.test(oc)) { const s = styleById(V.sid) || styleById(tpStyleId()); if (s) run = () => openSend(s); }
+    else if (b.closest('#dpanel') && VN.product && VN.product.setTab) {
+      if (/goTo\('pom'/.test(oc)) run = () => VN.product.setTab('fit');
+      else if (/goTo\('bom'/.test(oc)) run = () => VN.product.setTab('materials');
+    }
+    if (!run) return;
+    ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
+    run();
+  }, true);
 
   /* The classic pack redraws itself after most edits; follow it. A field
      edit saves without a redraw; re-read readiness after it. */
@@ -249,7 +357,8 @@
      tab's own slot above the lent #techpack-content, box = the pane holding both. */
   function paint(head, box, s){
     if (!head || !box || !s) return;
-    if (V.sid !== s.id) { V.sid = s.id; V.focus = ''; }
+    // Build 764: the tab always opens on the checklist.
+    V.sid = s.id; V.focus = '';
     C.kind = 'panel'; C.host = head; C.pane = box;
     head.innerHTML = '';
     repaint();
@@ -302,5 +411,5 @@
     const mode = tpMode();
     $$('[data-m]', tools).forEach(b => { const on = b.dataset.m === mode; if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); } });
   }
-  VN.techpack = { paint, repaint, page };
+  VN.techpack = { paint, repaint, page, openSend };
 })();
