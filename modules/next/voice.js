@@ -8,8 +8,10 @@
    - Press opens on Pulls with the list first: Out · Returned · All drives the
      classic filter pills; the stat strip, garment-tag bar, stories pointer and
      press kit block move into "…" and one quiet line under the list.
-   - Social: Grid · Calendar · Assets are the app's own Feed / Calendar /
-     Assets views (Create, Launch, Writer in "…").
+   - Social: Grid · Calendar · Photos · Campaigns are the app's own Feed /
+     Calendar / Assets / Create views (Launch, Writer, Settings in "…").
+     Build 781: one "Next step" and a short list of what goes out next, each
+     post saying what it still needs (photo, caption, date).
    - Brand: Voice is home, with one health line in place of the explainer box;
      the word lists, phrases and boilerplate fold into rows that open in place. */
 (function(){
@@ -58,7 +60,7 @@
     new MutationObserver(list => {
       if (!sc.classList.contains('vn-active')) return;
       for (const r of list) {
-        if (r.target.closest && r.target.closest('.vn-pr-pane, .vn-br-row')) continue;
+        if (r.target.closest && r.target.closest('.vn-pr-pane, .vn-br-row, .vn-mk-pane')) continue;
         const nodes = [...r.addedNodes, ...r.removedNodes];
         if (!nodes.length || nodes.every(ours)) continue;
         if (!t) t = setTimeout(() => { t = 0; VN.schedule(); }, 60);
@@ -553,6 +555,263 @@
     if (section('mk') !== 'social') { VN.clickNav('mk', "'social'"); setTimeout(tap, 120); } else tap();
   }
   const socIs = (v) => () => section('mk') === 'social' && socView($('#cp-screen-mk')) === v;
+  /* ── Build 781: what goes out next, and what it still needs ─────────────
+     Read only. Each post's date, caption and photo come from the classic
+     readers (socWhen, socVariant, socThumb) over STATE.mkPosts; nothing is
+     written and no Instagram call is made. Every button opens the classic
+     sheet it stands for (socOpenPost, socReplaceOpen, socDraftsOpen,
+     socNewPost, socImportOpen), on a tap only. */
+  const pad2 = (n) => (n < 10 ? '0' : '') + n;
+  const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+  const dayNo = (k) => { const t = Date.parse(k + 'T12:00:00Z'); return isNaN(t) ? null : Math.round(t / 864e5); };
+  const daysTo = (k) => { const a = dayNo(k), b = dayNo(todayKey()); return a == null || b == null ? null : a - b; };
+  const socDay = (k) => { const x = new Date(k + 'T12:00:00'); return isNaN(x) ? '' : x.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); };
+  const socShort = (k) => { const x = new Date(k + 'T12:00:00'); return isNaN(x) ? '' : x.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+  const relDay = (k) => { const n = daysTo(k); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n <= 14 ? 'in ' + n + ' days' : n < -1 ? n * -1 + ' days ago' : ''; };
+  const KIND = { single: 'Single image', carousel: 'Carousel', reel: 'Reel', story: 'Story', document: 'Document' };
+  const PLAT = { instagram: 'Instagram', tiktok: 'TikTok', linkedin: 'LinkedIn', facebook: 'Facebook', pinterest: 'Pinterest', youtube: 'YouTube', threads: 'Threads' };
+  const socPosts = () => safe(() => (STATE.mkPosts || []).filter(Boolean), []);
+  const socCampId = () => safe(() => SOC.campaign || '', '');   // the classic campaign filter (view state)
+  const whenOf = (p) => String(safe(() => socWhen(p), '') || '');
+  const capOf = (p) => String(safe(() => (socVariant(p) || {}).caption, '') || '').trim();
+  const picOf = (p) => String(safe(() => socThumb(p), '') || '');
+  const platOf = (p) => String(safe(() => socPlatform(p), 'instagram') || 'instagram');
+  const postName = (p) => String((p && p.title) || 'Untitled post');
+  function needs(p){
+    const out = [];
+    if (!picOf(p)) out.push({ k: 'photo', w: 'a photo' });
+    if (!capOf(p) && p.kind !== 'story') out.push({ k: 'caption', w: 'a caption' });
+    if (!whenOf(p)) out.push({ k: 'date', w: 'a date' });
+    (p.blockingIssues || []).filter(b => b && !/^No asset/i.test(String(b))).forEach(b => out.push({ k: 'issue', w: String(b) }));
+    return out;
+  }
+  const andList = (a) => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+  function needsLine(n){
+    const w = n.filter(x => x.k !== 'issue').map(x => x.w), iss = n.filter(x => x.k === 'issue').map(x => x.w);
+    return [w.length ? 'Needs ' + andList(w) : '', iss.join('. ')].filter(Boolean).join('. ');
+  }
+  function socPlan(){
+    const camp = socCampId();
+    const all = socPosts().filter(p => !camp || p.campaignId === camp);
+    const open = all.filter(p => p.status !== 'archived' && p.status !== 'published');
+    const planned = open.filter(p => typeof p.sequenceOrder === 'number' || whenOf(p));
+    const loose = open.filter(p => planned.indexOf(p) < 0);           // drafts and ideas with no date
+    const byDay = {};
+    socPosts().filter(p => p.status !== 'archived' && p.status !== 'published').forEach(p => { const d = whenOf(p); if (d && (typeof p.sequenceOrder === 'number' || d)) (byDay[d] = byDay[d] || []).push(p.id); });
+    const t = todayKey();
+    const key = (p) => whenOf(p) || ('9999-' + String(1e6 + (typeof p.sequenceOrder === 'number' ? p.sequenceOrder : 0)));
+    const items = planned.slice().sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0).map(p => {
+      const d = whenOf(p);
+      return { p, d, late: !!d && d < t, clash: d && (byDay[d] || []).length > 1 ? byDay[d].length : 0, n: needs(p) };
+    });
+    const camps = safe(() => (STATE.mkCampaigns || []).filter(Boolean), []);
+    const cn = camp ? ((camps.find(c => c.id === camp) || {}).name || '') : '';
+    return { all, planned: items, loose, posted: all.filter(p => p.status === 'published').length, camp: cn };
+  }
+  const trouble = (x) => x.late || x.n.length > 0 || x.clash > 0;
+  const openCap = (id) => { socOpenPost(id); setTimeout(() => { const t = document.getElementById('soc-p-cap'); if (t) try { t.focus(); } catch(e){} }, 80); };
+  let mkNx = null;
+  function nextPost(pl){
+    const late = pl.planned.find(x => x.late);
+    if (late) return { text: 'Post or move ' + postName(late.p), sub: 'It was planned for ' + socDay(late.d) + ' and is not marked as posted yet.', label: 'Open', run: () => socOpenPost(late.p.id), late: true };
+    const gap = pl.planned.find(trouble);
+    if (gap) {
+      const id = gap.p.id, nm = postName(gap.p), f = gap.n[0];
+      const when = gap.d ? 'Goes out ' + socDay(gap.d) + (relDay(gap.d) ? ', ' + relDay(gap.d) : '') : 'No date yet';
+      const rest = gap.n.slice(1).filter(x => x.k !== 'issue').map(x => x.w);
+      const sub = when + (rest.length ? '. Also needs ' + andList(rest) : '') + '.';
+      if (f && f.k === 'photo') return { text: 'Add a photo to ' + nm, sub, label: 'Add photo', run: () => socReplaceOpen(id) };
+      if (f && f.k === 'caption') return { text: 'Write the caption for ' + nm, sub, label: 'Write caption', run: () => openCap(id) };
+      if (f && f.k === 'date') return { text: 'Pick a date for ' + nm, sub: 'It holds a place on the grid but has no day yet.', label: 'Open', run: () => socOpenPost(id) };
+      if (f && f.k === 'issue') return { text: 'Check ' + nm + ' before it goes out', sub: f.w, label: 'Open', run: () => socOpenPost(id) };
+      return { text: plural(gap.clash, 'post') + ' on ' + socDay(gap.d), sub: 'Move one if you meant one post a day.', label: 'Open', run: () => socOpenPost(id) };
+    }
+    const nx = pl.planned[0];
+    if (nx) return { text: 'Next out: ' + postName(nx.p) + (nx.d ? ', ' + (relDay(nx.d) && daysTo(nx.d) <= 1 ? relDay(nx.d) : socDay(nx.d)) : ''), sub: 'Every planned post has a photo, a caption and a date.' };
+    if (pl.loose.length) return { text: 'Give a draft a date', sub: plural(pl.loose.length, 'draft') + ' waiting with no date. A date puts it on the grid.', label: 'See drafts', run: () => socDraftsOpen() };
+    return null;
+  }
+  function socHead(pl){
+    const n = pl.planned.length;
+    const last = pl.planned.map(x => x.d).filter(Boolean).sort().pop();
+    const todo = pl.planned.filter(trouble).length;
+    const b = n ? plural(n, 'post') + ' planned' + (last ? ' through ' + socShort(last) : '') : 'Nothing planned yet';
+    const bits = [pl.camp ? 'In ' + pl.camp : '', n ? (todo ? todo + ' still need' + (todo === 1 ? 's' : '') + ' something' : 'All ready to go') : '', pl.posted ? pl.posted + ' posted' : ''].filter(Boolean);
+    return '<div class="vn-pr-head vn-mk-head"><b>' + esc(b) + '</b><span' + (todo ? ' class="vn-mk-todo"' : '') + '>' + esc(bits.join(' · '))
+      + (pl.loose.length ? (bits.length ? ' · ' : '') + '<button type="button" class="vn-pr-link" data-act="drafts">' + esc(plural(pl.loose.length, 'draft') + ' with no date') + '</button>' : '') + '</span></div>';
+  }
+  function postRow(x){
+    const p = x.p, pic = picOf(p);
+    const note = x.late ? 'Was due, not marked as posted' : x.n.length ? needsLine(x.n) + (x.clash ? '. Same day as another post' : '') : x.clash ? 'Same day as another post' : p.status === 'approved' ? 'Ready, approved' : 'Ready';
+    const meta = [KIND[p.kind] || 'Post', PLAT[platOf(p)] || cap(platOf(p))].join(' · ');
+    const rt = x.d ? socDay(x.d) : 'No date', rs = x.d ? relDay(x.d) : '';
+    return '<div class="vn-row vn-mk-row" role="button" tabindex="0" data-id="' + esc(p.id) + '">'
+      + (pic ? '<img class="vn-mk-th" src="' + esc(pic) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' : '<span class="vn-mk-th vn-mk-th-none" aria-hidden="true">No photo</span>')
+      + '<div class="vn-mk-main">' + esc(postName(p)) + '<small class="' + (trouble(x) ? 'vn-mk-need' : 'vn-mk-ok') + '">' + esc(note) + '</small><small>' + esc(meta) + '</small></div>'
+      + '<div class="vn-rt vn-mk-rt' + (x.late ? ' vn-late' : '') + '">' + esc(rt) + (rs ? '<small>' + esc(rs) + '</small>' : '') + '</div></div>';
+  }
+  /* An empty workspace: what Social is for, in three steps. */
+  function socStart(){
+    return '<div class="vn-pr-start vn-mk-start"><b>Plan your posts</b><p>Lay out the next posts as they will look on your grid, see what each one still needs, and keep your photos in one place.</p>'
+      + '<ol class="vn-pr-first">'
+      + '<li><b>Add a post</b><span>A title and a day. The photo and caption can come later.</span></li>'
+      + '<li><b>Bring in photos</b><span>From your product photos or a link to an image.</span></li>'
+      + '<li><b>Check what is missing</b><span>Each post shows whether it still needs a photo, a caption or a date.</span></li>'
+      + '</ol><div class="vn-pr-start-b"><button type="button" class="vn-pri" data-act="new">+ New post</button>'
+      + '<button type="button" class="vn-pr-ghost" data-act="import">Import photos</button></div></div>';
+  }
+  function paneHTML(pl, v){
+    if (!pl.all.length && !pl.camp && !socPosts().length) { mkNx = null; return socStart(); }
+    mkNx = nextPost(pl);
+    let h = (mkNx ? nextPanel(mkNx) : '') + socHead(pl);
+    if (v !== 'feed' || !pl.planned.length) return h;
+    const max = VN.isPhone() ? 3 : 6, rows = pl.planned.slice(0, max);
+    h += '<div class="vn-list vn-mk-list">' + rows.map(postRow).join('') + '</div>';
+    if (pl.planned.length > max) h += '<div class="vn-pr-tools"><button type="button" class="vn-pr-link" data-act="cal">See all ' + pl.planned.length + ' in Calendar</button></div>';
+    return h;
+  }
+  function wireSoc(p){
+    if (p.__vnWired) return; p.__vnWired = true;
+    const act = (ev) => {
+      const a = ev.target.closest('[data-act]');
+      if (a) {
+        const k = a.dataset.act;
+        if (k === 'next') { if (mkNx && mkNx.run) mkNx.run(); }
+        else if (k === 'drafts' && has('socDraftsOpen')) socDraftsOpen();
+        else if (k === 'cal') socTo('calendar');
+        else if (k === 'new' && has('socNewPost')) socNewPost();
+        else if (k === 'import' && has('socImportOpen')) socImportOpen();
+        VN.schedule(); return;
+      }
+      const r = ev.target.closest('.vn-mk-row'); if (r && has('socOpenPost')) socOpenPost(r.dataset.id);
+    };
+    p.addEventListener('click', act);
+    p.addEventListener('keydown', ev => { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList.contains('vn-mk-row')) { ev.preventDefault(); act(ev); } });
+  }
+  function socPane(sc, v){
+    const wrap = $('.ag-content .soc-wrap', sc);
+    let p = wrap && $(':scope > .vn-mk-pane', wrap);
+    if (!wrap || (v !== 'feed' && v !== 'calendar')) { if (p) p.remove(); return null; }
+    const pl = socPlan();
+    const views = $(':scope > .soc-views', wrap);
+    if (!p) { p = document.createElement('div'); p.className = 'vn-mk-pane'; wireSoc(p); }
+    if (views ? p.previousElementSibling !== views : wrap.firstElementChild !== p) { if (views) views.insertAdjacentElement('afterend', p); else wrap.insertBefore(p, wrap.firstChild); }
+    const html = paneHTML(pl, v);
+    if (p.__html !== html) { p.__html = html; p.innerHTML = html; }
+    setCls(p, 'vn-mk-first', !!$(':scope > .vn-mk-start', p));
+    return pl;
+  }
+  /* Grid tiles say what they still need in words ("No photo") in place of
+     the "!" and "⚠" chips; the calendar's rows say it too, and past days
+     step back. Attributes and our own small spans only. */
+  function tileWord(x){
+    if (x.late) return 'Late';
+    const f = x.n[0];
+    if (f && f.k === 'photo') return 'No photo';
+    if (f && f.k === 'caption') return 'No caption';
+    if (f && f.k === 'issue') return 'Check';
+    if (x.clash) return 'Same day';
+    return '';
+  }
+  function socTiles(sc, pl){
+    const m = {}; pl.planned.forEach(x => { m[x.p.id] = x; });
+    $$('.soc-grid .soc-tile[data-plan="1"]', sc).forEach(t => {
+      const x = m[t.dataset.id], w = x ? tileWord(x) : '';
+      if ((t.getAttribute('data-vn-miss') || '') !== w) { if (w) t.setAttribute('data-vn-miss', w); else t.removeAttribute('data-vn-miss'); }
+    });
+  }
+  function socAgenda(sc, pl){
+    const m = {}; pl.planned.forEach(x => { m[x.p.id] = x; });
+    const t = todayKey();
+    $$('.soc-agenda .soc-day', sc).forEach(day => {
+      let key = '';
+      $$('.soc-ag', day).forEach(b => {
+        const id = (/socOpenPost\('([^']+)'\)/.exec(b.getAttribute('onclick') || '') || [])[1];
+        const p = id && socPosts().find(q => q.id === id);
+        if (p && !key) key = whenOf(p);
+        const x = id && m[id];
+        const w = x && trouble(x) ? (x.late ? 'Was due, not marked as posted' : x.n.length ? needsLine(x.n) : 'Same day as another post') : '';
+        let s = $(':scope > .vn-mk-miss', b);
+        if (!w) { if (s) s.remove(); return; }
+        if (!s) { s = document.createElement('span'); s.className = 'vn-mk-miss'; const last = b.lastElementChild; b.insertBefore(s, last); }
+        setTxt(s, w);
+      });
+      setCls(day, 'vn-mk-past', !!key && key < t);
+    });
+  }
+  /* Plain words on the classic parts that stay: the Instagram line, the
+     posted boundary, the campaign page. Text only, and only when it differs. */
+  const IG_WORD = [[/^Could not check Instagram just now:.*$/, 'Can’t reach Instagram right now'], [/^not connected$/, 'Not connected']];
+  const BOUND_WORD = [[/^(\d+) from your calendar( of \d+)? · unverified · not editable$/, '$1 from your calendar$2, not checked with Instagram'], [/^(\d+) from Instagram · not editable$/, '$1 from Instagram']];
+  const CREATE_WORD = [[/^\+ New Campaign$/, '+ New campaign'], [/^Add to the sequence$/, 'Add to the plan'], [/^New Post$/, 'New post'], [/^Import Imagery$/, 'Import photos'], [/^Read My Sequence$/, 'Read my plan'], [/^Propose 12 Posts$/, 'Suggest 12 posts']];
+  const reword = (el, list) => { if (!el || el.children.length) return; const t = el.textContent; let w = t.trim(); list.forEach(r => { w = w.replace(r[0], r[1]); }); if (w !== t.trim()) el.textContent = w; };
+  function socWords(sc, v){
+    const ig = $('.soc-ig', sc);
+    if (ig) {
+      setCls(ig, 'vn-mk-ig', true); setCls(ig, 'vn-mk-igact', ig.classList.contains('soc-ig-act'));
+      $$(':scope > span', ig).forEach(s => { if (!s.children.length) { if (!s.title && /^Could not check/.test(s.textContent)) s.title = s.textContent; reword(s, IG_WORD); } });
+    }
+    reword($('.soc-bound-l', sc), [[/^Published$/, 'Already posted']]);
+    reword($('.soc-bound-s', sc), BOUND_WORD);
+    if (v === 'create') {
+      const c = content(sc);
+      if (c) $$('.ag-sec-title, .ag-sec-head > button, .ag-wf-title', c).forEach(el => reword(el, CREATE_WORD));
+    }
+  }
+  /* ── the post's sheet opens with what it still needs ───────────────── */
+  function socSheets(){
+    const on = document.documentElement.classList.contains('vn-on');
+    const retitle = (id, from, to) => {
+      const el = $('#' + id + ' .modal-title'); if (!el) return;
+      const want = on && txt(el) === from ? to : '';
+      if ((el.getAttribute('data-vn-t') || '') !== want) { if (want) el.setAttribute('data-vn-t', want); else el.removeAttribute('data-vn-t'); }
+    };
+    retitle('soc-new-modal', 'New Post', 'New post');
+    retitle('soc-drafts-modal', 'Unscheduled', 'Drafts with no date');
+    retitle('soc-repl-modal', 'Replace Photo', 'Choose a photo');
+    const m = document.getElementById('soc-post-modal'); if (!m) return;
+    const body = $('.modal-body', m); if (!body) return;
+    const old = $(':scope > .vn-mk-sheetnext', body);
+    const id = (/socSavePost\('([^']+)'\)/.exec(body.innerHTML) || [])[1];
+    const p = on && id ? socPosts().find(q => q.id === id) : null;
+    if (!p) { if (old) old.remove(); return; }
+    const x = socPlan().planned.find(q => q.p.id === id) || { p, d: whenOf(p), late: false, clash: 0, n: needs(p) };
+    const f = x.n[0], when = x.d ? socDay(x.d) + (relDay(x.d) ? ', ' + relDay(x.d) : '') : '';
+    const rest = x.n.slice(1).filter(q => q.k !== 'issue').map(q => q.w);
+    const also = rest.length ? 'Also needs ' + andList(rest) + '.' : '';
+    let st;
+    if (f && f.k === 'photo') st = { text: 'This post needs a photo', sub: [when ? 'Goes out ' + when + '.' : '', also].filter(Boolean).join(' '), label: 'Add photo', act: 'photo' };
+    else if (f && f.k === 'caption') st = { text: 'This post needs a caption', sub: [when ? 'Goes out ' + when + '.' : '', also].filter(Boolean).join(' '), label: 'Write caption', act: 'cap' };
+    else if (f && f.k === 'date') st = { text: 'This post has no date', sub: 'Pick a day under Scheduled for, then Save.', label: 'Pick a date', act: 'date' };
+    else if (f && f.k === 'issue') st = { text: 'Check before it goes out', sub: f.w };
+    else if (x.late) st = { text: 'This was planned for ' + socDay(x.d), sub: 'Post it, or pick a new day and Save.', label: 'Pick a date', act: 'date', late: true };
+    else if (x.clash) st = { text: 'Another post is planned for ' + socDay(x.d), sub: 'Pick another day if you meant one post a day.', label: 'Pick a date', act: 'date' };
+    else st = { text: 'Ready for ' + when, sub: 'It has a photo, a caption and a date.' };
+    // the classic "Blocked: No asset assigned" box says the same thing
+    const box = $$(':scope > .soc-empty', body).find(b => /^Blocked/.test(txt(b)));
+    if (box) setCls(box, 'vn-mk-off', (p.blockingIssues || []).every(b => /^No asset/i.test(String(b))));
+    const rb = $$('button', body).find(b => /^socReplaceOpen\(/.test(b.getAttribute('onclick') || ''));
+    if (rb && !rb.children.length) { const w = picOf(p) ? 'Change photo' : 'Add photo'; if (rb.textContent !== w) rb.textContent = w; }
+    const sig = id + '|' + JSON.stringify(st);
+    if (old && old.__sig === sig && old === body.firstElementChild) return;
+    if (old) old.remove();
+    const el = document.createElement('div');
+    el.innerHTML = nextPanel({ text: st.text, sub: st.sub, label: st.label, run: st.act ? 1 : 0, late: st.late }, 'vn-mk-sheetnext');
+    const panel = el.firstElementChild; panel.__sig = sig;
+    panel.addEventListener('click', ev => {
+      if (!ev.target.closest('[data-act="next"]')) return;
+      if (st.act === 'photo') { const b = $$('#soc-post-modal button').find(q => /^socReplaceOpen\(/.test(q.getAttribute('onclick') || '')); if (b) b.click(); }
+      else { const f2 = document.getElementById(st.act === 'cap' ? 'soc-p-cap' : 'soc-p-date'); if (f2) { f2.scrollIntoView({ block: 'center', behavior: 'smooth' }); try { f2.focus({ preventScroll: true }); } catch(e){} } }
+    });
+    body.insertBefore(panel, body.firstChild);
+  }
+  (function watchSocSheets(){
+    if (!document.body) { setTimeout(watchSocSheets, 1500); return; }
+    const IDS = ['soc-post-modal', 'soc-new-modal', 'soc-drafts-modal', 'soc-repl-modal'];
+    const hook = () => IDS.forEach(id => { const m = document.getElementById(id); if (m && !m.__vnWatch) { m.__vnWatch = true; new MutationObserver(socSheets).observe(m, { childList: true }); socSheets(); } });
+    new MutationObserver(hook).observe(document.body, { childList: true });
+    hook();
+  })();
   function mkAfter(sc){
     watch('mk');
     const s = section('mk'), v = s === 'social' ? socView(sc) : '';
@@ -569,22 +828,26 @@
       }
     }
     if (s !== 'social') return;
-    // Instagram's state reads as one quiet line; its retry stays a button.
-    const ig = $('.soc-ig', sc);
-    if (ig && !ig.classList.contains('vn-mk-ig')) ig.classList.add('vn-mk-ig');
+    const pl = socPane(sc, v);
+    if (pl && v === 'feed') socTiles(sc, pl);
+    if (pl && v === 'calendar') socAgenda(sc, pl);
+    socWords(sc, v);
+    socSheets();
   }
   VN.module('mk', {
     title: 'Social',
     views: [
       { label: 'Grid', go: () => socTo('feed'), is: socIs('feed') },
       { label: 'Calendar', go: () => socTo('calendar'), is: socIs('calendar') },
-      { label: 'Assets', go: () => socTo('assets'), is: socIs('assets') }
+      { label: 'Photos', go: () => socTo('assets'), is: socIs('assets') },
+      { label: 'Campaigns', go: () => socTo('create'), is: socIs('create') }
     ],
+    /* Build 781: "Social overview" is gone from here: Social has had no
+       overview page since Build 708, so the line did nothing. */
     more: [
-      { label: 'Plan campaigns', go: () => socTo('create') },
+      { get label(){ return 'Drafts with no date (' + socPlan().loose.length + ')'; }, when: () => has('socDraftsOpen') && socPlan().loose.length > 0, go: () => socDraftsOpen() },
       { label: 'Plan a launch', nav: 'mkShowLaunch' },
       { label: 'Write a pitch or email', nav: 'mkShowWriter', when: () => !!$('#cp-screen-mk .ag-nav-item[onclick*="mkShowWriter"]') },
-      { label: 'Social overview', nav: "'overview'" },
       { label: 'Social settings', nav: "'mk-prefs'" }
     ],
     primary: (act, btns) => btns.find(b => /new post/i.test(txt(b))) || btns.find(b => b.classList.contains('ag-btn-primary')) || null,
