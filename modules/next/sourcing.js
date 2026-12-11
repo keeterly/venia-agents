@@ -10,7 +10,14 @@
      and Open fabric (openMatModal);
    - the classic notes and "how it is counted" follow the list.
    The rows come from fnRows(), the reader the classic page draws from; the
-   classic page stays in the DOM, hidden, and keeps drawing itself. */
+   classic page stays in the DOM, hidden, and keeps drawing itself.
+   Build 778: "how much of each fabric to order" in one table (needed =
+   amount per piece x pieces, on hand, on order, to order, lead time), each
+   fabric in the unit it is bought in; one "Next step" panel above it (the
+   look of Sales 776 / Product 777) whose button calls the classic handler
+   on a tap; the open fabric orders listed, each opening its classic PO;
+   Samples and quotes as a fourth view; one plain line on each material and
+   supplier card. Still nothing written. */
 (function(){
   'use strict';
   if (!window.VN || window.__vnSourcing) return;
@@ -26,9 +33,18 @@
     views: [
       { label: 'To order', nav: 'needs' },
       { label: 'Materials', nav: 'materials' },
-      { label: 'Suppliers', nav: 'suppliers' }
+      { label: 'Suppliers', nav: 'suppliers' },
+      { label: 'Samples', nav: 'asks', badge: () => { try { const n = window.srcCounts().hot; return n ? (n > 9 ? '9+' : String(n)) : ''; } catch(e){ return ''; } } }
     ],
-    more: [ { label: 'Samples and quotes', nav: 'asks' } ],
+    // Build 778: every add is one tap from any view (the classic handlers),
+    // and all purchase orders (Product > Production) stay one tap away.
+    more: [
+      { label: 'Add material', go: () => call('openMatModal'), when: () => !tabOn('materials') },
+      { label: 'Add supplier', go: () => call('openVendorModal'), when: () => !tabOn('suppliers') },
+      { label: 'Ask a supplier for a sample or quote', go: () => call('srcAskOpen'), when: () => !tabOn('asks') },
+      '-',
+      { label: 'All purchase orders', go: () => { call('cpGoto', 'plm'); setTimeout(() => call('goTo', 'production'), 60); }, when: () => fn('goTo') && fn('cpGoto') }
+    ],
     home(){ setTimeout(() => { VN.clickNav('src', 'needs'); VN.schedule(); }, 60); },
     after: paint
   });
@@ -37,20 +53,53 @@
   const num = n => { const r = Math.round((n || 0) * 10) / 10; return r.toLocaleString('en-US', { maximumFractionDigits: 1 }); };
   const money = n => '$' + Math.round(n || 0).toLocaleString('en-US');
   const unitWord = u => { try { return fnUnitWord(u); } catch(e){ return String(u || ''); } };
-  /* qty in the fabric's unit -> { main, own }: main is yards when it is a
-     length, else the fabric's own unit; own is the fabric's unit when it
-     differs from yards. Display only. */
-  function both(qty, unit){
-    const u = unitWord(unit);
-    let yd = null; try { yd = fnToYd(qty, unit); } catch(e){}
-    if (yd == null) return { main: num(qty) + (u ? ' ' + u : ''), own: '' };
-    return { main: num(yd) + ' yd', own: u && u !== 'yd' ? num(qty) + ' ' + u : '' };
-  }
-
   function rows(){
     if (typeof window.fnRows !== 'function') return null;
     try { return window.fnRows(); } catch(e){ return null; }
   }
+
+  /* ── Build 778 helpers ────────────────────────────────────────────────── */
+  const isLen = u => { try { return !!fnUnitKey(u); } catch(e){ return false; } };
+  /* qty in the fabric's own unit (what the mill sells it in), with yards as
+     a small second figure when that unit is another length. */
+  function own(qty, unit){
+    const u = unitWord(unit);
+    const main = num(qty) + (u ? ' ' + u : '');
+    let yd = '';
+    if (u && u !== 'yd' && isLen(unit)) { try { const y = fnToYd(qty, unit); if (y != null) yd = num(y) + ' yd'; } catch(e){} }
+    return { main, yd };
+  }
+  const vendorOf = m => {
+    const vs = (window.STATE && STATE.vendors) || [];
+    return (m.vendorId && vs.find(v => v && v.id === m.vendorId))
+      || vs.find(v => v && v.name && String(v.name).trim().toLowerCase() === String(m.supplier || '').trim().toLowerCase()) || null;
+  };
+  /* Lead time: the material's own, else its supplier's usual. */
+  function leadOf(m){
+    const d = parseInt(m.leadDays, 10);
+    if (d > 0) return { days: d, from: 'material' };
+    const v = vendorOf(m), vd = v ? parseInt(v.lead, 10) : 0;
+    return vd > 0 ? { days: vd, from: 'supplier' } : null;
+  }
+  const leadTxt = l => l ? l.days + ' days' : '';
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  /* What a row still needs before its numbers or its order can be trusted. */
+  function missing(r){
+    const out = [];
+    if (r.vendor) return out;
+    if (r.noUnit) out.push('no unit, read as yd');
+    if (!(r.cost > 0) && (r.need > 0 || r.toOrder > 0)) out.push('no price');
+    if (r.e.noUse.length) out.push(plural(r.e.noUse.length, 'product has', 'products have') + ' no amount per piece');
+    return out;
+  }
+  /* Open fabric POs (read only), newest first. */
+  function fabricPos(matId){
+    const pos = ((window.STATE && STATE.pos) || []).filter(po => po && po.type === 'fabric' && ['received', 'cancelled'].indexOf(po.status) < 0 && (!matId || po.materialId === matId));
+    return pos.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  }
+  const matById = id => ((window.STATE && STATE.materials) || []).find(m => m && m.id === id) || null;
+  const STATUS = { draft: 'Draft, not placed', placed: 'Placed', confirmed: 'Confirmed', production: 'Being made', shipped: 'On its way', partial: 'Part received' };
+  const statusTxt = s => STATUS[s] || (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1) : 'Open');
 
   function headline(rs){
     const ours = rs.filter(r => !r.vendor);
@@ -58,37 +107,102 @@
     const needYd = ours.reduce((a, r) => a + (r.needYd || 0), 0);
     const cost = ours.reduce((a, r) => a + r.toOrder * r.cost, 0);
     const noCost = ours.filter(r => !(r.cost > 0) && (r.need > 0 || r.toOrder > 0)).length;
-    const n = ours.filter(r => r.need > 0).length;
+    const n = ours.filter(r => r.need > 0).length, short = ours.filter(r => r.toOrder > 0).length;
     const sub = [];
-    if (cost > 0) sub.push('About ' + money(cost) + (noCost ? ', not counting ' + noCost + ' without a cost' : ''));
-    sub.push(n + ' fabric' + (n === 1 ? '' : 's') + ' need ' + num(needYd) + ' yd for open production');
+    if (cost > 0) sub.push('About ' + money(cost) + (noCost ? ', not counting ' + noCost + ' without a price' : ''));
+    sub.push(n + ' fabric' + (n === 1 ? '' : 's') + ' need ' + num(needYd) + ' yd for open production' + (short ? ', ' + short + ' short' : ''));
     return '<div class="vn-src-head"><b>' + (toYd > 0 ? num(toYd) + ' yd to order' : 'Nothing to order') + '</b><span>' + esc(sub.join(' · ')) + '</span></div>';
   }
+
+  /* ── one next step ────────────────────────────────────────────────────── */
+  function nextStep(rs){
+    const ours = rs.filter(r => !r.vendor);
+    const ready = ours.find(r => r.toOrder > 0 && r.cost > 0 && !r.noUnit);
+    if (ready) {
+      const l = leadOf(ready.m), q = own(ready.toOrder, ready.unit);
+      const sub = [ready.m.supplier ? 'From ' + ready.m.supplier : 'No supplier yet', 'about ' + money(ready.toOrder * ready.cost), l ? 'takes about ' + leadTxt(l) + ' to arrive' : 'no lead time saved'].join(' · ');
+      return { text: 'Order ' + q.main + ' of ' + (ready.m.name || 'this fabric'), sub, label: 'Order it', run: () => { call('poOrderFabric', ready.m.id); VN.schedule(); } };
+    }
+    const gap = ours.find(r => r.toOrder > 0);
+    if (gap) {
+      const what = gap.noUnit && !(gap.cost > 0) ? 'unit and price' : gap.noUnit ? 'unit' : 'price';
+      return { text: 'Add the ' + what + ' for ' + (gap.m.name || 'this fabric'), sub: 'It is short ' + own(gap.toOrder, gap.unit).main + '. With a ' + what + ' the order and its cost add up.', label: 'Add ' + what, run: () => call('openMatModal', gap.m.id) };
+    }
+    const dr = fabricPos().find(po => po.status === 'draft');
+    if (dr) {
+      const m = matById(dr.materialId);
+      return { text: 'Place the draft order for ' + ((m && m.name) || 'a fabric'), sub: 'It is counted as on order but the supplier does not have it yet.', label: 'Open the order', run: () => call('poOpenModal', dr.id) };
+    }
+    const nu = ours.find(r => r.e.noUse.length);
+    if (nu) return { text: 'Say how much ' + (nu.m.name || 'this fabric') + ' one piece uses', sub: plural(nu.e.noUse.length, 'product uses', 'products use') + ' it with no amount per piece, so nothing adds up for ' + (nu.e.noUse.length === 1 ? 'it' : 'them') + ' yet.', label: 'See which', run: () => openFabric(nu.m.id) };
+    return { text: 'Every fabric is covered', sub: 'On hand and on order cover open production.' };
+  }
+  function nextPanel(n){
+    return '<div class="vn-src-next"><div class="vn-src-next-t"><span>Next step</span><b>' + esc(n.text) + '</b>' + (n.sub ? '<small>' + esc(n.sub) + '</small>' : '') + '</div>'
+      + (n.run ? '<button type="button" class="vn-src-next-b" data-act="next">' + esc(n.label) + '</button>' : '') + '</div>';
+  }
+
+  /* ── the table: one row a fabric ──────────────────────────────────────── */
+  const cell = (label, v, cls) => '<span class="vn-src-c' + (cls ? ' ' + cls : '') + '" data-l="' + esc(label) + '">' + v + '</span>';
+  const dash = '<i class="vn-src-mute">—</i>';
   function rowHtml(r, i){
-    const m = r.m;
-    const sub = [m.supplier || '', r.cost > 0 ? '$' + r.cost.toFixed(2) + ' / ' + unitWord(r.unit) : '', r.vendor ? 'factory sources it' : ''].filter(Boolean).join(' · ');
-    let right = '', tone = '';
-    if (r.vendor) right = 'Factory buys';
-    else if (r.toOrder > 0) { right = both(r.toOrder, r.unit).main; tone = 'short'; }
-    else if (r.need > 0 && !r.e.noUse.length) { right = 'Covered'; tone = 'ok'; }
-    else right = '—';
-    const need = r.need > 0 ? 'need ' + both(r.need, r.unit).main : (r.e.noUse.length ? 'no usage yet' : '');
-    const warn = r.noUnit || (!r.vendor && !(r.cost > 0) && (r.need > 0 || r.toOrder > 0)) || r.e.noUse.length;
-    return '<button type="button" class="vn-row vn-src-row" data-i="' + i + '">'
-      + '<span class="vn-src-nm"><b>' + esc(m.name || 'Fabric') + (warn ? '<i class="vn-src-dot" title="Needs a detail"></i>' : '') + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span>'
-      + '<span class="vn-src-rt"><b class="' + tone + '">' + esc(right) + '</b>' + (need ? '<small>' + esc(need) + '</small>' : '') + '</span><i class="vn-src-chev" aria-hidden="true"></i></button>';
+    const m = r.m, l = leadOf(m), miss = missing(r);
+    const sub = [m.supplier || 'No supplier', r.cost > 0 ? '$' + r.cost.toFixed(2) + ' / ' + unitWord(r.unit) : ''].filter(Boolean).join(' · ');
+    let to;
+    if (r.vendor) to = '<span class="vn-src-mute">Factory buys</span>';
+    else if (r.toOrder > 0) to = '<b class="short">' + esc(own(r.toOrder, r.unit).main) + '</b>';
+    else if (r.need > 0 && !r.e.noUse.length) to = '<b class="ok">Covered</b>';
+    else to = dash;
+    const oo = r.oo.qty > 0 ? esc(own(r.oo.qty, r.unit).main) + (r.oo.draft > 0 ? '<small>' + (r.oo.draft >= r.oo.qty ? 'draft' : num(r.oo.draft) + ' in draft') + '</small>' : '') : dash;
+    // Phone: one plain line of the figures under the name.
+    const line = [r.need > 0 ? 'need ' + own(r.need, r.unit).main : '', r.onHand > 0 ? num(r.onHand) + ' on hand' : '', r.oo.qty > 0 ? num(r.oo.qty) + ' on order' + (r.oo.draft > 0 ? ' (draft)' : '') : '', l ? l.days + ' days to arrive' : ''].filter(Boolean).join(' · ');
+    return '<button type="button" class="vn-src-tr" data-i="' + i + '">'
+      + '<span class="vn-src-nm"><b>' + esc(m.name || 'Fabric') + '</b><small>' + esc(sub) + '</small>'
+      + (miss.length ? '<small class="vn-src-miss">' + esc(miss.join(' · ')) + '</small>' : '')
+      + (line ? '<small class="vn-src-line">' + esc(line) + '</small>' : '') + '</span>'
+      + cell('Needed', r.need > 0 ? esc(own(r.need, r.unit).main) : (r.e.noUse.length ? '<i class="vn-src-mute">not yet</i>' : dash))
+      + cell('On hand', r.onHand > 0 ? esc(own(r.onHand, r.unit).main) : dash)
+      + cell('On order', oo)
+      + cell('To order', to, 'vn-src-to')
+      + cell('Lead time', l ? esc(leadTxt(l)) : '<i class="vn-src-mute">not set</i>', 'vn-src-lead')
+      + '<i class="vn-src-chev" aria-hidden="true"></i></button>';
+  }
+  function tableHtml(rs){
+    return '<div class="vn-list vn-src-table"><div class="vn-src-th" aria-hidden="true"><span>Fabric</span><span>Needed</span><span>On hand</span><span>On order</span><span>To order</span><span>Lead time</span><i></i></div>'
+      + rs.map(rowHtml).join('') + '</div>'
+      + '<p class="vn-src-foot">Needed is the amount one piece uses (with waste) times the pieces still to make on open runs and orders. Each fabric is in the unit it is bought in; the total above is in yards.</p>';
+  }
+  function posHtml(){
+    const pos = fabricPos(); if (!pos.length) return '';
+    return '<div class="vn-src-h">Fabric orders</div><div class="vn-list vn-src-pos">' + pos.map(po => {
+      const m = matById(po.materialId), u = unitWord(po.unit || (m && m.unit) || 'yd');
+      const sub = [po.vendor || (m && m.supplier) || '', po.total > 0 ? money(po.total) : '', po.id].filter(Boolean).join(' · ');
+      return '<button type="button" class="vn-row" data-po="' + esc(po.id) + '"><span class="vn-src-nm"><b>' + esc(((m && m.name) || 'Fabric') + ', ' + num(parseFloat(po.qty) || 0) + ' ' + u) + '</b><small>' + esc(sub) + '</small></span>'
+        + '<span class="vn-rt' + (po.status === 'draft' ? ' vn-src-draft' : '') + '">' + esc(statusTxt(po.status)) + '</span><i class="vn-src-chev" aria-hidden="true"></i></button>';
+    }).join('') + '</div>';
   }
   function notesHtml(){
     const box = document.getElementById('src-needs'); if (!box) return '';
     const flags = $$('.fn-flags li', box).map(li => li.innerHTML);
     const how = $$(':scope > .fn-how', box).map(p => p.innerHTML);
     let h = '';
-    if (flags.length) h += '<div class="vn-src-h">Check</div><div class="vn-list vn-src-flags">' + flags.map(f => '<div class="vn-row"><i class="vn-src-dot"></i><span>' + f + '</span></div>').join('') + '</div>';
+    if (flags.length) h += '<div class="vn-src-h">Check before you order</div><div class="vn-list vn-src-flags">' + flags.map(f => '<div class="vn-row"><i class="vn-src-dot"></i><span>' + f + '</span></div>').join('') + '</div>';
     if (how.length) h += '<details class="vn-src-how"><summary>How this is counted</summary>' + how.map(t => '<p>' + t + '</p>').join('') + '</details>';
     return h;
   }
+  function emptyHtml(){
+    const has = ((window.STATE && STATE.materials) || []).length > 0;
+    return '<div class="vn-src-empty"><b>' + (has ? 'No production needs fabric yet' : 'Nothing to order yet') + '</b>'
+      + '<p>Here you see how much of each fabric to buy for the pieces you are making.</p>'
+      + '<ol class="vn-src-first">'
+      + '<li><b>Add a fabric</b><span>Its supplier, price and how long it takes to arrive.</span></li>'
+      + '<li><b>Say how much one piece uses</b><span>In the product\'s materials list, with any waste.</span></li>'
+      + '<li><b>Start a production run</b><span>Amount per piece times pieces adds up here, less what you have.</span></li>'
+      + '</ol><div class="vn-src-empty-b"><button type="button" class="vn-pri" data-act="add">+ Add material</button>'
+      + '<button type="button" class="vn-src-ghost" data-act="sup">+ Add supplier</button></div></div>';
+  }
 
-  let last = null;   // the rows the list was drawn from, for the read view
+  let last = null, nxt = null;   // the rows the list was drawn from, and the next step
   function paintNeeds(){
     const pane = $('#cp-screen-src .src-pane[data-pane="needs"]'); if (!pane) return;
     let host = $(':scope > .vn-src-needs', pane);
@@ -96,7 +210,10 @@
       host = document.createElement('div'); host.className = 'vn-src-needs';
       host.addEventListener('click', ev => {
         if (ev.target.closest('[data-act="add"]')) { call('openMatModal'); return; }
-        const b = ev.target.closest('.vn-src-row'); if (!b || !last) return;
+        if (ev.target.closest('[data-act="sup"]')) { call('openVendorModal'); return; }
+        if (ev.target.closest('[data-act="next"]')) { if (nxt && nxt.run) nxt.run(); return; }
+        const p = ev.target.closest('[data-po]'); if (p) { call('poOpenModal', p.dataset.po); return; }
+        const b = ev.target.closest('.vn-src-tr'); if (!b || !last) return;
         const r = last[+b.dataset.i]; if (r) openFabric(r.m.id);
       });
       pane.insertBefore(host, pane.firstChild);
@@ -109,11 +226,8 @@
     // (modules/goods/goods.js; '' while Goods is off). Its buttons call
     // goodsOpenBatch / goodsMarkReceived, Goods' own handlers, on a tap.
     let gd = ''; try { gd = typeof window.goodsToBuyHtml === 'function' ? (window.goodsToBuyHtml() || '') : ''; } catch(e){ gd = ''; }
-    // Build 761: one plain line and one action (the Materials tab's own
-    // "+ Add material", openMatModal).
-    if (!d.rows.length) h = gd ? gd : '<div class="vn-src-empty"><p>Add a material and the products that use it. What you need to buy adds up here.</p>'
-      + '<button type="button" class="vn-pri" data-act="add">+ Add material</button></div>';
-    else h = gd + headline(d.rows) + '<div class="vn-list vn-src-list">' + d.rows.map(rowHtml).join('') + '</div>' + notesHtml();
+    if (!d.rows.length) { nxt = null; h = gd ? gd : emptyHtml(); }
+    else { nxt = nextStep(d.rows); h = gd + nextPanel(nxt) + headline(d.rows) + tableHtml(d.rows) + posHtml() + notesHtml(); }
     if (host.__h !== h) { const open = !!$('.vn-src-how[open]', host); host.__h = h; host.innerHTML = h; if (open) { const dd = $('.vn-src-how', host); if (dd) dd.open = true; } }
     if (!pane.classList.contains('vn-src-on')) pane.classList.add('vn-src-on');
   }
@@ -121,62 +235,129 @@
   /* ── the read view ────────────────────────────────────────────────────── */
   function fact(label, qty, unit, opts){
     opts = opts || {};
-    if (!(qty > 0)) return '<div class="vn-row vn-src-fact"><span>' + esc(label) + '</span><span class="vn-rt">' + esc(opts.none || '—') + '</span></div>';
-    const v = both(qty, unit);
-    const sm = [v.own, opts.extra].filter(Boolean).join(' · ');
-    return '<div class="vn-row vn-src-fact"><span>' + esc(label) + '</span><span class="vn-rt' + (opts.tone ? ' ' + opts.tone : '') + '"><b>' + esc(v.main) + '</b>'
+    if (!(qty > 0)) return '<div class="vn-row vn-src-fact"><span>' + esc(label) + (opts.hint ? '<small>' + esc(opts.hint) + '</small>' : '') + '</span><span class="vn-rt">' + esc(opts.none || '—') + '</span></div>';
+    const v = own(qty, unit);
+    const sm = [v.yd, opts.extra].filter(Boolean).join(' · ');
+    return '<div class="vn-row vn-src-fact"><span>' + esc(label) + (opts.hint ? '<small>' + esc(opts.hint) + '</small>' : '') + '</span><span class="vn-rt' + (opts.tone ? ' ' + opts.tone : '') + '"><b>' + esc(v.main) + '</b>'
       + (sm ? '<small>' + esc(sm) + '</small>' : '') + '</span></div>';
   }
   function fabricHtml(r){
-    const m = r.m, u = r.unit;
-    let h = '<div class="vn-src-sub">' + esc([m.supplier || 'No supplier', r.cost > 0 ? '$' + r.cost.toFixed(2) + ' / ' + unitWord(u) : 'no cost on file'].join(' · ')) + '</div>';
+    const m = r.m, u = r.unit, l = leadOf(m);
+    let h = '<div class="vn-src-sub">' + esc([m.supplier || 'No supplier', r.cost > 0 ? '$' + r.cost.toFixed(2) + ' / ' + unitWord(u) : 'no price on file'].join(' · ')) + '</div>';
     if (r.noUnit) h += '<div class="vn-src-warn">No unit saved in Sourcing, so it is read as yards. Open the fabric to set it.</div>';
     h += '<div class="vn-list">'
-      + fact('Need for open production', r.need, u)
+      + fact('Needed', r.need, u, { hint: 'for open production runs and orders' })
       + fact('On hand', r.onHand, u)
       + fact('On order', r.oo.qty, u, { extra: r.oo.draft > 0 ? (r.oo.draft >= r.oo.qty ? 'draft, not placed' : num(r.oo.draft) + ' ' + unitWord(u) + ' in draft') : '' })
       + (r.vendor ? '<div class="vn-row vn-src-fact"><span>To order</span><span class="vn-rt">The factory buys it</span></div>'
         : fact('To order', r.toOrder, u, { tone: 'short', none: r.need > 0 ? 'Covered' : '—', extra: r.toOrder > 0 && r.cost > 0 ? 'about ' + money(r.toOrder * r.cost) : '' }))
+      + '<div class="vn-row vn-src-fact"><span>Lead time' + (l && l.from === 'supplier' ? '<small>the supplier\'s usual</small>' : '') + '</span><span class="vn-rt"><b>' + esc(l ? leadTxt(l) : 'Not set') + '</b></span></div>'
       + '</div>';
     const lines = r.e.lines.slice().sort((a, b) => b.qty - a.qty);
     h += '<div class="vn-sec">Used in</div>';
     if (lines.length) {
-      h += '<div class="vn-list vn-src-used">' + lines.map(l => {
-        const per = l.converted ? num(l.perRaw) + ' ' + unitWord(l.unitRaw) : num(l.per) + ' ' + unitWord(u);
-        const named = l.poId && String(l.label).indexOf(l.poId) >= 0;
-        const what = [named ? '' : (l.kind === 'run' ? 'Run' : 'On a PO') + (l.poId ? ' ' + l.poId : ''), l.placement].filter(Boolean).join(' · ');
-        return '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(l.label) + '</b>' + (what ? '<small>' + esc(what) + '</small>' : '') + '</span>'
-          + '<span class="vn-rt"><b>' + esc(both(l.qty, u).main) + '</b><small>' + esc(l.units + ' × ' + per + (l.waste ? ' + ' + num(l.waste) + '% waste' : '')) + '</small></span></div>';
+      h += '<div class="vn-list vn-src-used">' + lines.map(ln => {
+        const per = ln.converted ? num(ln.perRaw) + ' ' + unitWord(ln.unitRaw) : num(ln.per) + ' ' + unitWord(u);
+        const named = ln.poId && String(ln.label).indexOf(ln.poId) >= 0;
+        const what = [named ? '' : (ln.kind === 'run' ? 'Run' : 'On an order') + (ln.poId ? ' ' + ln.poId : ''), ln.placement].filter(Boolean).join(' · ');
+        return '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(ln.label) + '</b>' + (what ? '<small>' + esc(what) + '</small>' : '') + '</span>'
+          + '<span class="vn-rt"><b>' + esc(own(ln.qty, u).main) + '</b><small>' + esc(plural(ln.units, 'piece', 'pieces') + ' × ' + per + (ln.waste ? ' + ' + num(ln.waste) + '% waste' : '')) + '</small></span></div>';
       }).join('') + '</div>';
-    } else h += '<div class="vn-src-note">No open run or PO uses it with a usage per unit yet.</div>';
-    if (r.e.noUse.length) h += '<div class="vn-src-warn">No usage per unit on ' + esc(r.e.noUse.join(', ')) + ', so ' + (r.e.noUse.length === 1 ? 'it adds' : 'they add') + ' nothing above. Add the yield in its BOM.</div>';
+    } else h += '<div class="vn-src-note">No open run or order uses it with an amount per piece yet.</div>';
+    if (r.e.noUse.length) h += '<div class="vn-src-warn">No amount per piece on ' + esc(r.e.noUse.join(', ')) + ', so ' + (r.e.noUse.length === 1 ? 'it adds' : 'they add') + ' nothing above. Add it in the product\'s materials list.</div>';
     if (r.booked > 0) {
-      const who = r.e.bookedLines.map(l => l.label + ' ' + l.units + 'u').filter((v, i, a) => a.indexOf(v) === i).join(', ');
-      h += '<div class="vn-sec">Not on a run yet</div><div class="vn-src-note">Plan production still has ' + esc(who) + ' to plan, which would need about ' + esc(both(r.booked, u).main) + ' more. It isn\'t in To order.</div>';
+      const who = r.e.bookedLines.map(ln => ln.label + ' ' + ln.units + 'u').filter((v, i, a) => a.indexOf(v) === i).join(', ');
+      h += '<div class="vn-sec">Not on a run yet</div><div class="vn-src-note">Plan production still has ' + esc(who) + ' to plan, which would need about ' + esc(own(r.booked, u).main) + ' more. It isn\'t in To order.</div>';
+    }
+    const pos = fabricPos(m.id);
+    if (pos.length) {
+      h += '<div class="vn-sec">Fabric orders</div><div class="vn-list vn-src-acts">' + pos.map(po => '<button type="button" class="vn-row" data-po="' + esc(po.id) + '"><span class="vn-src-nm"><b>'
+        + esc(num(parseFloat(po.qty) || 0) + ' ' + unitWord(po.unit || u)) + '</b><small>' + esc([po.vendor || '', po.total > 0 ? money(po.total) : '', po.id].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt' + (po.status === 'draft' ? ' vn-src-draft' : '') + '">' + esc(statusTxt(po.status)) + '</span><i class="vn-src-chev"></i></button>').join('') + '</div>';
     }
     h += '<div class="vn-list vn-src-acts"><button type="button" class="vn-row" data-act="open">' + esc(!r.vendor && (r.noUnit || !(r.cost > 0)) ? 'Add ' + (r.noUnit && !(r.cost > 0) ? 'unit and price' : r.noUnit ? 'unit' : 'price') : 'Open material') + '<i class="vn-src-chev"></i></button></div>';
     return h;
   }
   function openFabric(id){
     const d = rows(); const r = d && d.rows.find(x => x.m.id === id); if (!r) return;
-    // Same handlers as the classic row's two buttons.
+    // Same handlers as the classic row's two buttons, and the classic PO.
     const opts = r.vendor ? {} : { action: { label: 'Order this material', run: () => { VN.closeSheet(); call('poOrderFabric', id); VN.schedule(); } } };
     const body = VN.sheet(r.m.name || 'Fabric', fabricHtml(r), opts);
     body.addEventListener('click', ev => {
+      const p = ev.target.closest('[data-po]'); if (p) { const po = p.dataset.po; VN.closeSheet(); call('poOpenModal', po); return; }
       const a = ev.target.closest('[data-act="open"]'); if (!a) return;
       VN.closeSheet(); call('openMatModal', id);
     });
   }
 
+  /* ── Build 778: one plain line on each material and supplier card ──────
+     The card's own stock block (an on-hand box, short / no-usage lines and
+     an order button) repeats To order in 10px red; it is hidden by CSS and
+     still in the material's own panel (Stock). Tapping the card opens the
+     material, as before. Only changes the DOM when the line differs. */
+  function tag(card, cls, text, tone){
+    let t = $(':scope > .' + cls, card);
+    if (!text) { if (t) t.remove(); return; }
+    if (!t) { t = document.createElement('div'); t.className = cls; card.appendChild(t); }
+    const c = cls + (tone ? ' ' + tone : '');
+    if (t.className !== c) t.className = c;
+    if (t.textContent !== text) t.textContent = text;
+  }
+  function paintMaterials(){
+    const grid = document.getElementById('mat-grid'); if (!grid) return;
+    const d = rows(); const by = {}; ((d && d.rows) || []).forEach(r => { by[r.m.id] = r; });
+    $$('.mat-card', grid).forEach(c => {
+      const id = (/openMatModal\('([^']+)'\)/.exec(c.getAttribute('onclick') || '') || [])[1]; if (!id) return;
+      const r = by[id];
+      let t = '', tone = '';
+      if (r) {
+        if (r.vendor) t = 'The factory buys it';
+        else if (r.toOrder > 0) { t = 'To order ' + own(r.toOrder, r.unit).main; tone = 'short'; }
+        else if (r.need > 0 && !r.e.noUse.length) { t = 'Covered for production'; tone = 'ok'; }
+        else if (r.e.noUse.length) { t = 'Needs an amount per piece'; tone = 'warn'; }
+      }
+      tag(c, 'vn-src-mline', t, tone);
+    });
+  }
+  function paintSuppliers(){
+    const grid = document.getElementById('vendor-grid'); if (!grid) return;
+    const mats = ((window.STATE && STATE.materials) || []).filter(m => m && m.name);
+    const d = rows(); const by = {}; ((d && d.rows) || []).forEach(r => { by[r.m.id] = r; });
+    $$('.vendor-card', grid).forEach(c => {
+      const o = $('[onclick^="openVendorModal("]', c);
+      const id = o && (/openVendorModal\('([^']+)'\)/.exec(o.getAttribute('onclick') || '') || [])[1];
+      const v = id && ((window.STATE && STATE.vendors) || []).find(x => x && x.id === id);
+      if (!v) return;
+      const nm = String(v.name || '').trim().toLowerCase();
+      const mine = mats.filter(m => m.vendorId === v.id || (nm && String(m.supplier || '').trim().toLowerCase() === nm));
+      const short = mine.filter(m => by[m.id] && by[m.id].toOrder > 0).length;
+      const names = mine.slice(0, 3).map(m => m.name).join(', ') + (mine.length > 3 ? ' and ' + (mine.length - 3) + ' more' : '');
+      // Above the card's buttons, so it reads with the details.
+      let t = $(':scope > .vn-src-vline', c);
+      if (!mine.length) { if (t) t.remove(); return; }
+      const key = names + '|' + short;
+      if (!t) { t = document.createElement('div'); t.className = 'vn-src-vline'; }
+      const edit = $('button[onclick^="openVendorModal("]', c), row = edit && edit.parentElement;
+      const at = row && row.parentElement === c ? row : null;
+      if (at ? t.nextElementSibling !== at : t.parentElement !== c) c.insertBefore(t, at);
+      if (t.dataset.k !== key) { t.dataset.k = key; t.innerHTML = 'Supplies ' + esc(names) + (short ? ' <b>· ' + short + ' to order</b>' : ''); }
+    });
+  }
+
   function paint(){
     if (tabOn('needs')) { try { paintNeeds(); } catch(e){ console.warn('[VN sourcing] needs', e); } }
+    if (tabOn('materials')) { try { paintMaterials(); } catch(e){ console.warn('[VN sourcing] materials', e); } }
+    if (tabOn('suppliers')) { try { paintSuppliers(); } catch(e){ console.warn('[VN sourcing] suppliers', e); } }
     watch();
   }
-  let mo = null;
+  /* The classic page redraws its own lists; follow them (child list only, so
+     our own lines inside the cards don't loop: those are subtree changes). */
+  const mos = {};
   function watch(){
-    if (mo) return;
-    const box = document.getElementById('src-needs'); if (!box) return;
-    mo = new MutationObserver(() => VN.schedule());
-    mo.observe(box, { childList: true });
+    ['src-needs', 'mat-grid', 'vendor-grid'].forEach(id => {
+      if (mos[id]) return;
+      const box = document.getElementById(id); if (!box) return;
+      mos[id] = new MutationObserver(() => VN.schedule());
+      mos[id].observe(box, { childList: true });
+    });
   }
 })();
