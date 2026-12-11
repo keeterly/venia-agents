@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '765',
+    version: '766',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -401,14 +401,23 @@
   });
   /* Settings ('set') is configured in spaces.js (Build 758). */
 
+  /* Build 766: on a phone the Ask Enigma launcher is a round button; the
+     whole button opens Enigma (the same skBarAct the bar's arrow calls). */
+  document.addEventListener('click', ev => {
+    const l = ev.target.closest && ev.target.closest('#sk-launch');
+    if (!l || !H.classList.contains('vn-on') || window.innerWidth > 768) return;
+    if (ev.target.closest('button, input')) return;
+    try { if (typeof window.skBarAct === 'function') window.skBarAct(); } catch(e){}
+  });
+
   /* ── more module files (Build 758) ───────────────────────────────────────
      The loader in the app names only the first four files; the rest are
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=765';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=766';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=765'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=766'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
