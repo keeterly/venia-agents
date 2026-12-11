@@ -2,6 +2,10 @@
    Views: Overview · Buyers · Wholesale catalogue · Orders (Build 761: plain
    words, online orders reachable from Orders, "+ Add a shop" on an empty
    workspace, "New order" beside "+ New Quote").
+   Build 776: one "Next step" on each buyer, quote and order (rows and the
+   top of their sheets; the button clicks the sheet's own control), one set
+   of stage words, Get started on an empty workspace, Orders lists quotes and
+   orders before the online shop, plain catalogue words, Select several.
    PRESENTATION ONLY. Nothing here writes STATE, calls save() or keeps storage.
    - Today is the Wholesale Desk queue and the Overview read together, drawn
      from the app's own read-only counts (slPipelineCounts, slDeskQueue,
@@ -48,12 +52,49 @@
   };
   const quotes = () => ((window.STATE && STATE.slQuotes) || []).filter(Boolean);
   const orders = () => safe(() => (VeniaOS.get('sales.orders') || []).filter(Boolean), ((window.STATE && STATE.slOrders) || []).filter(Boolean));
+  const norm = (x) => String(x || '').trim().toLowerCase();
+
+  /* ── Build 776: one clear next step on each buyer, quote and order ─────
+     Read-only: the words come from the record (the buyer's own planned move,
+     the quote's status, the classic slOrderNextStep); `act` names the sheet
+     control the "Next step" button clicks. Nothing here writes. */
+  const qItems = (q) => (q.items || q.styles || []).filter(Boolean).length;
+  function buyerNext(b){
+    const st = safe(() => slBuyerStage(b), 'new');
+    const qOpen = quotes().filter(q => norm(q.buyerName) === norm(b.name) && !q.orderId && q.status !== 'declined' && q.status !== 'expired');
+    const oOpen = orders().filter(o => norm(o.account) === norm(b.name) && !['delivered', 'cancelled'].includes(o.status));
+    const base = { new: ['Make the first approach', 'log'], approached: ['Follow up if they have not replied', 'log'],
+      warm: ['Send them a quote', 'quote'], quoted: ['Follow up on the quote', qOpen.length ? 'openquote' : 'log'],
+      active: [oOpen.length ? 'Deliver their order' : 'Plan their next order', oOpen.length ? 'openorder' : 'quote'],
+      inactive: ['Check back later', 'date'] }[st] || ['Make the first approach', 'log'];
+    const planned = String(b.nextAction || '').trim();
+    return { text: planned || (b.nextDate ? 'Follow up' : base[0]), date: b.nextDate || '', late: !!safe(() => slFollowUpOverdue(b), false),
+      act: base[1], quoteId: qOpen.length ? qOpen[qOpen.length - 1].id : '', orderId: oOpen.length ? oOpen[0].id : '' };
+  }
+  function quoteNext(q){
+    const n = qItems(q), s = q.status || 'draft';
+    if (s === 'declined') return { text: 'Not taken. Reopen it if they come back', act: 'reopen' };
+    if (q.orderId) return { text: 'Booked as order #' + q.orderId, act: 'openorder' };
+    if (s === 'expired') return { text: 'Expired. Edit it to send a fresh one', act: 'edit' };
+    if (!n) return { text: 'Add styles to the quote', act: 'edit' };
+    if (s === 'accepted') return { text: 'They said yes: turn it into an order', act: 'order' };
+    if (s === 'sent') return { text: 'When they say yes, turn it into an order', act: 'order' };
+    return { text: 'Send it to the buyer', act: 'confirm' };
+  }
+  function orderNext(o){
+    if (o.status === 'cancelled') return { text: 'Cancelled', act: '' };
+    if (o.status === 'delivered') return { text: 'Delivered', act: '' };
+    const ns = safe(() => slOrderNextStep(o), null);
+    if (!ns || !ns.action) return { text: 'Bill the order', act: 'pay' };
+    return { text: String(ns.action).replace(/ on order #\S+/, '').replace(/^Ship order #\S+/, 'Ship it'), date: ns.date || '', act: 'pay' };
+  }
+  const nextLine = (n) => n && n.text ? 'Next: ' + n.text.charAt(0).toLowerCase() + n.text.slice(1) + (n.date ? ' by ' + date(n.date) : '') : '';
 
   /* ── rows ─────────────────────────────────────────────────────────────── */
   function row(o){
     return '<div class="vn-row vn-sl-row" role="button" tabindex="0" data-open="' + esc(o.open) + '" data-id="' + esc(o.id) + '">'
       + '<div class="vn-sl-main">' + esc(o.name) + (o.tag ? ' <span class="vn-sl-tag" title="' + esc(FIT_HINT) + '">' + esc(o.tag) + '</span>' : '')
-      + (o.sub ? '<small>' + esc(o.sub) + '</small>' : '') + '</div>'
+      + (o.sub ? '<small>' + esc(o.sub) + '</small>' : '') + (o.next ? '<small class="vn-sl-nx">' + esc(o.next) + '</small>' : '') + '</div>'
       + '<div class="vn-rt' + (o.late ? ' vn-late' : '') + '">' + (o.rtHtml || esc(o.rt || '')) + '</div>'
       + (o.dots ? '<button type="button" class="vn-sl-rdots" aria-label="Actions for ' + esc(o.name) + '" data-dots="' + esc(o.dots) + '" data-id="' + esc(o.id) + '">…</button>' : '')
       + '</div>';
@@ -67,9 +108,24 @@
   const blocks = (h) => { const p = h.split('\u0001'); return p[0] + '<div class="vn-sl-cols">' + p.slice(1).map(x => '<section class="vn-sl-blk">' + x + '</section>').join('') + '</div>'; };
 
   /* ── Today: desk + overview ───────────────────────────────────────────── */
+  /* Build 776: "Singapore, Singapore" reads once. */
+  const where2 = (b) => where(b).split(/,\s*/).filter((x, i, a) => x && a.indexOf(x) === i).join(', ');
+  /* An empty workspace: three steps in order, each opening the classic
+     form or page it names (Build 776). */
+  function startHTML(){
+    const steps = [
+      { id: 'addshop', name: 'Add the shops you sell to', sub: 'A shop, stockist or store you sell to, or want to' },
+      { id: 'catalogue', name: 'Check your wholesale catalogue', sub: 'The styles and wholesale prices buyers see' },
+      { id: 'quote', name: 'Make your first quote', sub: 'A price list for one shop. When they say yes it becomes an order' }
+    ];
+    return '<p class="vn-sl-lede">Sales keeps your wholesale in one place: the shops you sell to, the quotes you send them and the orders they place.</p>'
+      + '\u0001<div class="vn-sec vn-sl-sec"><span>Get started</span></div>'
+      + list(steps.map((x, i) => row({ open: 'start', id: x.id, name: (i + 1) + '. ' + x.name, sub: x.sub, rtHtml: '<span class="vn-sl-chev" aria-hidden="true">›</span>' })));
+  }
   function todayHTML(){
     const pc = safe(() => slPipelineCounts(), null);
     if (!pc) return quiet('Sales is still loading.');
+    if (!buyerCount() && !quotes().length && !orders().length) return blocks(startHTML());
     // ONE pipeline line, from the one count (Build 707). "To reach" is the
     // only "not contacted" number on this screen.
     const seg = [['reach', 'to reach'], ['approached', 'approached'], ['talking', 'talking'], ['stockist', (pc.stockist || 0) === 1 ? 'stocks us' : 'stock us']]
@@ -78,9 +134,11 @@
     let h = '<div class="vn-strip vn-sl-strip" aria-label="Pipeline">' + seg.join('') + '</div>';
 
     // Follow up: what a buyer asked us for, then follow-ups that slipped.
+    // The sub line is the move itself (Build 776: not "Follow up" again).
     const shown = new Set();
-    const need = (pc.owed || []).map(o => { shown.add(o.buyerId); return row({ open: 'buyer', id: o.buyerId, name: o.buyer, sub: 'They asked: ' + o.what, rt: o.days + 'd waiting', late: true }); })
-      .concat((pc.overdue || []).map(b => { shown.add(b.id); return row({ open: 'buyer', id: b.id, name: b.name || 'Unnamed account', sub: stageName(b) + ' · ' + (b.nextAction || 'Follow up'), rt: date(b.nextDate), late: true }); }));
+    const need = (pc.owed || []).map(o => { shown.add(o.buyerId); return row({ open: 'buyer', id: o.buyerId, name: o.buyer, sub: 'They asked for ' + o.what, rt: o.days + 'd waiting', late: true }); })
+      .concat((pc.overdue || []).map(b => { shown.add(b.id); const n = buyerNext(b);
+        return row({ open: 'buyer', id: b.id, name: b.name || 'Unnamed account', sub: stageName(b) + ' · ' + (String(b.nextAction || '').trim() || buyerNext(Object.assign({}, b, { nextAction: '', nextDate: '' })).text), rt: date(b.nextDate), late: n.late }); }));
     h += sec('Follow up', need.length || '', need.length > 6 ? ['All ' + need.length + ' in Buyers', 'due'] : null);
     h += need.length ? list(need.slice(0, 6)) : quiet('No follow-up is overdue and nothing a buyer asked for is waiting.');
 
@@ -88,20 +146,21 @@
     const q = safe(() => slDeskQueue(8), []).filter(b => b && !shown.has(b.id)).slice(0, 5);
     h += sec('Approach next', '', ['Open the desk', 'desk']);
     h += q.length ? list(q.map(b => {
-      const t = safe(() => slLastTouch(b), null);
+      const t = safe(() => slLastTouch(b), null), st = stageName(b);
       return row({ open: 'buyer', id: b.id, name: b.name || 'Unnamed', tag: safe(() => AGENT_TIER_LABEL[b.tier], ''),
-        sub: [stageName(b), b.type, where(b)].filter(Boolean).join(' · '), rt: t ? 'last ' + date(t.at) : 'never approached' });
+        sub: [st === 'To reach' ? '' : st, b.type, where2(b)].filter(Boolean).join(' · '), rt: t ? 'Last contact ' + date(t.at) : '' });
     })) : quiet('Nobody reachable is waiting for a first approach today.');
 
     // Quotes: waiting on a reply, then drafts not sent yet.
     const qs = quotes();
     const sent = qs.filter(x => x.status === 'sent').sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
     const drafts = qs.filter(x => (x.status || 'draft') === 'draft' && !x.orderId);
-    const qrow = (x) => { const d = days(x.createdAt); const n = (x.items || x.styles || []).length;
-      return row({ open: 'quote', id: x.id, name: x.buyerName || 'Account', sub: [x.status === 'sent' ? (d == null ? 'Sent' : d <= 0 ? 'Sent today' : 'Sent ' + d + 'd ago') : 'Draft, not sent', n ? n + ' styles' : '', x.season].filter(Boolean).join(' · '),
-        rt: money(x.total, x.currency) }); };
-    const qrows = sent.map(qrow).concat(drafts.map(qrow));
-    h += sec('Quotes waiting', sent.length || '', ['All quotes', 'orders']);
+    const acc = qs.filter(x => x.status === 'accepted' && !x.orderId);
+    const qrow = (x) => { const d = days(x.createdAt); const n = qItems(x);
+      return row({ open: 'quote', id: x.id, name: x.buyerName || 'Account', sub: [x.status === 'sent' ? (d == null ? 'Sent' : d <= 0 ? 'Sent today' : 'Sent ' + d + 'd ago') : x.status === 'accepted' ? 'Accepted' : 'Draft', n ? n + ' styles' : '', x.season].filter(Boolean).join(' · '),
+        next: nextLine(quoteNext(x)), rt: money(x.total, x.currency) }); };
+    const qrows = acc.map(qrow).concat(sent.map(qrow), drafts.map(qrow));
+    h += sec('Quotes waiting', qrows.length || '', ['All quotes', 'orders']);
     h += qrows.length ? list(qrows.slice(0, 6)) : quiet('No quote is out with a buyer right now.');
 
     // Orders to deliver: booked, not delivered or cancelled, soonest first.
@@ -111,8 +170,9 @@
     h += toGo.length ? list(toGo.slice(0, 6).map(o => {
       const ship = safe(() => slOrderShipDate(o), ''); const d = ship ? -days(ship) : null; const n = (o.items || []).length;
       return row({ open: 'order', id: o.id, name: o.account || 'Unnamed account',
-        sub: [n ? n + ' style' + (n === 1 ? '' : 's') : '', safe(() => SL_ORDER_STATUS[o.status], o.status)].filter(Boolean).join(' · '),
-        rtHtml: esc(money(o.total, o.currency)) + '<br>' + esc(d == null ? 'no date' : d < 0 ? (-d) + 'd late' : date(ship)), late: d != null && d < 0 });
+        sub: [n ? n + ' style' + (n === 1 ? '' : 's') : '', safe(() => SL_ORDER_STATUS[o.status], o.status), ship ? 'delivery ' + date(ship) : ''].filter(Boolean).join(' · '),
+        next: nextLine(orderNext(o)),
+        rtHtml: esc(money(o.total, o.currency)) + (d != null && d < 0 ? '<br>' + esc((-d) + 'd late') : ''), late: d != null && d < 0 });
     })) : quiet('No wholesale order is waiting to go out.');
 
     // Press to Sales: fresh coverage for a priority buyer (classic actions in "…").
@@ -125,7 +185,7 @@
     return blocks(h);
   }
 
-  /* ── Orders: the online shop's orders (one row), quotes, then orders ── */
+  /* ── Orders: quotes, orders, then the online shop's orders (one row) ── */
   const shopOn = () => safe(() => !!shopifyConnected(), false);
   function onlineRow(){
     const on = shopOn();
@@ -138,20 +198,22 @@
     const qs = quotes();
     const dead = (x) => x.status === 'declined' || x.status === 'expired';
     const qList = qs.filter(x => !dead(x)).concat(qs.filter(dead));
-    let h = sec('Online shop') + list([onlineRow()]);
-    h += sec('Quotes', qs.filter(x => !dead(x)).length || '');
-    h += qList.length ? list(qList.map(x => { const n = (x.items || x.styles || []).length;
+    let h = sec('Quotes', qs.filter(x => !dead(x)).length || '');
+    h += qList.length ? list(qList.map(x => { const n = qItems(x);
       return row({ open: 'quote', id: x.id, name: x.buyerName || 'Unnamed account',
-        sub: [n ? n + ' styles' : '', x.season, x.orderId ? 'order #' + x.orderId : '', x.status === 'declined' ? 'not taken: ' + (x.declinedReason || 'no reason recorded') : ''].filter(Boolean).join(' · '),
+        sub: [n ? n + ' styles' : '', x.season, x.orderId ? 'booked as order #' + x.orderId : '', x.status === 'declined' ? 'reason: ' + (x.declinedReason || 'none recorded') : ''].filter(Boolean).join(' · '),
+        next: x.status === 'declined' || x.orderId ? '' : nextLine(quoteNext(x)),
         rtHtml: esc(money(x.total, x.currency)) + '<br>' + safe(() => slStatusChip('quote', x.status), esc(x.status || '')), dots: 'quote' });
-    })) : quiet('No quotes yet. Start one with + New quote.');
+    })) : quiet(buyerCount() ? 'No quotes yet. A quote is a price list for one shop: start one with + New quote.' : 'No quotes yet. Add a shop first, then make a quote for it.');
     const os = orders();
     h += sec('Orders', os.filter(o => !['delivered', 'cancelled'].includes(o.status)).length || '');
     h += os.length ? list(os.map(o => { const n = (o.items || []).length; const ship = safe(() => slOrderShipDate(o), '') || o.deliveryDate;
       return row({ open: 'order', id: o.id, name: o.account || 'Unnamed account',
         sub: ['#' + (o.id || ''), n ? n + ' style' + (n === 1 ? '' : 's') : '', ship ? 'delivery ' + date(ship) : ''].filter(Boolean).join(' · '),
+        next: nextLine(orderNext(o)),
         rtHtml: esc(money(o.total, o.currency)) + '<br>' + safe(() => slStatusChip('order', o.status), esc(o.status || '')), dots: 'order' });
-    })) : quiet('No orders yet. An accepted quote becomes one from its "…".');
+    })) : quiet('No orders yet. When a shop says yes, open its quote and turn it into an order.');
+    h += sec('Online shop') + list([onlineRow()]);
     return blocks(h);
   }
 
@@ -193,6 +255,12 @@
     else if (kind === 'quote' && has('slOpenQuoteDetail')) slOpenQuoteDetail(id);
     else if (kind === 'order' && has('slOpenOrderDetail')) slOpenOrderDetail(id);
     else if (kind === 'online') openOnline();
+    else if (kind === 'start') {
+      // Get started (Build 776): the same handlers the bar and the tabs use.
+      if (id === 'catalogue') { nav('linesheets'); VN.schedule(); }
+      else if (id === 'quote' && buyerCount() && has('slOpenQuoteModal')) slOpenQuoteModal(null);
+      else if (has('slOpenBuyerModal')) slOpenBuyerModal(null);
+    }
   }
   /* Online orders live in Money (its "Online orders" page, Shopify). Sales
      opens that same page: go to Money, then click Money's own nav item for it.
@@ -254,9 +322,86 @@
     a.addEventListener('click', () => { m.classList.remove('vn-sl-lock'); a.remove(); });
     box.appendChild(a);
   }
+  /* ── Build 776: "Next step" at the top of the buyer, quote and order
+     sheets. One line and one button; the button clicks the sheet's own
+     control (or focuses its own box), only on a tap. Inserted once per
+     render of the sheet (the classic sheet rebuilds its body, which drops it). */
+  const SHEET_STAGE = { 'To Reach': 'To reach', 'Stockist': 'Stocks us', 'Dormant': 'Not now' };
+  const clickIn = (m, sel) => { const b = $(sel, m); return b ? () => b.click() : null; };
+  const focusIn = (m, sel) => () => { const el = $(sel, m); if (el) { try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch(e){} el.focus(); } };
+  const closeThen = (m, fn) => () => { const c = $('.modal-close', m); if (c) c.click(); setTimeout(fn, 60); };
+  function nextPanel(m, n, btn){
+    const body = $('.modal-body', m); if (!body || !n || !n.text) return;
+    const key = [n.text, n.date || '', n.late ? 1 : 0, btn ? btn.label : ''].join('|');
+    let p = $(':scope > .vn-sl-next', body);
+    if (p && p.dataset.key === key && p === body.firstElementChild) return;
+    if (p) p.remove();
+    p = document.createElement('div'); p.className = 'vn-sl-next'; p.dataset.key = key;
+    p.innerHTML = '<div class="vn-sl-next-t"><span>Next step</span><b>' + esc(n.text) + '</b>'
+      + (n.date ? '<small' + (n.late ? ' class="vn-late"' : '') + '>' + esc((n.late ? 'Was due ' : 'By ') + date(n.date)) + '</small>' : '') + '</div>';
+    if (btn && btn.run) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-sl-next-b'; b.textContent = btn.label;
+      b.addEventListener('click', btn.run); p.appendChild(b);
+    }
+    body.insertBefore(p, body.firstChild);
+  }
+  function decorateBuyer(m){
+    const h = $('button[onclick^="slLogTouchUI("]', m);
+    const id = h && (/slLogTouchUI\('([^']+)'/.exec(h.getAttribute('onclick')) || [])[1];
+    const b = id && ((window.STATE && STATE.slBuyers) || []).find(x => x && x.id === id);
+    if (!b) return;
+    $$('.ag-pill', m).forEach(el => { const w = SHEET_STAGE[(el.textContent || '').trim()]; if (w) setTxt(el, w); });
+    const n = buyerNext(b);
+    const btn = n.act === 'log' ? { label: 'Log a touch', run: focusIn(m, '#sl-acct-log') }
+      : n.act === 'date' ? { label: 'Set a date', run: focusIn(m, '#sl-acct-next') }
+      : n.act === 'quote' ? { label: 'New quote', run: clickIn(m, '.sheet-foot button[onclick*="slOpenQuoteModal"]') }
+      : n.act === 'openquote' && n.quoteId && has('slOpenQuoteDetail') ? { label: 'Open the quote', run: closeThen(m, () => slOpenQuoteDetail(n.quoteId)) }
+      : n.act === 'openorder' && n.orderId ? { label: 'Open the order', run: clickIn(m, '[onclick*="slOpenOrderDetail(\'' + n.orderId + '\')"]') || (has('slOpenOrderDetail') ? closeThen(m, () => slOpenOrderDetail(n.orderId)) : null) }
+      : null;
+    nextPanel(m, n, btn);
+  }
+  function decorateQuote(m){
+    const e = $('.sheet-foot button[onclick*="slOpenQuoteModal("]', m);
+    const id = e && (/slOpenQuoteModal\('([^']+)'/.exec(e.getAttribute('onclick')) || [])[1];
+    const q = id && quotes().find(x => x.id === id);
+    if (!q) return;
+    const o = $('.sheet-foot button[onclick*="slCreateOrderFromQuote"]', m); if (o) setTxt(o, 'Turn into an order');
+    const n = quoteNext(q);
+    const btn = n.act === 'reopen' ? { label: 'Reopen', run: clickIn(m, 'button[onclick*="slQuoteReopen"]') }
+      : n.act === 'openorder' && has('slOpenOrderDetail') ? { label: 'Open the order', run: closeThen(m, () => slOpenOrderDetail(q.orderId)) }
+      : n.act === 'edit' ? { label: 'Edit quote', run: clickIn(m, 'button[onclick*="slOpenQuoteModal"]') }
+      : n.act === 'order' ? { label: 'Turn into an order', run: clickIn(m, 'button[onclick*="slCreateOrderFromQuote"]') }
+      : n.act === 'confirm' ? { label: 'Make the buyer’s copy', run: clickIn(m, 'button[onclick*="slConfirmDoc"]') }
+      : null;
+    nextPanel(m, n, btn);
+  }
+  function decorateOrder(m){
+    const t = $('.modal-title', m); const id = t && (/#(.+)$/.exec(t.textContent.trim()) || [])[1];
+    const o = id && ((window.STATE && STATE.slOrders) || []).find(x => x && x.id === id);
+    if (!o) return;
+    const n = orderNext(o);
+    let btn = null;
+    if (n.act) {
+      // The classic sheet marks its own next move as the filled button.
+      const pri = $$('.modal-body button.btn-primary', m).find(b => !b.closest('.vn-sl-next'));
+      const chk = $('button[onclick^="slOrderPayCheck"]', m);
+      const edit = $('button[onclick*="slOpenOrderModal"]', m);
+      if (pri) btn = { label: /slConfirmDoc/.test(pri.getAttribute('onclick') || '') ? 'Make the buyer’s copy' : 'Bill it', run: () => pri.click() };
+      else if (/^Ship it/.test(n.text) && edit) btn = { label: 'Edit order', run: () => edit.click() };
+      else if (chk) btn = { label: 'Check payment', run: () => chk.click() };
+    }
+    nextPanel(m, n, btn);
+  }
+  const SHEETS = { 'sl-ord-modal': (m) => { foldOrderSheet(); decorateOrder(m); }, 'sl-quote-detail': decorateQuote, 'sl-acct-modal': decorateBuyer };
+  function decorate(m){
+    if (!H.classList.contains('vn-on') || !m || !SHEETS[m.id]) return;
+    try { SHEETS[m.id](m); } catch(e){}
+    // The buyer sheet is one element whose body is rebuilt on every open.
+    if (m.id === 'sl-acct-modal' && !m.__vnObs) { m.__vnObs = true; new MutationObserver(() => decorate(m)).observe(m, { childList: true }); }
+  }
   new MutationObserver(list => {
     if (!H.classList.contains('vn-on')) return;
-    for (const r of list) for (const n of r.addedNodes) if (n.id === 'sl-ord-modal') { foldOrderSheet(); return; }
+    for (const r of list) for (const n of r.addedNodes) if (n.id && SHEETS[n.id]) decorate(n);
   }).observe(document.body, { childList: true });
 
   /* ── the pane that stands in for the classic content ─────────────────── */
@@ -271,10 +416,23 @@
   const setTxt = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
   /* Build 772: which folded Buyers groups are open (view state, not stored). */
   const SL_OPEN = Object.create(null);
+  const HEAD_WORD = { 'Reaching out': 'To reach', 'In conversation': 'Talking', 'Doing business': 'Stocks us', 'Dormant': 'Not now' };
+  /* Build 776: an empty Buyers page says one plain line (zero tiles and
+     empty folded groups said nothing). Inserted once, removed when a shop exists. */
+  function emptyNote(c, on, text){
+    let n = $(':scope > .vn-sl-empty', c);
+    if (!on) { if (n) n.remove(); return; }
+    if (!n) { n = document.createElement('div'); n.className = 'vn-sl-empty'; c.insertBefore(n, c.firstChild); }
+    setTxt(n, text);
+  }
+  const LS_STATUS = { sms: 'Samples', concept: 'Concept', design: 'Design', development: 'Development', production: 'Production', active: 'Active', draft: 'Draft', sale: 'On sale' };
   const setCls = (el, k, on) => { if (el && el.classList.contains(k) !== !!on) el.classList.toggle(k, !!on); };
   function relabel(sc, s){
     const c = $(':scope .ag-work > .ag-content', sc); if (!c) return;
     if (s === 'buyers') {
+      const none = !buyerCount();
+      setCls(sc, 'vn-sl-none', none);
+      emptyNote(c, none, 'No shops yet. Add the shops you sell to, or want to, and follow each one from the first hello to their first order.');
       // stage tiles, stage word on each row, group headings, stage chips
       $$('.sl-pipe-stat .ag-stat-l, #sl-buyers-list .ag-list-row > div:nth-child(2) > span, #sl-buyers-list > div > div:first-child > div:first-child, .sl-filter-chips .sl-chip, #sl-buyers-list td > span', c)
         .forEach(el => { if (el.children.length) return; const t = (el.textContent || '').trim(); if (STAGE_WORD[t]) setTxt(el, STAGE_WORD[t]); });
@@ -296,6 +454,8 @@
         }
         $$(':scope > div', bl).forEach(g => {
           const hd = g.firstElementChild, box = $(':scope > .ag-list', g); if (!hd || !box || !hd.firstElementChild) return;
+          // Build 776: the group headings use the tiles' words.
+          const hw = HEAD_WORD[(hd.firstElementChild.textContent || '').trim()]; if (hw) setTxt(hd.firstElementChild, hw);
           const lab = (hd.firstElementChild.textContent || '').trim();
           const n = parseInt((hd.children[1] && hd.children[1].textContent) || '0', 10) || 0;
           const fold = n === 0 || /^not now$/i.test(lab);
@@ -315,9 +475,31 @@
           const m = /^last (\d{4}-\d{2}-\d{2})$/.exec((sp.textContent || '').trim());
           if (m) { let d = m[1]; try { d = window.veniaDate(m[1]); } catch(e){} setTxt(sp, 'Last contact ' + d); }
         });
+        // Build 776: the classic row cuts the planned move at 28 letters
+        // ("Not a cold-email account — n"); the full move, ended by CSS with "…".
+        $$('.ag-list-row[onclick^="slOpenBuyerDetail("]', bl).forEach(r => {
+          const sp = $(':scope > div:nth-child(3) > span', r); if (!sp || sp.children.length) return;
+          const id = (/slOpenBuyerDetail\('([^']+)'/.exec(r.getAttribute('onclick')) || [])[1];
+          const b = id && ((window.STATE && STATE.slBuyers) || []).find(x => x && x.id === id);
+          const full = b && String(b.nextAction || '').trim();
+          if (!full || full.length <= 28) return;
+          const t = sp.textContent || '', i = t.indexOf(' · ');
+          if (i < 0) return;
+          const want = t.slice(0, i) + ' · ' + full;
+          if (t !== want) { setTxt(sp, want); if (sp.title !== full) sp.title = full; }
+        });
       }
     } else if (s === 'linesheets') {
       $$('.ag-list-row-h > div', c).forEach(el => { if ((el.textContent || '').trim() === 'MOQ') setTxt(el, 'Minimum order'); });
+      // Build 776: status chips in plain words; the freeze note points to "…"
+      // (there is no More button here); one intro line; the empty line says where styles come from.
+      $$('.ag-list-row .ag-badge', c).forEach(el => { if (el.children.length) return; const w = LS_STATUS[(el.textContent || '').trim().toLowerCase()]; if (w) { setTxt(el, w); if (w === 'Samples' && el.title !== 'SMS: salesman samples') el.title = 'SMS: salesman samples'; } });
+      $$('div', c).forEach(el => {
+        const t = el.textContent || '';
+        if (/More → ❄ Freeze/.test(t) && !el.querySelector('div')) setTxt(el, 'No frozen catalogues yet. To lock prices and minimums before it goes to buyers, use … then Freeze the catalogue. What a buyer saw stays what they saw.');
+        else if (!el.children.length && /^No styles( in .+)? — add styles to build a line sheet$/.test(t.trim())) setTxt(el, 'No styles yet. A style joins the catalogue once it is past design and has a wholesale price in Product.');
+        else if (!el.children.length && /on the sheet.*Tick a style to put it on or take it off\.$/.test(t)) { const m = /^(\d+) on the sheet( · \d+ left off)?/.exec(t); if (m) setTxt(el, m[1] + ' on the catalogue' + (m[2] || '') + '. Tick a style to put it on or take it off. New styles join once they are past design and have a wholesale price.'); }
+      });
       $$('.ag-sec-title', c).forEach(el => { if (el.children.length) return; const t = el.textContent, w = t.replace(/ Line Sheet Preview$/, ' wholesale catalogue').replace(/^Frozen Line Sheets$/, 'Frozen catalogues'); if (w !== t) setTxt(el, w); });
       $$(':scope > div', c).concat($$(':scope > * > div', c)).forEach(el => {
         if (el.children.length) return;
@@ -387,6 +569,11 @@
     ],
     more: [
       { label: 'Wholesale desk', go: () => slDeskOpen(), when: () => has('slDeskOpen') && section() !== 'buyers' },
+      // Build 776: the row checkboxes (bulk fit and stage changes) show only
+      // while selecting. A view state on the screen, nothing stored.
+      { get label(){ const sc = document.getElementById('cp-screen-sl'); return sc && sc.classList.contains('vn-sl-pick') ? 'Stop selecting' : 'Select several'; },
+        go: () => { const sc = document.getElementById('cp-screen-sl'); if (sc) sc.classList.toggle('vn-sl-pick'); },
+        when: () => section() === 'buyers' && !!buyerCount() },
       { label: 'Best sellers', nav: "'bestsellers'", when: onSheets },
       lsMore('Export as a list', /^slLsOpen\(/),
       lsMore('Running order', /^slOrderOpen\(/),
