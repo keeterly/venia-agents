@@ -4425,6 +4425,132 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
   } catch (e) {}
 })();
 </script>
+<script>
+/* Build 767: SEVERAL TABS, ONE WORKSPACE.
+   Every open tab runs the whole app, so every tab used to run every job the
+   app does by itself: checking pull and order payments, refreshing invoice
+   statuses, the Shopify stock sync, the bank ledger, picking up finished
+   Enigma runs, collecting patterns sent from Dr4ft. Two tabs ran each of them
+   twice, at the same moment, from two copies of the workspace. A finished
+   Enigma turn could be applied in both (its own comment says what that means:
+   a second add_buyers or record_payment), a payment check logged twice, and a
+   tab left open since before the last update kept running the OLD version of
+   these jobs (Build 757: an older tab could stamp every style's edit date
+   again on its next stock sync).
+
+   VeniaTabs.run(name, opts, fn) runs fn in ONE tab at a time, and not again in
+   any tab until opts.gap ms have passed since one of them last started it. The
+   lock is the browser's own (Web Locks: released by itself when a tab closes
+   or crashes); where a browser has none, a short lease in localStorage stands
+   in. A tab running an older build than one already open skips these jobs
+   altogether: the newer tab does them with the newer code.
+
+   Only jobs nobody asked for go through here. Anything a person taps (Check
+   now, Sync, Refresh) still runs in the tab they tapped it in. */
+(function(){
+  var TAB = 't' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  var hasLocks = false;
+  try { hasLocks = !!(navigator.locks && typeof navigator.locks.request === 'function'); } catch (e) {}
+  var LOG = [];
+  function note(name, what){
+    LOG.push({ t: new Date().toISOString(), job: name, did: what });
+    if (LOG.length > 60) LOG.shift();
+  }
+  // An older build is one that a tab open RIGHT NOW is ahead of: the newest
+  // build keeps a heartbeat in localStorage while any tab of it is open. (Read
+  // from the heartbeat rather than the highest build ever seen, so a build
+  // taken back after a bad deploy never leaves every tab thinking it is old.)
+  var ALIVE_KEY = 'venia-build-alive', ALIVE_MS = 5 * 60 * 1000;
+  function myBuild(){ return parseInt(window.VENIA_BUILD || '0', 10) || 0; }
+  function alive(){ try { return JSON.parse(localStorage.getItem(ALIVE_KEY) || 'null'); } catch (e) { return null; } }
+  function stale(){
+    var a = alive(), me = myBuild();
+    return !!(a && me && a.build > me && Date.now() - a.at < ALIVE_MS);
+  }
+  function beat(){
+    var a = alive(), me = myBuild();
+    if (!me) return;
+    if (!a || a.build <= me || Date.now() - a.at >= ALIVE_MS) {
+      try { localStorage.setItem(ALIVE_KEY, JSON.stringify({ build: me, at: Date.now() })); } catch (e) {}
+    }
+  }
+  setTimeout(beat, 0);
+  document.addEventListener('DOMContentLoaded', beat);
+  setInterval(beat, 60 * 1000);
+  function lastAt(name){ try { return parseInt(localStorage.getItem('venia-job-at:' + name) || '0', 10) || 0; } catch (e) { return 0; } }
+  function stampAt(name){ try { localStorage.setItem('venia-job-at:' + name, String(Date.now())); } catch (e) {} }
+  function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+  async function run(name, opts, fn){
+    opts = opts || {};
+    if (stale() && !opts.evenIfStale) { note(name, 'skipped: an older build'); return { skipped: 'stale' }; }
+    async function body(){
+      if (opts.gap) {
+        var ago = Date.now() - lastAt(name);
+        if (ago >= 0 && ago < opts.gap) { note(name, 'skipped: another tab ran it ' + Math.round(ago / 1000) + 's ago'); return { skipped: 'recent' }; }
+        stampAt(name);   // claimed at the start, so a long run is not started again elsewhere
+      }
+      note(name, 'ran');
+      return { ran: true, value: await fn() };
+    }
+    if (hasLocks) {
+      try {
+        return await navigator.locks.request('venia-job:' + name, opts.wait ? {} : { ifAvailable: true }, function(lock){
+          if (!lock) { note(name, 'skipped: running in another tab'); return { skipped: 'busy' }; }
+          return body();
+        });
+      } catch (e) { /* the lock itself failed: fall through to the lease */ }
+    }
+    var key = 'venia-lease:' + name, now = Date.now(), cur = null;
+    try { cur = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { cur = null; }
+    if (cur && cur.tab !== TAB && cur.until > now) {
+      if (!opts.wait) { note(name, 'skipped: running in another tab'); return { skipped: 'busy' }; }
+      await sleep(Math.min(cur.until - now, 15000));
+    }
+    var lease = { tab: TAB, until: Date.now() + (opts.leaseMs || 120000) };
+    try { localStorage.setItem(key, JSON.stringify(lease)); } catch (e) {}
+    await sleep(40);   // two tabs that wrote together: the one whose write stuck goes ahead
+    try { cur = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { cur = null; }
+    if (cur && cur.tab !== TAB) { note(name, 'skipped: running in another tab'); return { skipped: 'busy' }; }
+    try { return await body(); }
+    finally {
+      try { var still = JSON.parse(localStorage.getItem(key) || 'null'); if (still && still.tab === TAB) localStorage.removeItem(key); } catch (e) {}
+    }
+  }
+  // Hold a lock for the length of fn, waiting for it when another tab has it.
+  // Used where both tabs must do the work, one after the other (a save). Never
+  // waits longer than maxWait: past that it goes ahead as it always did.
+  async function serial(name, maxWait, fn){
+    if (!hasLocks) return fn();
+    var ctrl = null, timer = null;
+    try { if (typeof AbortController === 'function') { ctrl = new AbortController(); timer = setTimeout(function(){ ctrl.abort(); }, maxWait || 20000); } } catch (e) { ctrl = null; }
+    var ran = false, out;
+    try {
+      out = await navigator.locks.request('venia-serial:' + name, ctrl ? { signal: ctrl.signal } : {}, async function(){
+        clearTimeout(timer); ran = true; return fn();
+      });
+    } catch (e) {
+      clearTimeout(timer);
+      if (ran) throw e;          // fn's own error
+      note(name, 'went ahead without waiting');
+      return fn();               // the wait ran out or locks failed: as before
+    }
+    return out;
+  }
+  window.VeniaTabs = { id: TAB, run: run, serial: serial, stale: stale, locks: hasLocks, log: function(){ return LOG.slice(); } };
+  // A FINISHED ENIGMA RUN IS TAKEN BY ONE TAB, AND ONE DEVICE. Deleting the
+  // job row and asking for it back is the claim: the database deletes a row
+  // once, so only one of the tabs (or phones) that saw it finished gets it
+  // back, and only that one applies it. Anything unexpected (an error, an
+  // older server) answers "yours", which is what every tab assumed before.
+  window.veniaClaimJobRow = async function(c, id){
+    try {
+      var r = await c.from('venia_agent_jobs').delete().eq('id', id).select('id');
+      if (r && !r.error && Array.isArray(r.data)) return r.data.length > 0;
+    } catch (e) {}
+    return true;
+  };
+})();
+</script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
 <link rel="stylesheet" href="/modules/goods/goods.css?b=768">
@@ -8571,6 +8697,7 @@ function init() {
     }
   }
   if (parsed) {
+    window.__vDiskSeen = stored;   // Build 767: the copy this tab's memory came from
     Object.assign(STATE, parsed);
     if (!STATE.activityLog) STATE.activityLog = [];
     if (!STATE.dump)       STATE.dump       = [];
@@ -9926,6 +10053,48 @@ function veniaTombKeys() {
 }
 window.veniaTombKeys = veniaTombKeys;
 // ══ end WIPE GUARD ══════════════════════════════════════════════════════════
+// ══ ANOTHER TAB WROTE FIRST (Build 767) ═════════════════════════════════════
+// Every tab keeps the whole workspace in memory and save() wrote all of it to
+// this browser's copy. A tab that had not yet taken in what another tab just
+// changed (it waits while someone is typing in it, so it does not redraw under
+// their hands) wrote its older copy straight over the newer one. The other tab
+// read that as "this field was changed back" and undid its own edit, then
+// saved the undone version to the cloud.
+//
+// Now, when this browser's copy has moved since this tab last read or wrote
+// it, the save merges the two first: three-way, against what this tab last
+// read or wrote, exactly as a sync with the cloud is merged. What this tab
+// changed is kept, what the other tab changed is kept, and the result is what
+// goes to disk. This tab's own screen picks up the other tab's change as soon
+// as nobody is typing in it, as before.
+function veniaDiskMerge(out, json){
+  let disk = null;
+  try { disk = localStorage.getItem('venia-plm-v2'); } catch (e) { return json; }
+  const seen = window.__vDiskSeen;
+  if (seen == null || disk == null || disk === seen || disk === json || typeof mergeSnapshots !== 'function') {
+    window.__vDiskSeen = json;
+    return json;
+  }
+  try {
+    const base = JSON.parse(seen), theirs = JSON.parse(disk), mine = JSON.parse(json);
+    const tombBefore = (typeof veniaTombKeys === 'function') ? veniaTombKeys() : null;
+    const merged = mergeSnapshots(base, mine, theirs);
+    try { if (typeof veniaKeepNonEmpty === 'function') veniaKeepNonEmpty(merged, theirs, tombBefore, 'another tab, at save'); } catch (e) {}
+    const res = {};
+    for (const k of SYNC_KEYS) if (merged[k] !== undefined) res[k] = merged[k];
+    if (window.__syncStat) window.__syncStat.tabMerge = { t: new Date().toISOString(), ok: true };
+    // The next save's common ancestor is what this tab held now, not the merged
+    // copy: the other tab's part of that copy is still not in this tab's memory,
+    // so measured against it, this tab would look as if it had undone it.
+    window.__vDiskSeen = json;
+    return JSON.stringify(res);
+  } catch (e) {
+    if (window.__syncStat) window.__syncStat.tabMerge = { t: new Date().toISOString(), ok: false, err: String(e && e.message || e).slice(0, 120) };
+    window.__vDiskSeen = json;
+    return json;
+  }
+}
+window.veniaDiskMerge = veniaDiskMerge;
 function save() {
   if (!window.__vApplyingRemote) { try { veniaStampUpdated(false); } catch (e) {} }
   // Before init() has loaded this device's copy, STATE is the empty defaults:
@@ -9935,7 +10104,7 @@ function save() {
   const out = {};
   for (const k of SYNC_KEYS) if (STATE[k] !== undefined) out[k] = STATE[k];
   try {
-    localStorage.setItem('venia-plm-v2', JSON.stringify(out));
+    localStorage.setItem('venia-plm-v2', veniaDiskMerge(out, JSON.stringify(out)));
     window.__vQuotaHit = false;
   } catch (e) {
     // Device storage full (usually a base64 photo awaiting its hosted-URL
@@ -20605,7 +20774,8 @@ function invAutoSync(){
   if (window.__invSyncing) return;
   if (typeof shopifyConnected === 'function' && !shopifyConnected()) return;
   window.__invSyncing = true;
-  Promise.resolve().then(function(){ return invShopifySync(); })
+  // Build 767: one open tab pulls the stock; the rest receive it.
+  VeniaTabs.run('shopify-stock', { gap: 5 * 60 * 1000 }, function(){ return invShopifySync(); })
     .catch(function(){})
     .then(function(){ window.__invSyncing = false; });
 }
@@ -27998,7 +28168,8 @@ window.tpPatternUndo = function(styleId){
 // or another device) wait in the queue; pick them up once signed in, and
 // again whenever the page comes back.
 function tpCollectPatterns(){
-  try { if (window.__sbClient && VeniaOS.enabled('product')) VeniaHandoff.collect('product'); } catch(e){}
+  // Build 767: picked up by one open tab, so a pattern lands once.
+  try { if (window.__sbClient && VeniaOS.enabled('product')) VeniaTabs.run('pattern-handoffs', { gap: 15 * 1000 }, function(){ return VeniaHandoff.collect('product'); }); } catch(e){}
 }
 setTimeout(tpCollectPatterns, 6000);
 document.addEventListener('visibilitychange', function(){ if (!document.hidden) tpCollectPatterns(); });
@@ -31820,7 +31991,15 @@ const PR_RECON_GAP = 60 * 1000;          // one sweep a minute, at most
 const PR_RECON_PER_ITEM = 90 * 1000;     // and one question per invoice per 90s
 const PR_RECON_BATCH = 8;
 
+// Build 767: the automatic sweeps run in one open tab, not in every one.
+// "Check now" (force) runs here, in the tab it was pressed in.
 window.prReconcilePayments = async function(opts){
+  opts = opts || {};
+  if (opts.force || !window.VeniaTabs) return prReconcileRun(opts);
+  const r = await VeniaTabs.run('pull-payments', { gap: PR_RECON_GAP }, () => prReconcileRun(opts));
+  return (r && r.value) || 0;
+};
+async function prReconcileRun(opts){
   opts = opts || {};
   if (window.VENIA_SHARE || window.VENIA_AGENT || window.VENIA_SIGN) return 0;
   if (!opts.force && Date.now() - PR_RECON_AT < PR_RECON_GAP) return 0;
@@ -38520,9 +38699,12 @@ function veniaDigestPublish(items){
     const slim = (items||[]).filter(i => i.pri === 'high' || i.pri === 'med').slice(0, 10)
       .map(i => ({ pri: i.pri, text: String(i.text||'').slice(0, 140), key: i.key || '' }));
     __digestPubAt = Date.now();
-    c.from('venia_daily_digest').upsert({ id: 'latest',
-      items: { at: new Date().toISOString(), list: slim, fin: veniaFinDigestBlob() },
-      updated_at: new Date().toISOString() }).then(function(){}, function(){});
+    // Build 767: published by one open tab, not by every Today screen.
+    VeniaTabs.run('digest-publish', { gap: 30 * 60 * 1000 }, function(){
+      return c.from('venia_daily_digest').upsert({ id: 'latest',
+        items: { at: new Date().toISOString(), list: slim, fin: veniaFinDigestBlob() },
+        updated_at: new Date().toISOString() }).then(function(){}, function(){});
+    });
   } catch(e){}
 }
 
@@ -38535,7 +38717,15 @@ function todayDigestNotify(items) {
   if (!window.Notification || Notification.permission !== 'granted') return;
   const today = new Date().toISOString().slice(0,10);
   if (localStorage.getItem('venia-digest-day') === today) return;
-  localStorage.setItem('venia-digest-day', today);
+  // Build 767: two tabs opening together both read "not yet today" and both
+  // notified. The check and the mark now happen under one lock.
+  VeniaTabs.run('digest-notify', {}, function(){
+    if (localStorage.getItem('venia-digest-day') === today) return;
+    localStorage.setItem('venia-digest-day', today);
+    todayDigestShow(items, urgent);
+  });
+}
+function todayDigestShow(items, urgent) {
   // Personalize: lead with what's assigned to the signed-in founder.
   const who = (typeof veniaWho === 'function') ? veniaWho() : '';
   const asg = (window.STATE && STATE.todayAssign) || {};
@@ -52247,8 +52437,10 @@ function sampleResultNormalize(){
   if (n) { save(); try { logActivity('Sample results normalized: ' + n + ' round(s)'); } catch(e){} }
   return n;
 }
-setTimeout(function(){ try { slMigrateLeads(); } catch (e) {} try { slNormalizeCountries(); } catch (e) {} try { vendorLinkMigrate(); } catch (e) {} try { sampleResultNormalize(); } catch (e) {} }, 3000);
-setTimeout(function(){ try { slMigrateLeads(); } catch (e) {} try { slNormalizeCountries(); } catch (e) {} try { vendorLinkMigrate(); } catch (e) {} try { sampleResultNormalize(); } catch (e) {} try { slRefreshInvoiceStatuses(); } catch (e) {} }, 20000);   // again after initial sync settles
+// Build 767: these tidy-ups and the invoice refresh run in one open tab; the
+// others get the result through the workspace like any other change.
+setTimeout(function(){ VeniaTabs.run('boot-tidy', { gap: 60 * 1000 }, function(){ try { slMigrateLeads(); } catch (e) {} try { slNormalizeCountries(); } catch (e) {} try { vendorLinkMigrate(); } catch (e) {} try { sampleResultNormalize(); } catch (e) {} }); }, 3000);
+setTimeout(function(){ VeniaTabs.run('boot-tidy-settled', { gap: 60 * 1000 }, async function(){ try { slMigrateLeads(); } catch (e) {} try { slNormalizeCountries(); } catch (e) {} try { vendorLinkMigrate(); } catch (e) {} try { sampleResultNormalize(); } catch (e) {} try { await slRefreshInvoiceStatuses(); } catch (e) {} }); }, 20000);   // again after initial sync settles
 
 // One-time cleanup for duplicates already piled up before the add-buyers dedup
 // guard shipped. CONSERVATIVE: only collapses UNTOUCHED copies of a same-named
@@ -57765,7 +57957,8 @@ window.slReconcileOrderPayments = async function(why){
   return changed;
 };
 ;(function(){
-  const go = (why) => { try { slReconcileOrderPayments(why); } catch (e) {} };
+  // Build 767: one open tab sweeps, not each of them.
+  const go = (why) => { try { VeniaTabs.run('order-payments', { gap: 4 * 60 * 1000 }, () => slReconcileOrderPayments(why)); } catch (e) {} };
   document.addEventListener('visibilitychange', function(){
     if (document.visibilityState === 'visible') setTimeout(() => go('visible'), 1500);
   });
@@ -62117,8 +62310,8 @@ window.cfoPlanPoll = async function(){
     const r = await c.from('venia_agent_jobs').select('*').eq('id', job.id);
     const row = r && r.data && r.data[0];
     if (row && row.status === 'done') {
-      cfoPlanApplyResult(String(row.result || ''));
-      try { await c.from('venia_agent_jobs').delete().eq('id', job.id); } catch(e){}
+      // Build 767: applied once, by whichever tab or device takes the row.
+      if (await veniaClaimJobRow(c, job.id)) cfoPlanApplyResult(String(row.result || ''));
       return;
     }
     if (row && row.status === 'error') {
@@ -62326,7 +62519,9 @@ window.cfoChatPoll = async function(){
   clearTimeout(__cfoChatT);
   if (__cfoChatBusy) return;             // the run already in flight reschedules
   __cfoChatBusy = true;
-  try { await cfoChatPollRun(); } finally { __cfoChatBusy = false; }
+  // Build 767: one tab polls at a time, so two never read the shared job list
+  // and the same finished row together.
+  try { await VeniaTabs.serial('enigma-jobs', 15000, cfoChatPollRun); } finally { __cfoChatBusy = false; }
 };
 // Claim a job for this tab. Returns false if it has already been applied.
 function cfoChatClaim(id){
@@ -62340,12 +62535,15 @@ async function cfoChatPollRun(){
   let jobs = all.filter(j => j && j.id && (Date.now() - new Date(j.at).getTime()) <= 17 * 60 * 1000);
   // A job that ages out used to vanish silently, leaving its working bubble
   // spinning for the rest of the session with no reply ever coming.
-  all.filter(j => !jobs.includes(j)).forEach(j => {
-    if (!cfoChatClaim(j.id)) return;
+  for (const j of all.filter(j => !jobs.includes(j))) {
+    if (!cfoChatClaim(j.id)) continue;
+    // Nothing else sweeps our rows any more, so clear our own. Build 767: the
+    // tab whose delete takes the row is the one that says it timed out.
+    const cc = window.__sbClient;
+    const mine = cc ? await veniaClaimJobRow(cc, j.id) : true;
+    if (!mine) { try { delete (SK.cloudJobs || {})[j.id]; } catch(e){} continue; }
     try { cfoChatApply('error', 'the cloud run went past its 15-minute window without answering', j); } catch(e){}
-    // Nothing else sweeps our rows any more, so clear our own.
-    try { const cc = window.__sbClient; if (cc) cc.from('venia_agent_jobs').delete().eq('id', j.id); } catch(e){}
-  });
+  }
   cfoChatSetJobs(jobs);
   if (!jobs.length) { __cfoChatN = 0; return; }
   const c = window.__sbClient;
@@ -62359,8 +62557,13 @@ async function cfoChatPollRun(){
           // so a concurrent poll cannot reach the same finished row.
           jobs = jobs.filter(j => j.id !== job.id);
           cfoChatSetJobs(jobs);
-          const mine = cfoChatClaim(job.id);
-          try { await c.from('venia_agent_jobs').delete().eq('id', job.id); } catch(e){}
+          let mine = cfoChatClaim(job.id);
+          // Build 767: and only the tab (or phone) whose delete took the row
+          // applies it. The in-memory claim above only ever covered this tab.
+          if (!(await veniaClaimJobRow(c, job.id))) {
+            mine = false;
+            try { delete (SK.cloudJobs || {})[job.id]; } catch(e){}
+          }
           if (mine) cfoChatApply(row.status, String(row.result || ''), job);
         }
       } catch(e){}
@@ -63632,8 +63835,19 @@ window.bankLandingAct = function(kind){
 };
 // The banner reads what the daily sync found, so Money is redrawn when it ends,
 // whichever of its many exits it took.
+// Build 767: one tab at a time, and once a Pacific day for the whole browser,
+// not once a day for each tab that happens to be open.
 window.bankDailySync = async function(){
-  try { await bankDailySyncRun(); }
+  try {
+    await VeniaTabs.run('bank-daily', { wait: true }, async function(){
+      const day = bankPacificDay();
+      let done = '';
+      try { done = localStorage.getItem('venia-bank-day') || ''; } catch (e) {}
+      if (done === day) { window.__bankDailyRan = day; return; }
+      await bankDailySyncRun();
+      if (window.__bankDailyRan === day) { try { localStorage.setItem('venia-bank-day', day); } catch (e) {} }
+    });
+  }
   finally { try { if (typeof cmdRenderBank === 'function') cmdRenderBank(); } catch (e) {} }
 };
 async function bankDailySyncRun(){
@@ -68744,7 +68958,13 @@ window.veniaModulesRender = async function(){
     if (!window.__veniaBooted) return;   // Build 740: not before this tab has loaded its own copy
     if (veniaMidEdit()) {
       clearTimeout(_tabSyncTimer);
-      _tabSyncTimer = setTimeout(function(){ adoptFromSiblingTab(raw); }, 1200);
+      // Build 767: on the retry, take the copy as it is THEN, not as it was
+      // when the other tab first wrote it (this tab may have saved since).
+      _tabSyncTimer = setTimeout(function(){
+        var now = null;
+        try { now = localStorage.getItem('venia-plm-v2'); } catch (e) {}
+        adoptFromSiblingTab(now || raw);
+      }, 1200);
       return;
     }
     var incoming;
@@ -68756,12 +68976,15 @@ window.veniaModulesRender = async function(){
     // so the exchange settles instead of bouncing between the tabs forever.
     var merged;
     try {
-      if (_mStr(incoming) === _mStr(mine)) return;
+      // Build 767: once this tab holds everything in that copy, the copy is
+      // what this tab's memory came from (see veniaDiskMerge).
+      if (_mStr(incoming) === _mStr(mine)) { window.__vDiskSeen = raw; return; }
       var tombBefore = veniaTombKeys();
       merged = mergeSnapshots(getBase(), mine, incoming);
       veniaKeepNonEmpty(merged, incoming, tombBefore, 'sibling tab');
-      if (_mStr(merged) === _mStr(mine)) return;
+      if (_mStr(merged) === _mStr(mine)) { window.__vDiskSeen = raw; return; }
     } catch (e) { return; }
+    window.__vDiskSeen = raw;
     applySnapshot(merged);
     rerender();
     window.__syncStat.tabSync = { t: new Date().toISOString(), ok: true, via: 'sibling tab' };
@@ -68814,6 +69037,46 @@ window.veniaModulesRender = async function(){
     };
     d.appendChild(r);
     document.body.appendChild(d);
+    veniaStaleTabReloadWhenSafe();
+  }
+  // AND IT CATCHES UP BY ITSELF WHEN NOBODY IS LOOKING (Build 767). Told was
+  // not enough: the tab left open behind the others is, by definition, the one
+  // nobody reads the bar in, and it went on running the old code's automatic
+  // jobs. It now stops those (VeniaTabs skips them in an older build) and
+  // reloads itself the next time it is in the background with nothing in hand:
+  // no key pressed for a while, no editor or picker open, no unsaved cost
+  // sheet, and no save still on its way to the cloud. Everything it holds is
+  // saved on the device first, so the reload loses nothing; it just comes back
+  // on the newer build, on the same screen.
+  var _staleReloadT = null;
+  function veniaStaleTabSafe(){
+    try {
+      if (!document.hidden) return false;
+      // Only while a newer build is actually open, not on a stale memory of one.
+      if (window.VeniaTabs && !window.VeniaTabs.stale()) return false;
+      if (typeof window.veniaMidEdit === 'function' && window.veniaMidEdit()) return false;
+      if (Date.now() - (window.__veniaLastKey || 0) < 30000) return false;
+      if (typeof window.veniaHasUnsavedWork === 'function' && window.veniaHasUnsavedWork()) return false;
+      if (typeof window.__syncSaving === 'function' && window.__syncSaving()) return false;
+      return true;
+    } catch (e) { return false; }
+  }
+  function veniaStaleTabReloadWhenSafe(){
+    if (_staleReloadT) return;
+    // Once only: if the reload brought back the same build (the newer one not
+    // installed on this device yet), the bar stays and the tab is left alone,
+    // rather than reloading over and over in the background.
+    try { if (sessionStorage.getItem('venia-stale-reloaded') === String(window.VENIA_BUILD || '')) return; } catch (e) {}
+    function tryNow(){
+      if (!veniaStaleTabSafe()) return;
+      clearInterval(_staleReloadT);
+      try { if (typeof window.save === 'function') window.save(); } catch (e) {}
+      try { sessionStorage.setItem('venia-stale-reloaded', String(window.VENIA_BUILD || '')); } catch (e) {}
+      location.reload();
+    }
+    _staleReloadT = setInterval(tryNow, 20000);
+    document.addEventListener('visibilitychange', function(){ if (document.hidden) setTimeout(tryNow, 3000); });
+    setTimeout(tryNow, 3000);
   }
   try {
     var _mine = _bn(window.VENIA_BUILD);
@@ -69011,7 +69274,13 @@ window.veniaModulesRender = async function(){
   async function pushNow(){
     if (pushInFlight) { pushAgain = true; return; }
     pushInFlight = true; pushAgain = false;
-    try { await pushNowOnce(); }
+    // Build 767: ONE TAB SAVES AT A TIME. Each save reads the cloud, merges, and
+    // writes it back. Two tabs doing that together could each read the cloud
+    // before the other wrote, and the second write then carried the cloud as it
+    // was before the first: that tab's edit was saved and then quietly undone.
+    // The second tab now waits for the first to finish (20s at most) and reads
+    // the cloud after it.
+    try { await VeniaTabs.serial('cloud-save', 20000, pushNowOnce); }
     finally {
       pushInFlight = false;
       if (pushAgain) { pushAgain = false; clearTimeout(pushTimer); pushTimer = setTimeout(pushNow, 50); }
@@ -75017,7 +75286,8 @@ window.veniaModulesRender = async function(){
   async function delegPoll(){
     if (delegPollBusy) return;
     delegPollBusy = true;
-    try { await delegPollRun(); } finally { delegPollBusy = false; }
+    // Build 767: one tab at a time (see veniaClaimJobRow for the rest).
+    try { await VeniaTabs.serial('delegate-jobs', 15000, delegPollRun); } finally { delegPollBusy = false; }
   }
   async function delegPollRun(){
     var c = delegSb(); if (!c) return;
@@ -75046,14 +75316,18 @@ window.veniaModulesRender = async function(){
           waiting = true;
           if (!delegRunning[j.item_id]){ delegRunning[j.item_id] = new Date(j.created_at).getTime() || Date.now(); changed = true; }
         } else {
-          try { await c.from('venia_agent_jobs').delete().eq('id', j.id); } catch(e){}
+          var mineT = await veniaClaimJobRow(c, j.id);
           delete delegRunning[j.item_id];
-          showToast('⚡ A server run timed out — tap ⚡ to retry', 'error');
+          if (mineT) showToast('⚡ A server run timed out — tap ⚡ to retry', 'error');
           changed = true;
         }
         continue;
       }
       if (j.status !== 'done' && j.status !== 'error') continue;
+      // Build 767: a finished run is applied by the one tab (or device) whose
+      // delete takes its row. Two open tabs used to both write the brief, both
+      // log it and both raise the notification.
+      if (!(await veniaClaimJobRow(c, j.id))) { delete delegRunning[j.item_id]; changed = true; continue; }
       if (j.kind === 'reshape'){
         delete delegRunning[j.item_id];
         if (j.status === 'done'){
@@ -75111,7 +75385,7 @@ window.veniaModulesRender = async function(){
   }
   document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible'){ delegSweep(); delegPoll(); } });
   setTimeout(function(){ try { delegPoll(); } catch(e){} }, 4000);   // pick up work that finished while the app was closed
-  setTimeout(function(){ try { delegBizSnap(); } catch(e){} }, 8000); // warm the commerce snapshot for the first ⚡ run
+  setTimeout(function(){ try { VeniaTabs.run('biz-snapshot', { gap: 10 * 60 * 1000 }, delegBizSnap); } catch(e){} }, 8000); // warm the commerce snapshot for the first ⚡ run (Build 767: in one open tab)
   // System notification for finished delegate work. Fires only when the app
   // isn't on screen — the in-app toast covers the visible case. iOS home-screen
   // PWAs can only notify through the service-worker registration.
@@ -76842,6 +77116,15 @@ function skAdoptStoredHistory(){
   try { skBarPaint(); } catch(e){}
 }
 window.skAdoptStoredHistory = skAdoptStoredHistory;
+// Build 767: the conversation followed the other DEVICE but not the other TAB.
+// Each tab kept its own copy in memory and wrote it back whole after every
+// turn, so the tab you were not using erased what was said in the one you
+// were. The browser tells a tab when another one writes the conversation;
+// this one now takes it up.
+window.addEventListener('storage', function(e){
+  if (!e || e.key !== 'venia_sk_history' || e.newValue == null) return;
+  try { skAdoptStoredHistory(); } catch (err) {}
+});
 
 // The conversation survives reloads AND devices now (capped like the live
 // history). It rides the workspace snapshot as an EXTRA_LS_KEY owned by Home.
