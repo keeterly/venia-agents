@@ -1,7 +1,9 @@
 /* VENIA OS, next design (Build 758): the spaces around the modules.
-   - Settings ('set'): an Apple-style grouped list home (Connections, Assistant,
-     Workspace, Data) that drills into the classic sections, with a back
-     button and the section's name as the one title.
+   - Settings ('set'): an Apple-style grouped list home that drills into the
+     classic sections, with a back button and the section's name as the one
+     title. Build 786: one "Next step" for what needs attention, then six
+     groups (Your business, Modules, People and access, Connections, Data and
+     backups, About); each connection has a plain status and its own button.
    - Brainstorm (dumpOpen), Boards (veniaOpenBoards) and Dr4ft
      (veniaOpenPatternCad): their frame is restyled in spaces.css; the Boards
      and Dr4ft canvases are not touched.
@@ -62,26 +64,6 @@
     const w = function(){ if (!inside) { home = false; VN.schedule(); } return f.apply(this, arguments); };
     w.__vnSpaces = true; w.__vn = f.__vn; window.setShowSection = w;
   }
-  // The connection cards, read from the classic Connections page.
-  function connections(){
-    const out = [];
-    $$('#set-connections [id^="set-conn-"][id$="-label"]').forEach(lab => {
-      let card = lab.parentElement, t = null;
-      while (card && card.id !== 'set-connections') {
-        t = card.querySelector('div[style*="font-weight:700"][style*="font-size:14px"]');
-        if (t && card.parentElement && card.parentElement.classList.contains('ag-content')) break;
-        if (t && /padding:\s*20px/.test(card.getAttribute('style') || '')) break;
-        card = card.parentElement;
-      }
-      if (!card || !t || card.id === 'set-connections') return;
-      const dot = card.querySelector('[id^="set-conn-"][id$="-dot"]');
-      const name = txt(t).split(/\s+[—–-]\s+/)[0];
-      let ok = false;
-      try { const bg = dot ? getComputedStyle(dot).backgroundColor : ''; const m = bg.match(/\d+/g); ok = !!(m && +m[1] > 120 && +m[0] < 120); } catch(e){}
-      out.push({ name, status: cap(txt(lab)), ok, key: lab.id.replace(/^set-conn-|-label$/g, ''), card });
-    });
-    return out;
-  }
   function digestOn(){ try { return localStorage.getItem('venia-digest-optin') !== 'off'; } catch(e){ return true; } }
   function claudeN(){ const p = document.getElementById('vci-pill'); if (!p) return 0; const m = (p.textContent || '').match(/(\d+)/); return m ? +m[1] : 0; }
   function row(attrs, name, sub, right, cls){
@@ -90,27 +72,194 @@
       + (right ? '<span class="vn-rt">' + right + '</span>' : '')
       + '<span class="vn-chev" aria-hidden="true">›</span></button>';
   }
+
+  /* ── Build 786: Settings, refined ─────────────────────────────────────────
+     One page in six groups, like the phone's own Settings: Your business,
+     Modules, People and access, Connections, Data and backups, About. Above
+     them one "Next step" (the look of Sales 776 / Money 780) for whatever
+     needs attention, one at a time. Each connection says where it stands in
+     plain words and has its own button, which clicks the classic card's own
+     button (or calls the exact handler that button calls), only on a tap.
+     Everything here is read: the classic status labels, the classic Social
+     and Money readers (bankLandingNow), STATE read only. */
+  const safe = (f, d) => { try { const v = f(); return v === undefined ? d : v; } catch(e){ return d; } };
+  const lbl = (k) => txt(document.getElementById('set-conn-' + k + '-label'));
+  const cardOf = (k) => { const l = document.getElementById('set-conn-' + k + '-label'); return l ? l.closest('div[style*="padding:20px"]') : null; };
+  const cardBtn = (k, re) => { const c = cardOf(k); return c ? $$('button', c).find(b => re.test(b.getAttribute('onclick') || '')) || null : null; };
+  // The header pill's own test (veniaSyncPill): online, and no signed-in user.
+  const signedOut = () => safe(() => navigator.onLine !== false && !window.veniaAuthUser, false);
+  // A classic status word, said plainly. tone: ok / warn / bad / '' (unknown).
+  function plainSt(t){
+    t = String(t || '').trim();
+    if (!t) return { w: 'Not checked yet', tone: '' };
+    if (/unverified/i.test(t)) return { w: 'Sends from another address', tone: 'warn' };
+    if (/^(connected|set)$|^sending as|^gmail ·/i.test(t)) return { w: 'Connected', tone: 'ok' };
+    if (/not tested|checking/i.test(t)) return { w: 'Not checked yet', tone: '' };
+    if (/netlify/i.test(t)) return { w: 'Not set up', tone: 'bad' };
+    if (/not set|not connected/i.test(t)) return { w: 'Not connected', tone: 'bad' };
+    return { w: cap(t), tone: '' };
+  }
+  // Instagram's line, read from Social's own connection row once Social has drawn it.
+  function igRead(){
+    const r = $('#cp-screen-mk .soc-ig');
+    if (!r) return { w: 'Check in Social', tone: '', fix: 'Open', act: 'social' };
+    const b = $$('button', r);
+    const by = (re) => b.find(x => re.test(x.getAttribute('onclick') || ''));
+    const con = by(/socIgConnect/), re = by(/socIgRecheck/), dis = by(/socIgDisconnect/);
+    if (con && /reconnect/i.test(txt(con))) return { w: 'Needs reconnecting', tone: 'bad', fix: 'Reconnect', btn: con };
+    if (re) return { w: 'Couldn’t check just now', tone: 'warn', fix: 'Try again', btn: re };
+    if (con) return { w: 'Not connected', tone: 'bad', fix: 'Connect', btn: con };
+    if (dis) return { w: 'Connected', tone: 'ok', fix: 'Open', act: 'social' };
+    return { w: 'Check in Social', tone: '', fix: 'Open', act: 'social' };
+  }
+  function bankRead(){
+    const fb = safe(() => (window.STATE || {}).finBank || {}, {});
+    const n = (fb.accounts || []).filter(a => a && a.status !== 'disconnected').length;
+    const L = safe(() => window.bankLandingNow ? window.bankLandingNow() : null, null);
+    if (!n) return { w: 'Not connected', tone: 'bad', fix: 'Connect', act: 'bank-connect' };
+    if (L && L.action === 'sync') return { w: 'Behind, needs a sync', tone: 'warn', fix: 'Sync now', act: 'bank-sync' };
+    return { w: n === 1 ? 'Connected, 1 account' : 'Connected, ' + n + ' accounts', tone: 'ok', fix: 'Open', act: 'bank-open' };
+  }
+  // The connections, in the order a business owner meets them.
+  function conns(){
+    const out = [];
+    // Google: "Set" means the app is set up; signed in on this device is the account box.
+    const g = plainSt(lbl('google'));
+    // (the same readers setGooglePaint uses for the card's account line)
+    const gLive = safe(() => (window.googleScopesGranted ? window.googleScopesGranted() : []).length > 0, false);
+    if (g.tone === 'ok' && !gLive) { g.w = 'Not signed in on this device'; g.tone = 'warn'; }
+    out.push({ k: 'google', name: 'Google', what: 'Drive, Calendar and Gmail', st: g,
+      fix: g.tone === 'ok' ? 'Open' : g.w === 'Not connected' ? 'Set up' : 'Sign in',
+      btn: g.tone === 'warn' ? cardBtn('google', /setGoogleConnect\(false\)/) : null });
+    const mailErr = safe(() => { const e = (window.STATE || {}).mailLastError; return e && e.why ? String(e.why) : ''; }, '');
+    const m = plainSt(lbl('mail'));
+    if (mailErr) { m.w = 'Last email didn’t send'; m.tone = 'bad'; }
+    out.push({ k: 'mail', name: 'Email', what: 'Send emails as your business', st: m,
+      fix: mailErr || m.tone === 'warn' ? 'See why' : m.tone === 'bad' ? 'Set up' : 'Check',
+      btn: !mailErr && m.tone !== 'warn' && m.tone !== 'bad' ? cardBtn('mail', /setTestMail\(\)/) : null });
+    const sh = plainSt(lbl('shopify'));
+    out.push({ k: 'shopify', name: 'Shopify', what: 'Orders, customers and stock', st: sh,
+      fix: sh.tone === 'ok' ? 'Check' : 'Set up', btn: sh.tone === 'ok' ? cardBtn('shopify', /setTestShopify/) : null });
+    const stp = plainSt(lbl('stripe'));
+    out.push({ k: 'stripe', name: 'Stripe', what: 'Card payments and deposits', st: stp,
+      fix: stp.tone === 'bad' ? 'Set up' : 'Check', btn: stp.tone === 'bad' ? null : cardBtn('stripe', /setTestStripe/) });
+    if (modsOn('money')) { const b = bankRead(); out.push({ k: 'bank', name: 'Bank', what: 'Cash and spending, read only', st: b, fix: b.fix, act: b.act }); }
+    if (modsOn('social')) { const i = igRead(); out.push({ k: 'ig', name: 'Instagram', what: 'Your posts and how they do', st: i, fix: i.fix, btn: i.btn || null, act: i.act }); }
+    const c = plainSt(lbl('claude'));
+    out.push({ k: 'claude', name: 'Enigma', what: 'The assistant, powered by Claude', st: c, fix: c.tone === 'ok' ? 'Open' : 'See how' });
+    return out;
+  }
+  // The name the workspace set for itself (veniaBrandName's own source, read
+  // only); '' when it was never set, so a new business doesn't read "VENIA".
+  const ownName = () => safe(() => { const cd = window.VeniaOS && window.VeniaOS.get('product.careDefaults'); return cd && typeof cd === 'object' ? String(cd.brand || '').trim() : ''; }, '');
+  const openName = () => { const g = document.getElementById('set-carelabel-go'); if (g) g.click(); else if (fn('setOpenCareLabel')) window.setOpenCareLabel(); };
+  // What needs attention, most important first. Each: text, sub, label, run.
+  function nextSteps(C){
+    const out = [], by = (k) => C.find(x => x.k === k);
+    if (signedOut()) out.push({ k: 'signin', late: true, text: 'You’re signed out on this device',
+      sub: 'Your team, earlier versions and bank updates need you signed in. Changes stay on this device until you are.',
+      label: 'Sign in', run: () => { if (fn('bankLandingAct')) window.bankLandingAct('signin'); else if (fn('veniaEnsureSignIn')) window.veniaEnsureSignIn(); } });
+    const ig = by('ig');
+    if (ig && ig.st.w === 'Needs reconnecting') out.push({ k: 'ig', late: true, text: 'Instagram needs reconnecting', sub: 'Posts and numbers in Social stop updating until you do.', label: 'Reconnect', run: () => fixConn(ig) });
+    const ml = by('mail');
+    if (ml && ml.st.w === 'Last email didn’t send') out.push({ k: 'mail', late: true, text: 'Your last email didn’t send', sub: 'The Email card says why and how to fix it.', label: 'See why', run: () => fixConn(ml) });
+    else if (ml && ml.st.tone === 'warn') out.push({ k: 'mail', text: 'Email goes out from a different address', sub: 'Gmail is using your own address. The Email card says how to fix it.', label: 'See why', run: () => fixConn(ml) });
+    const bk = by('bank');
+    if (bk && bk.st.tone === 'warn') out.push({ k: 'bank', text: 'Bank data is behind', sub: 'Cash and spending may be out of date until it syncs.', label: 'Sync now', run: () => fixConn(bk) });
+    const go = by('google');
+    if (go && go.st.tone === 'warn') out.push({ k: 'google', text: 'Sign in to Google on this device', sub: 'Drive, Calendar and Gmail work here once you do.', label: 'Sign in', run: () => fixConn(go) });
+    // The one setup item Today counts ("1 to set up" on the Settings tile).
+    const nag = safe(() => JSON.parse(localStorage.getItem('venia-dismissed-nags') || '[]'), []);
+    const sh = by('shopify');
+    if (sh && sh.st.tone !== 'ok' && nag.indexOf('shopify') < 0) out.push({ k: 'shopify', text: 'Set up Shopify', sub: 'This is the 1 to set up that Today shows. It brings in your online orders and stock.', label: 'Set up', run: () => fixConn(sh) });
+    if (bk && bk.st.tone === 'bad') out.push({ k: 'bankc', text: 'Connect your bank', sub: 'Read only, so nothing here can move money. Cash and spending then fill in on their own.', label: 'Connect', run: () => fixConn(bk) });
+    if (!ownName() && modsOn('product')) out.push({ k: 'name', text: 'Add your business name', sub: 'It goes on your labels and in every draft. It’s kept with the care label in Product.', label: 'Add name', run: openName });
+    return out;
+  }
+  // A connection's own button: the classic card's button, or its exact handler.
+  function fixConn(c){
+    if (!c) return;
+    if (c.btn) { c.btn.click(); setTimeout(VN.schedule, 300); return; }
+    if (c.act === 'social') { try { window.cpGoto('mk'); } catch(e){} return; }
+    if (c.act === 'bank-connect') {
+      const b = $$('#cmd-bank-body button[onclick*="bankConnect"]')[0];
+      if (b) b.click(); else if (fn('bankConnect')) window.bankConnect();
+      return;
+    }
+    if (c.act === 'bank-sync') { if (fn('bankLandingAct')) window.bankLandingAct('sync'); else if (fn('bankSyncTxns')) window.bankSyncTxns(); setTimeout(VN.schedule, 300); return; }
+    if (c.act === 'bank-open') { openMoneyCash(); return; }
+    openCard(c.k);
+  }
+  function openMoneyCash(){
+    try { window.cpGoto('cmd'); } catch(e){ return; }
+    setTimeout(() => { const n = $('#cp-screen-cmd .ag-nav-item[onclick*="cmd-bank"]'); if (n) n.click(); }, 120);
+  }
+  // Open the classic Connections page at one card.
+  function openCard(k){
+    if (k === 'bank') { openMoneyCash(); return; }
+    if (k === 'ig') { try { window.cpGoto('mk'); } catch(e){} return; }
+    openSection('set-connections', () => k === 'dev' ? openAdvanced() : cardOf(k));
+  }
+  function openAdvanced(){
+    const d = document.getElementById('set-advanced');
+    if (d && !d.open) { const sm = $('summary', d); if (sm) sm.click(); }
+    return d;
+  }
+  let stepI = 0;   // which item the Next step panel shows (view state only)
+  function stepHtml(list){
+    if (!list.length) return '<div class="vn-set-next"><div class="vn-set-next-t"><span>Where it stands</span><b>Nothing here needs you right now</b></div></div>';
+    if (stepI >= list.length) stepI = 0;
+    const s = list[stepI];
+    return '<div class="vn-set-next' + (s.late ? ' late' : '') + '"><div class="vn-set-next-t"><span>' + (stepI === 0 ? 'Next step' : 'Also (' + (stepI + 1) + ' of ' + list.length + ')') + '</span><b>' + esc(s.text) + '</b>'
+      + (s.sub ? '<small>' + esc(s.sub) + '</small>' : '') + '</div>'
+      + '<div class="vn-set-next-a"><button type="button" class="vn-set-next-b" data-step="1">' + esc(s.label) + '</button>'
+      + (list.length > 1 ? '<button type="button" class="vn-set-next-n" data-stepnext="1">' + (stepI + 1 < list.length ? 'Next (' + (stepI + 2) + ' of ' + list.length + ')' : 'Back to the first') + '</button>' : '')
+      + '</div></div>';
+  }
+  function connRow(c){
+    const tone = c.st.tone === 'ok' ? 'vn-set-ok' : c.st.tone === 'bad' ? 'vn-set-bad' : c.st.tone === 'warn' ? 'vn-set-warn' : '';
+    return '<div class="vn-row vn-set-row vn-set-crow">'
+      + '<button type="button" class="vn-set-cmain" data-card="' + esc(c.k) + '" aria-label="' + esc(c.name + ': ' + c.st.w + '. Open') + '">'
+      + '<span class="vn-set-b"><span class="vn-set-n">' + esc(c.name) + '</span>'
+      + '<small><span class="' + tone + '">' + esc(c.st.w) + '</span> · ' + esc(c.what) + '</small></span></button>'
+      + '<button type="button" class="vn-btn vn-set-fix" data-fix="' + esc(c.k) + '" aria-label="' + esc(c.fix + ' ' + c.name) + '">' + esc(c.fix) + '</button></div>';
+  }
+  let lastC = [], lastSteps = [], lastSig = '';
   function homeHtml(){
-    const C = connections();
-    const claude = C.find(c => c.key === 'claude');
-    const conns = C.filter(c => c.key !== 'claude');
-    const st = (c) => c.status ? '<span class="' + (c.ok ? 'vn-set-ok' : '') + '">' + esc(c.status) + '</span>' : '';
+    const C = conns(), steps = nextSteps(C);
+    // A different list starts again at its first item.
+    const sig = steps.map(x => x.k).join(',');
+    if (sig !== lastSig) { stepI = 0; lastSig = sig; }
+    lastC = C; lastSteps = steps;
     const n = claudeN();
-    const left = '<div class="vn-sec">Connections</div><div class="vn-list">'
-      + conns.map((c, i) => row('data-conn="' + i + '"', c.name, '', st(c))).join('') + '</div>';
-    const right = '<div class="vn-sec">Assistant</div><div class="vn-list">'
-      + row('data-conn="claude"', 'Enigma', 'Claude AI, across the app', claude ? st(claude) : '')
-      + (n ? row('data-claude="1"', 'Changes from Claude', 'Nothing is applied until you say yes', '<span class="vn-set-bdg">' + n + '</span>') : '')
-      + (fn('todayDigestToggle') ? row('data-digest="1"', 'Morning brief', 'Today’s urgent items at 7:00 AM', digestOn() ? 'On' : 'Off') : '')
-      + row('data-voice="1"', 'Brand voice', 'What Enigma writes in', '')
-      + '</div>'
-      + '<div class="vn-sec">Workspace</div><div class="vn-list">'
-      + ['set-team', 'set-modules', 'set-security'].map(id => { const s = SECTIONS.find(x => x.id === id); return row('data-sec="' + id + '"', s.label, s.sub, ''); }).join('')
-      + '</div>'
-      + '<div class="vn-sec">Data</div><div class="vn-list">'
-      + ['set-data', 'set-about'].map(id => { const s = SECTIONS.find(x => x.id === id); return row('data-sec="' + id + '"', s.label, s.sub, ''); }).join('')
-      + '</div>';
-    return '<div class="vn-set-cols"><div>' + left + '</div><div>' + right + '</div></div>';
+    const M = (window.VENIA_MODS || []).filter(m => m && m.id);
+    const onN = M.filter(m => modsOn(m.id)).length;
+    const brand = ownName();
+    const people = safe(() => (window.__teamPeople || []).length, 0);
+    const build = safe(() => String(window.VENIA_BUILD || ''), '');
+    const grp = (id, h, body) => '<section class="vn-set-grp" data-grp="' + id + '"' + (id === 'conns' ? ' id="vn-set-conns"' : '') + '><div class="vn-sec">' + esc(h) + '</div><div class="vn-list">' + body + '</div></section>';
+    const biz = grp('biz', 'Your business',
+      row('data-act="name"', 'Business name', modsOn('product') ? 'Shown on labels and in drafts. Change it on the care label in Product.' : 'Shown on labels and in drafts', brand ? esc(brand) : '<span class="vn-set-warn">Not set</span>')
+      + row('data-act="brand"', 'Brand look and voice', 'So every draft sounds like you', '')
+      + (fn('todayDigestToggle') ? row('data-digest="1"', 'Morning brief', 'What needs you, at 7:00 AM on this device', digestOn() ? 'On' : 'Off') : '')
+      + (n ? row('data-claude="1"', 'Changes from Enigma', 'Nothing is applied until you say yes', '<span class="vn-set-bdg">' + n + '</span>') : ''));
+    const mods = grp('mods', 'Modules',
+      row('data-sec="set-modules"', 'Modules', 'Turn tools on, or hide the ones you don’t use', esc(onN + ' of ' + M.length + ' on'))
+      + (M.some(m => m.id === 'goods') && !modsOn('goods') ? row('data-sec="set-modules"', 'Goods', 'For products that aren’t clothing, like candles or skincare', 'Off') : ''));
+    const ppl = grp('ppl', 'People and access',
+      row('data-sec="set-team"', 'Team and access', 'Invite someone and choose what they can open', people ? esc(people + (people === 1 ? ' person' : ' people')) : '')
+      + row('data-act="portal"', 'Sales agents', 'Their own sign-in, with only the shops and orders they need', '')
+      + row('data-sec="set-security"', 'Sign-in and security', 'Team sign-in and Face ID on this device', signedOut() ? '<span class="vn-set-warn">Signed out</span>' : ''));
+    const cn = grp('conns', 'Connections', C.map(connRow).join('')
+      + row('data-card="dev"', 'Developer keys', 'Supabase, News API, Google Cloud and an Instagram token. Set once, by whoever built your setup.', ''));
+    const data = grp('data', 'Data and backups',
+      row('data-sec="set-data"', 'Export and restore', 'Download everything as one file, or bring a file back', '')
+      + row('data-act="versions"', 'Earlier versions', 'Undo changes from the last 30 days', '')
+      + row('data-act="tools"', 'More tools', 'Activity log, Google Drive, fit notes and CLO3D', ''));
+    const about = grp('about', 'About',
+      row('data-sec="set-about"', 'About this app', '', build ? esc('Build ' + build) : '')
+      + row('data-act="design"', 'Design', 'You’re trying the new design on this device', 'New'));
+    return stepHtml(steps) + '<div class="vn-set-cols"><div>' + biz + mods + ppl + '</div><div>' + cn + data + about + '</div></div>';
   }
   /* Build 772: Media contacts and Care label only point to where they live
      now, so each reads as one row that goes there (a tap clicks the
@@ -148,6 +297,45 @@
       if (w && el.textContent !== w[1]) el.textContent = w[1];
     });
   }
+  /* Build 786: Team and access says how to invite in three steps, in plain
+     words; the classic notes on how access is enforced are hidden (CSS, under
+     html.vn-on) and said once in one short line. A team list that didn't
+     load says why it may be and offers "Try again" (teamRender, on a tap). */
+  function paintTeam(){
+    const sec = document.getElementById('set-team'), box = sec && $(':scope > .ag-content > div', sec);
+    if (!box) return;
+    if (!$(':scope > .vn-set-how', box)) {
+      const h = document.createElement('div'); h.className = 'vn-set-how';
+      h.innerHTML = '<p class="vn-set-p">Give someone access to only the parts they need. Only founders can give or take away access.</p>'
+        + '<ol class="vn-set-steps"><li><b>Type their email and pick a role.</b><span>The role ticks the modules for them. Change the ticks if you like.</span></li>'
+        + '<li><b>Tap Grant access.</b><span>Nothing is sent yet.</span></li>'
+        + '<li><b>On their row, tap Email invite.</b><span>Or copy their sign-in link and send it yourself. It works once, for an hour.</span></li></ol>'
+        + '<p class="vn-set-fine">They only ever receive the modules you tick, and Today. Sales shows your prices, never your costs. Enigma can do only what they can.</p>';
+      const lab = $(':scope > .micro-label', box);
+      if (lab) lab.insertAdjacentElement('afterend', h); else box.insertBefore(h, box.firstChild);
+    }
+    const list = document.getElementById('team-list');
+    const bad = !!(list && list.children.length === 1 && /var\(--red\)/.test(list.firstElementChild.getAttribute('style') || ''));
+    let note = $(':scope > .vn-set-tmerr', box);
+    if (bad && !note && list) {
+      note = document.createElement('div'); note.className = 'vn-set-tmerr';
+      note.innerHTML = '<span>Your team didn’t load. You may be signed out or offline. Sign in under Sign-in and security, then try again.</span>'
+        + '<button type="button" class="vn-btn">Try again</button>';
+      $('button', note).addEventListener('click', () => { if (fn('teamRender')) window.teamRender(); setTimeout(VN.schedule, 400); });
+      list.insertAdjacentElement('beforebegin', note);
+    } else if (!bad && note) note.remove();
+  }
+  /* About: the way back to the classic design, beside the build. */
+  function paintAbout(){
+    const sec = document.getElementById('set-about'), c = sec && $(':scope > .ag-content > div', sec);
+    if (!c || $(':scope > .vn-set-go', c)) return;
+    const box = document.createElement('div'); box.className = 'vn-set-go vn-set-go-after';
+    box.innerHTML = '<div class="vn-list">' + row('data-go="1"', 'Back to the classic design', 'Same tools and the same data, laid out as before', '') + '</div>';
+    box.addEventListener('click', ev => { if (!ev.target.closest('[data-go]')) return;
+      VN.sheet('Design', '<p class="vn-set-p">You’re trying the new design on this device only. The classic design has the same tools and the same data, laid out as before.</p>',
+        { action: { label: 'Back to classic', run: () => { VN.closeSheet(); VN.classic(); } } }); });
+    c.appendChild(box);
+  }
   let lastHome = '';
   function paintSettings(sc){
     hook();
@@ -177,23 +365,35 @@
     if (!home && shown() === 'set-modules') paintModules();
     if (!home && GO[shown()]) paintGo(shown());
     if (!home && shown() === 'set-data') paintData();
+    if (!home && shown() === 'set-team') paintTeam();
+    if (!home && shown() === 'set-about') paintAbout();
   }
+  // An element of a classic section to scroll to, once it is shown.
+  const near = (sel, up) => () => { const el = $(sel); return el && up ? el.closest(up) || el : el; };
   function onHomeClick(ev){
     const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.step) { const s = lastSteps[stepI]; if (s) s.run(); return; }
+    if (b.dataset.stepnext) { stepI = stepI + 1 < lastSteps.length ? stepI + 1 : 0; lastHome = ''; VN.schedule(); return; }
+    if (b.dataset.fix) { fixConn(lastC.find(c => c.k === b.dataset.fix)); return; }
+    if (b.dataset.card) { openCard(b.dataset.card); return; }
     if (b.dataset.sec) { openSection(b.dataset.sec); return; }
-    if (b.dataset.conn) {
-      const C = connections();
-      const c = b.dataset.conn === 'claude' ? C.find(x => x.key === 'claude') : C.filter(x => x.key !== 'claude')[+b.dataset.conn];
-      openSection('set-connections', () => c && c.card);
+    const act = b.dataset.act;
+    if (act === 'name') { if (modsOn('product')) openName(); return; }
+    if (act === 'brand') { try { window.cpGoto('br'); } catch(e){} return; }
+    if (act === 'portal') { openSection('set-team', near('#set-team-portal')); return; }
+    if (act === 'versions') { openSection('set-data', near('#set-versions', 'div[style*="padding:20px"]')); return; }
+    if (act === 'tools') { openSection('set-data', near('#set-data button[onclick*="activity"]', 'div[style*="padding:16px"]')); return; }
+    if (act === 'design') {
+      VN.sheet('Design', '<p class="vn-set-p">You’re trying the new design on this device only. The classic design has the same tools and the same data, laid out as before.</p>',
+        { action: { label: 'Back to classic', run: () => { VN.closeSheet(); VN.classic(); } } });
       return;
     }
     if (b.dataset.claude) { const p = document.getElementById('vci-pill'); if (p) p.click(); else if (window.veniaClaudeInbox) window.veniaClaudeInbox.open(); return; }
-    if (b.dataset.voice) { try { window.cpGoto('br'); } catch(e){} return; }
     if (b.dataset.digest) {
       const on = digestOn();
       const body = '<p class="vn-set-p">' + (on
-        ? 'Each morning at 7:00 AM this device gets a notification with Today’s urgent items, even when the app is closed.'
-        : 'Turn it on to get Today’s urgent items as a notification at 7:00 AM on this device, even when the app is closed.') + '</p>';
+        ? 'Each morning at 7:00 AM this device gets a notification with what needs you today, even when the app is closed.'
+        : 'Turn it on to get what needs you today as a notification at 7:00 AM on this device, even when the app is closed.') + '</p>';
       VN.sheet('Morning brief', body, { action: { label: on ? 'Turn off' : 'Turn on', run: () => { VN.closeSheet(); try { window.todayDigestToggle(); } catch(e){} setTimeout(VN.schedule, 50); } } });
     }
   }
@@ -278,9 +478,15 @@
   /* Open one Settings section from elsewhere (Today's setup list): the same
      rail tap as the home list, once Settings is the screen. */
   VN.settingsOpen = function(id){
-    if (VN.current() === 'set') { openSection(id); return; }
+    // Build 786: "Connections" opens the home list at its Connections group,
+    // where the bank and Instagram sit beside the rest (the classic page has
+    // neither), each with its own button.
+    const go = id === 'set-connections' ? () => { home = true; lastHome = ''; VN.schedule();
+      setTimeout(() => { const g = document.getElementById('vn-set-conns'); if (g) { try { g.scrollIntoView({ block: 'start' }); } catch(e){} } }, 120); }
+      : () => openSection(id);
+    if (VN.current() === 'set') { go(); return; }
     try { window.cpGoto('set'); } catch(e){ return; }
-    setTimeout(() => openSection(id), 140);
+    setTimeout(go, 140);
   };
 
   VN.module('set', {
@@ -291,7 +497,7 @@
       { label: 'Modules', go: () => openSection('set-modules') },
       { label: 'About', go: () => openSection('set-about') }
     ],
-    home(){ home = true; },
+    home(){ home = true; stepI = 0; },
     after: paintSettings
   });
   hook();
