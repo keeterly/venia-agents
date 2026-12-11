@@ -665,8 +665,10 @@
     mkNx = nextPost(pl);
     let h = (mkNx ? nextPanel(mkNx) : '') + socHead(pl);
     if (v !== 'feed' || !pl.planned.length) return h;
-    const max = VN.isPhone() ? 3 : 6, rows = pl.planned.slice(0, max);
-    h += '<div class="vn-list vn-mk-list">' + rows.map(postRow).join('') + '</div>';
+    // Build 783: on a phone the grid itself is the list (each tile shows its
+    // day and what it needs), so the rows wait in Calendar.
+    const max = VN.isPhone() ? 0 : 6, rows = pl.planned.slice(0, max);
+    if (rows.length) h += '<div class="vn-list vn-mk-list">' + rows.map(postRow).join('') + '</div>';
     if (pl.planned.length > max) h += '<div class="vn-pr-tools"><button type="button" class="vn-pr-link" data-act="cal">See all ' + pl.planned.length + ' in Calendar</button></div>';
     return h;
   }
@@ -739,6 +741,84 @@
       setCls(day, 'vn-mk-past', !!key && key < t);
     });
   }
+  /* ── Build 783: the grid reads like the profile ────────────────────────
+     One continuous grid, the way Instagram draws it: the planned posts
+     first, the one going out last at top left (Instagram shows newest
+     first), then what is already posted, with no section break and no grey
+     filler. Presentation only: the planned tiles are the app's own buttons
+     (moved, never rebuilt, so select, drag and the keyboard still work);
+     the posted tiles are drawn here from the feed the app already holds in
+     memory (socLiveItems), as plain links to the post on Instagram. A reel
+     set to the Reels tab only is left out, as on the profile. Nothing is
+     fetched, written or kept. */
+  const IG_ICON = {
+    reel: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 8.5h17M9 3.5l3 5M14.5 3.5l3 5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M10 11.5v6l5-3z" fill="currentColor"/></svg>',
+    video: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg>',
+    carousel: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="13.5" height="13.5" rx="2.5" fill="currentColor"/><path d="M4.5 7.5v10a2.5 2.5 0 0 0 2.5 2.5h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
+  };
+  const KIND_WORD = { reel: 'Reel', video: 'Video', carousel: 'Carousel', single: 'Photo' };
+  const igLink = (u) => /^https:\/\/(www\.)?instagram\.com\//.test(String(u || '')) ? String(u) : '';
+  function liveTile(m, first){
+    const when = String(m.at || '').slice(0, 10);
+    const label = [KIND_WORD[m.kind] || 'Post', when ? socShort(when) : '', String(m.caption || '').replace(/\s+/g, ' ').slice(0, 90)].filter(Boolean).join(' · ');
+    const href = igLink(m.permalink);
+    const tag = href ? 'a' : 'span';
+    return '<' + tag + ' class="vn-mk-lt' + (first ? ' vn-mk-lt0' : '') + '"' + (href ? ' href="' + esc(href) + '" target="_blank" rel="noopener noreferrer"' : '')
+      + ' title="' + esc(label) + '" aria-label="' + esc(label) + '">'
+      + (m.mediaUrl ? '<img src="' + esc(m.mediaUrl) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' : '<span class="vn-mk-lt-t">' + esc(String(m.caption || 'Posted').slice(0, 48)) + '</span>')
+      + (IG_ICON[m.kind] ? '<span class="vn-mk-lt-i">' + IG_ICON[m.kind] + '</span>' : '')
+      + (first ? '<span class="vn-mk-lt-p">Posted</span>' : '')
+      + '</' + tag + '>';
+  }
+  const dropAll = (list) => list.forEach(n => n.parentNode && n.parentNode.removeChild(n));
+  function socGrid(sc){
+    const g = $('#soc-grid', sc); if (!g) return;
+    setCls(g, 'vn-mk-g', true);
+    // planned: last out at top left. Once per classic render (a new grid
+    // element comes with every render, so the flag goes with it).
+    if (!g.__vnRev) {
+      g.__vnRev = true;
+      const ps = $$(':scope > .soc-tile[data-plan="1"]', g);
+      if (ps.length > 1) { const at = ps[ps.length - 1].nextSibling; ps.slice().reverse().forEach(t => g.insertBefore(t, at)); }
+    }
+    const live = safe(() => socLiveItems(), null);
+    const feed = g.parentElement;
+    let note = '';
+    if (Array.isArray(live)) {
+      const shown = live.filter(m => m && m.onGrid !== false && !(m.kind === 'reel' && m.sharedToFeed === false));
+      const hid = live.length - shown.length;
+      const sig = shown.map(m => m.id + '|' + String(m.mediaUrl || '').length + '|' + m.kind).join(',');
+      const mine = $$(':scope > .vn-mk-lt', g);
+      if (g.__vnLiveSig !== sig || mine.length !== shown.length) {
+        dropAll(mine);
+        g.insertAdjacentHTML('beforeend', shown.map((m, i) => liveTile(m, i === 0)).join(''));
+        g.__vnLiveSig = sig;
+      }
+      setCls(g, 'vn-mk-own', true);
+      // the Instagram line counts what the grid shows
+      const ig = $('.soc-ig', sc);
+      const sp = ig && $$(':scope > span', ig).find(x => !x.children.length && /^\d+ (live|posts?)\b/.test(x.textContent));
+      if (sp) setTxt(sp, sp.textContent.replace(/^\d+ (live|posts?)\b/, plural(shown.length, 'post')));
+      note = (hid ? plural(hid, 'reel') + ' set to show in the Reels tab only ' + (hid === 1 ? 'is' : 'are') + ' left out, as on Instagram. ' : '')
+        + 'Collab posts started from another account don’t come through Instagram’s connection, so they aren’t shown here.';
+    } else {
+      dropAll($$(':scope > .vn-mk-lt', g)); g.__vnLiveSig = '';
+      setCls(g, 'vn-mk-own', false);
+      $$(':scope > .soc-tile[data-plan="0"]', g).forEach((t, i) => { const want = i === 0; if (t.hasAttribute('data-vn-p0') !== want) { if (want) t.setAttribute('data-vn-p0', ''); else t.removeAttribute('data-vn-p0'); } });
+      const bs = $('.soc-bound-s', g);
+      if (bs) note = txt(bs).replace(/ · not editable$/, '').replace(/ · unverified$/, ', not checked with Instagram') + '.';
+    }
+    const n0 = feed && $(':scope > .vn-mk-gnote', feed);
+    if (!note) { if (n0) dropAll([n0]); return; }
+    const n = n0 || document.createElement('p');
+    if (!n0) n.className = 'vn-mk-gnote';
+    if (n.previousElementSibling !== g) g.insertAdjacentElement('afterend', n);
+    setTxt(n, note);
+  }
+  /* The bar for a selected post floats at the foot of the screen; its
+     arrows pointed the old way round, so the words say it instead. */
+  const BAR_WORD = [[/^← Earlier$/, 'Earlier'], [/^Later →$/, 'Later']];
+  function socBarWords(sc){ $$('.soc-bar > .ag-btn', sc).forEach(b => reword(b, BAR_WORD)); }
   /* Plain words on the classic parts that stay: the Instagram line, the
      posted boundary, the campaign page. Text only, and only when it differs. */
   const IG_WORD = [[/^Could not check Instagram just now:.*$/, 'Can’t reach Instagram right now'], [/^not connected$/, 'Not connected']];
@@ -830,6 +910,7 @@
     if (s !== 'social') return;
     const pl = socPane(sc, v);
     if (pl && v === 'feed') socTiles(sc, pl);
+    if (v === 'feed') { socGrid(sc); socBarWords(sc); }
     if (pl && v === 'calendar') socAgenda(sc, pl);
     socWords(sc, v);
     socSheets();
