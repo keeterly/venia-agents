@@ -105,11 +105,15 @@
     if (!d) { if (host.__h !== '') { host.__h = ''; host.innerHTML = ''; } pane.classList.remove('vn-src-on'); return; }
     last = d.rows;
     let h;
+    // Build 768: Goods batches' short materials first, in their own units
+    // (modules/goods/goods.js; '' while Goods is off). Its buttons call
+    // goodsOpenBatch / goodsMarkReceived, Goods' own handlers, on a tap.
+    let gd = ''; try { gd = typeof window.goodsToBuyHtml === 'function' ? (window.goodsToBuyHtml() || '') : ''; } catch(e){ gd = ''; }
     // Build 761: one plain line and one action (the Materials tab's own
     // "+ Add material", openMatModal).
-    if (!d.rows.length) h = '<div class="vn-src-empty"><p>Add a material and the products that use it. What you need to buy adds up here.</p>'
+    if (!d.rows.length) h = gd ? gd : '<div class="vn-src-empty"><p>Add a material and the products that use it. What you need to buy adds up here.</p>'
       + '<button type="button" class="vn-pri" data-act="add">+ Add material</button></div>';
-    else h = headline(d.rows) + '<div class="vn-list vn-src-list">' + d.rows.map(rowHtml).join('') + '</div>' + notesHtml();
+    else h = gd + headline(d.rows) + '<div class="vn-list vn-src-list">' + d.rows.map(rowHtml).join('') + '</div>' + notesHtml();
     if (host.__h !== h) { const open = !!$('.vn-src-how[open]', host); host.__h = h; host.innerHTML = h; if (open) { const dd = $('.vn-src-how', host); if (dd) dd.open = true; } }
     if (!pane.classList.contains('vn-src-on')) pane.classList.add('vn-src-on');
   }

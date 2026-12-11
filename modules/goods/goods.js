@@ -18,8 +18,11 @@
    (modules/next/goods.js registers it with the frame and goods.css there
    restyles it to the mockup).
 
-   Phase 2 (not built): Sales' catalogue and quotes read goods.items; a
-   batch's materials go to Sourcing's "To buy" (goodsBatchNeeds is the hook). */
+   Phase 2 (Build 768): Sales' catalogue, line sheets and quotes, Sourcing's
+   "To buy" and Money's P&L read Goods through goodsLink, goodsLineSheetHtml,
+   goodsToBuyHtml and goodsMoneyHtml below; each returns nothing while Goods
+   is off. Their only writes are taps on Goods' own records (lsOff on a
+   product, received on a batch). */
 (function(){
   'use strict';
   if (window.goodsOpen) return;
@@ -711,11 +714,19 @@
     const f = { variant: b0 ? b0.variant || '' : (ui.v || vs[0] || ''), qty: b0 ? num(b0.qty) : 100, maker: b0 ? trim(b0.maker) : trim(it && it.maker),
       readyBy: b0 ? b0.readyBy || '' : '', status: b0 ? b0.status || 'planned' : 'planned' };
     let s = null;
+    // Build 768: what Sourcing marked received for this batch (its own
+    // record, received {matId: amount}); shown only once something is in.
+    const haveTxt = n => {
+      const rec = b0 && b0.received && typeof b0.received === 'object' ? b0.received : null;
+      if (!rec || !(num(rec[n.id]) > 0)) return '';
+      const have = num(rec[n.id]), left = n.need - have;
+      return ' · have ' + esc(amt(have, n.unit)) + (left > 0.0001 ? ', buy ' + esc(amt(left, n.unit)) : ', enough');
+    };
     const needsHtml = () => {
       if (!it) return '<p class="gd-hint">This batch’s product was deleted.</p>';
       const ns = batchNeeds(it, f.variant, f.qty), c = costOf(it, f.variant);
       return '<div class="gd-sec">Materials needed <span>for ' + f.qty + '</span></div>'
-        + (ns.length ? '<div class="gd-list">' + ns.map(n => '<div class="gd-row gd-nrow"><span class="gd-rb"><span class="gd-rt">' + esc(n.name) + '</span><span class="gd-rm">' + esc(n.supplier || '') + '</span></span>'
+        + (ns.length ? '<div class="gd-list">' + ns.map(n => '<div class="gd-row gd-nrow"><span class="gd-rb"><span class="gd-rt">' + esc(n.name) + '</span><span class="gd-rm">' + esc(n.supplier || '') + haveTxt(n) + '</span></span>'
           + '<span class="gd-amt"><b>' + esc(amt(n.need, n.unit)) + '</b><small>' + (n.priced ? money(n.cost) : '') + '</small></span></div>').join('') + '</div>'
           : '<p class="gd-hint">Add the materials on the product’s Materials tab and they add up here.</p>')
         + '<div class="gd-strip gd-mt">' + cell('Batch cost', money(c.unit * f.qty), 1) + cell('Each', money(c.unit)) + cell('Materials', String(ns.length)) + '</div>'
@@ -763,6 +774,169 @@
     });
     s.body.addEventListener('input', ev => { if (ev.target.id === 'gd-b-qty') { read(); $('.gd-needs', s.body).innerHTML = needsHtml(); } });
   }
+
+  /* ── Build 768: Goods in Sales, Sourcing and Money ─────────────────────
+     Everything here is a read, except two taps that write Goods' OWN
+     records through save(): "on the catalogue" (goodsItems[].lsOff) and
+     "received" (goodsBatches[].received {matId: amount}). Sales, Sourcing
+     and Money call these; with Goods off every one returns nothing ('' or
+     []), so those screens are exactly as they were. */
+  const isReady = it => readyN(it) === 6;
+  const byCode = (a, b) => String(a.code || '').localeCompare(String(b.code || ''), undefined, { numeric: true });
+  const sid = s => String(s == null ? '' : s).replace(/[^A-Za-z0-9_-]/g, '');
+  // The step(s) a product still needs, in a few words, for "Not ready yet".
+  function needsWords(it){
+    const left = steps(it).filter(s => !s.done).map(s => s.t.toLowerCase());
+    if (!left.length) return '';
+    if (left.length > 2) return 'Needs ' + left.length + ' steps';
+    return 'Needs ' + left.join(' and ');
+  }
+  // A catalogue / line sheet row, the same shape as slLsRowFrom's, tagged.
+  function lsRow(it, withCost){
+    const vs = variants(it), c = costOf(it, vs[0] || '');
+    const r = { source: 'goods', goodsId: it.id, code: it.code || '', gender: '', name: it.name || '', category: trim(it.category) || 'Goods', season: '',
+      fabric: '', colors: '', sizes: vs.join(', '), wholesale: num(it.wholesale) || 0, retail: num(it.shop) || 0, moq: '',
+      photo: /^(https?:|data:image\/|\/)/.test(trim(it.photo)) ? trim(it.photo) : '', coo: trim((it.label || {}).origin), composition: '',
+      vendor: '', drop: '', desc: trim(it.desc), bestSeller: false, carryOver: false };
+    if (withCost) { r.cost = c.unit; r.costLanded = false; }
+    return r;
+  }
+  window.goodsLink = {
+    on: () => on(),
+    find: id => (on() ? byId(id) : null),
+    ready: () => (on() ? items().filter(isReady).sort(byCode) : []),
+    // Rows for a NEW export or freeze. Published (frozen) sheets are never
+    // touched: they keep the rows they were frozen with.
+    lsRows: withCost => (on() ? items().filter(it => isReady(it) && it.lsOff !== true).sort(byCode).map(it => lsRow(it, !!withCost)) : []),
+    label: it => (it ? [it.code, it.name].filter(Boolean).join(' — ') : ''),
+    variants: it => (it ? variants(it) : []),
+    wholesale: it => (it ? num(it.wholesale) : 0),
+    // For a quote / order line's document: what the style record gives an
+    // apparel line (code, name, photo, a second line).
+    docStyle: id => { const it = on() ? byId(id) : null; if (!it) return null;
+      return { styleId: it.code || '', name: it.name || '', photoUrl: lsRow(it).photo, fabric: trim(it.category), colors: '' }; }
+  };
+  // Sales > Wholesale catalogue (line sheet preview): the Goods group.
+  window.goodsLineSheetHtml = function(canEdit){
+    if (!on() || !items().length) return '';
+    const ready = items().filter(isReady).sort(byCode), not = items().filter(it => !isReady(it)).sort(byCode);
+    const onN = ready.filter(it => it.lsOff !== true).length;
+    const ro = canEdit === false || !canWriteGoods();
+    let h = '<div class="gd-ls" style="margin-top:22px"><div class="ag-sec-head"><h2 class="ag-sec-title">Goods</h2>'
+      + '<div class="ag-sec-actions" style="font-size:10px;color:var(--muted)">' + ready.length + ' ready · from Goods</div></div>';
+    if (ready.length) {
+      h += '<div style="font-size:10.5px;color:var(--muted);margin:0 0 8px">' + onN + ' on the sheet. Ready products go on the next sheet you export or freeze; sheets already frozen stay as they were. Tick a product to put it on or take it off.</div>'
+        + '<div class="ag-list"><div class="ag-list-row ag-list-row-h"><div>Product</div><div>Category</div><div>Wholesale</div><div>Sizes</div><div>Status</div></div>'
+        + ready.map(it => { const o = it.lsOff !== true; return '<div class="ag-list-row"' + (o ? '' : ' style="opacity:.6"') + '>'
+          + '<div style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" ' + (o ? 'checked' : '') + (ro ? ' disabled' : '')
+          + ' onchange="goodsSetOnSheet(\'' + sid(it.id) + '\',this.checked)" aria-label="On the line sheet" style="margin-top:2px;flex:0 0 auto">'
+          + '<div style="min-width:0"><div class="ag-lr-name">' + esc(it.code || '') + ' — ' + esc(it.name || '') + '</div><div class="ag-lr-sub">' + esc(trim(it.desc)) + (o ? '' : ' · <span style="color:var(--amber)">Taken off by hand</span>') + '</div></div></div>'
+          + '<div class="ag-lr-mono" style="font-size:10px">' + esc(trim(it.category).toUpperCase() || 'GOODS') + '</div>'
+          + '<div class="ag-lr-mono">' + (num(it.wholesale) ? money(num(it.wholesale)) : '—') + '</div>'
+          + '<div class="ag-lr-mono" style="font-size:10px">' + esc(variants(it).join(', ') || '—') + '</div>'
+          + '<div><span class="ag-badge ag-b-active">ready</span></div></div>'; }).join('') + '</div>';
+    } else h += '<div style="padding:14px;border:1px dashed var(--border);font-size:10.5px;color:var(--muted)">No Goods product is ready yet. One joins the catalogue once all six steps are done.</div>';
+    if (not.length) {
+      h += '<div class="ag-sec-head" style="margin-top:16px"><h2 class="ag-sec-title" style="font-size:12px">Not ready yet</h2><div class="ag-sec-actions" style="font-size:10px;color:var(--muted)">' + not.length + ' · not shown to buyers</div></div>'
+        + '<div class="ag-list">' + not.map(it => '<div class="ag-list-row" style="opacity:.7;cursor:pointer" onclick="goodsOpenItem(\'' + sid(it.id) + '\')">'
+          + '<div><div class="ag-lr-name">' + esc(it.code || '') + ' — ' + esc(it.name || 'Untitled') + '</div><div class="ag-lr-sub" style="color:var(--amber)">' + esc(needsWords(it)) + '</div></div>'
+          + '<div class="ag-lr-mono" style="font-size:10px">' + esc(trim(it.category).toUpperCase()) + '</div>'
+          + '<div class="ag-lr-mono">' + (num(it.wholesale) ? money(num(it.wholesale)) : '—') + '</div>'
+          + '<div class="ag-lr-mono" style="font-size:10px">' + readyN(it) + ' of 6</div>'
+          + '<div><span class="ag-badge ag-b-draft">not ready</span></div></div>').join('') + '</div>';
+    }
+    return h + '</div>';
+  };
+  function canWriteGoods(){ try { return typeof window.moduleWritable !== 'function' || !!window.moduleWritable('goods'); } catch(e){ return true; } }
+  function after768(){
+    try { const sl = document.getElementById('cp-screen-sl'); if (sl && sl.classList.contains('active') && typeof window.agNavSl === 'function') window.agNavSl('linesheets'); } catch(e){}
+    try { if (typeof window.fnRender === 'function') window.fnRender(); } catch(e){}
+    try { if (window.VN && window.VN.schedule) window.VN.schedule(); } catch(e){}
+  }
+  // A tap on the catalogue's tick box. Writes Goods' own record only.
+  window.goodsSetOnSheet = function(id, want){
+    const it = on() && byId(id); if (!it) return;
+    if (!canWriteGoods()) { toast('Ask a founder to change what is on the catalogue.', 'warning'); return; }
+    if (want) delete it.lsOff; else it.lsOff = true;
+    touch(it); commit(); after768();
+    try { if (typeof window.logActivity === 'function') window.logActivity((want ? 'On the line sheet: ' : 'Off the line sheet: ') + (it.code || '') + ' ' + (it.name || '')); } catch(e){}
+  };
+
+  // Sourcing > To buy: what open batches are short of, per supplier.
+  function costFor(m, amount){
+    const price = num(m.price); if (!price) return null;
+    const a = conv(amount, m.unit || 'units', m.priceUnit || m.unit || 'units');
+    return a == null ? null : a * price;
+  }
+  function shortRows(){
+    const out = [];
+    batches().filter(b => b.status !== 'done').forEach(b => {
+      const it = byId(b.itemId); if (!it) return;
+      const rec = (b.received && typeof b.received === 'object') ? b.received : {};
+      mats(it).forEach(m => {
+        const need = round(amountFor(m, b.variant || '') * num(b.qty), 4);
+        if (!(need > 0)) return;
+        const have = Math.min(num(rec[m.id]), need), short = round(need - have, 4);
+        out.push({ b, it, m, need, have, short, unit: m.unit || 'units', supplier: trim(m.supplier), cost: short > 0 ? costFor(m, short) : 0 });
+      });
+    });
+    return out;
+  }
+  window.goodsToBuyHtml = function(){
+    if (!on()) return '';
+    const all = shortRows();
+    if (!all.length) return '';
+    const short = all.filter(r => r.short > 0), got = all.filter(r => r.have > 0);
+    const bs = []; short.forEach(r => { if (bs.indexOf(r.b) < 0) bs.push(r.b); });
+    const tot = short.reduce((a, r) => a + (r.cost || 0), 0), unpriced = short.filter(r => r.cost == null).length;
+    let h = '<div class="gd-tobuy"><div class="gd-tb-head"><span class="gd-tb-dot" aria-hidden="true"></span><span><b>'
+      + (short.length ? short.length + ' to buy for ' + (bs.length === 1 ? 'batch ' + esc(bs[0].code) : bs.length + ' batches') + (tot > 0 ? ', about ' + money(tot) : '')
+        : 'Everything for open batches is in') + '</b>'
+      + (unpriced ? '<small>' + unpriced + ' without a price, not counted</small>' : '') + '</span><span class="gd-tb-k">Goods</span></div>';
+    const groups = {};
+    short.forEach(r => { const k = r.supplier || ''; (groups[k] = groups[k] || []).push(r); });
+    Object.keys(groups).sort((a, b) => ((!a) - (!b)) || a.localeCompare(b)).forEach(k => {
+      h += '<div class="gd-tb-sup">' + esc(k || 'No supplier yet') + '</div><div class="gd-tb-list">' + groups[k].map(r =>
+        '<div class="gd-tb-row"><button type="button" class="gd-tb-open" onclick="goodsOpenBatch(\'' + sid(r.b.id) + '\')">'
+        + '<span class="gd-tb-nm"><b>' + esc(r.m.name || 'Material') + '</b><small>For ' + esc(r.it.code || r.it.name || '') + ' batch ' + esc(r.b.code) + (r.have > 0 ? ' · have ' + esc(amt(r.have, r.unit)) : '') + '</small></span>'
+        + '<span class="gd-tb-amt"><b>' + esc(amt(r.short, r.unit)) + '</b><small>' + (r.cost != null ? money(r.cost) : 'no price') + '</small></span></button>'
+        + '<button type="button" class="gd-tb-rcv" onclick="goodsMarkReceived(\'' + sid(r.b.id) + '\',\'' + sid(r.m.id) + '\',true)">Received</button></div>').join('') + '</div>';
+    });
+    if (got.length) h += '<details class="gd-tb-got"><summary>Received for open batches (' + got.length + ')</summary><div class="gd-tb-list">' + got.map(r =>
+      '<div class="gd-tb-row"><span class="gd-tb-open"><span class="gd-tb-nm"><b>' + esc(r.m.name || 'Material') + '</b><small>' + esc(amt(r.have, r.unit)) + ' for batch ' + esc(r.b.code) + '</small></span></span>'
+      + '<button type="button" class="gd-tb-rcv" onclick="goodsMarkReceived(\'' + sid(r.b.id) + '\',\'' + sid(r.m.id) + '\',false)">Undo</button></div>').join('') + '</div></details>';
+    h += '<p class="gd-tb-how">Need = amount per unit × how many, with nothing added for waste, less what was received. Tap a row to open its batch.</p></div>';
+    return h;
+  };
+  // A tap on "Received" (or "Undo"). Writes the batch's own record only.
+  window.goodsMarkReceived = function(batchId, matId, got){
+    const b = on() && batches().find(x => x.id === batchId); if (!b) return;
+    if (!canWriteGoods()) { toast('Ask a founder to mark materials received.', 'warning'); return; }
+    const it = byId(b.itemId), m = it && mats(it).find(x => x.id === matId); if (!m) return;
+    const rec = Object.assign({}, (b.received && typeof b.received === 'object') ? b.received : {});
+    if (got) rec[matId] = round(amountFor(m, b.variant || '') * num(b.qty), 4); else delete rec[matId];
+    if (Object.keys(rec).length) b.received = rec; else delete b.received;
+    b.updatedAt = new Date().toISOString();
+    commit(); after768();
+    toast(got ? (m.name || 'Material') + ' received for ' + b.code : (m.name || 'Material') + ' is back on To buy', 'success');
+  };
+
+  // Money > P&L: what each Goods product costs and earns, read only.
+  window.goodsMoneyHtml = function(){
+    if (!on() || !items().length) return '';
+    const mono = 'font-family:\'DM Mono\',monospace';
+    const rows = items().slice().sort(byCode).map(it => {
+      const c = costOf(it, variants(it)[0] || ''), ws = num(it.wholesale), shop = num(it.shop);
+      return '<div class="ag-list-row" style="cursor:pointer" onclick="goodsOpenItem(\'' + sid(it.id) + '\')">'
+        + '<div><b>' + esc(it.name || 'Untitled') + '</b><div style="font-size:10px;color:var(--muted)">' + esc([it.code, variants(it)[0]].filter(Boolean).join(' · ')) + (isReady(it) ? '' : ' · not ready') + '</div></div>'
+        + '<div style="' + mono + '">' + (c.unit > 0 ? money(c.unit) : '—') + (c.missing ? '<div style="font-size:10px;color:var(--amber)">' + c.missing + ' without a price</div>' : '') + '</div>'
+        + '<div style="' + mono + '">' + (ws ? money(ws) : '—') + (shop ? '<div style="font-size:10px;color:var(--muted)">shop ' + money(shop) + '</div>' : '') + '</div>'
+        + '<div style="' + mono + '">' + (ws && c.unit > 0 ? margin(ws, c.unit) + '%' : '—') + (shop && c.unit > 0 ? '<div style="font-size:10px;color:var(--muted)">shop ' + margin(shop, c.unit) + '%</div>' : '') + '</div></div>';
+    }).join('');
+    return '<div class="ag-sec-head" style="margin-top:24px"><h2 class="ag-sec-title">Goods</h2><div class="ag-sec-actions" style="font-size:10px;color:var(--muted)">unit cost and margin, from Goods</div></div>'
+      + '<div class="ag-list"><div class="ag-list-row ag-list-row-h"><div>Product</div><div>Unit cost</div><div>Wholesale</div><div>Margin</div></div>' + rows + '</div>'
+      + '<div style="font-size:10px;color:var(--muted);margin:6px 0 24px">Unit cost is materials plus making for one, in its first size. Margin is on the wholesale price. Read only: change prices in Goods.</div>';
+  };
 
   /* ── Today (classic buildTodayFocus calls this; the new design reads the
      same rows). Nothing at all while Goods is off. ───────────────────────── */
