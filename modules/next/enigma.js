@@ -81,7 +81,7 @@
 
   /* ── Do it / Not now ─────────────────────────────────────────────────── */
   // Reading, opening a document and passing a question on change nothing.
-  const PASS = { handoff: 1, generate_pl: 1, propose_social_plan: 1 };
+  const PASS = { handoff: 1, generate_pl: 1, propose_social_plan: 1, open_run: 1 };   // Build 797: open_run only opens a page
   const VERB = {
     add_buyers: 'Add a buyer', update_buyers: 'Update a buyer', log_outreach: 'Log outreach', log_owed: 'Log what’s owed', merge_buyers: 'Merge buyers',
     add_vendors: 'Add a vendor', update_vendors: 'Update a vendor', add_material: 'Add a material', add_styles: 'Add a style', update_styles: 'Update a style',

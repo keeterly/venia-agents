@@ -71,15 +71,25 @@
       // shows no split of its own until a curve or sizes are set.
       const fromRun = p.r && p.r.extraFromRun && !s.planExtraSizes && !p.curve;
       const label = p.keys.length < 2 ? '' : (p.extra && !fromRun && Object.keys(p.ex).length > 1 ? sizeText(p.keys, p.ex) : p.curve ? 'Curve ' + p.keys.map(k => round2(p.curve[k] || 0)).join('/') : 'By size');
-      if (!label) { if (b) b.remove(); return; }
-      if (!b) {
-        b = document.createElement('button'); b.type = 'button'; b.className = 'vn-sz-btn';
-        b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); openSheet(b.dataset.id); });
-        inp.insertAdjacentElement('afterend', b);
+      if (!label) { if (b) b.remove(); b = null; }
+      else {
+        if (!b) {
+          b = document.createElement('button'); b.type = 'button'; b.className = 'vn-sz-btn';
+          b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); openSheet(b.dataset.id); });
+          inp.insertAdjacentElement('afterend', b);
+        }
+        b.dataset.id = s.id;
+        if (b.textContent !== label) b.textContent = label;
+        b.setAttribute('aria-label', 'Sizes for ' + (s.name || s.styleId || 'this product'));
       }
-      b.dataset.id = s.id;
-      if (b.textContent !== label) b.textContent = label;
-      b.setAttribute('aria-label', 'Sizes for ' + (s.name || s.styleId || 'this product'));
+      // Build 797: a product on hold says so, with one tap to release it.
+      let h = $('.vn-sz-hold', cell);
+      if (s.ppHold) {
+        if (!h) { h = document.createElement('button'); h.type = 'button'; h.className = 'vn-sz-hold';
+          h.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); const f = fn('ppSetHold'); if (f) f(h.dataset.id, false); });
+          (b || inp).insertAdjacentElement('afterend', h); }
+        h.dataset.id = s.id; h.textContent = 'On hold · Release'; h.setAttribute('aria-label', 'Release ' + (s.name || 'this product') + ' back into Plan production');
+      } else if (h) h.remove();
     });
   }
 
