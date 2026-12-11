@@ -87,36 +87,128 @@
     if (pill) pill.click(); else if (has('agPrPullsFilter')) agPrPullsFilter(f, null);
     VN.schedule();
   }
-  function pullRow(card){
-    const id = (/prOpenDetail\('([^']+)'\)/.exec(card.getAttribute('onclick') || '') || [])[1];
-    const p = pulls().find(x => x.id === id); if (!p) return '';
-    const n = (p.items || []).length, back = (p.items || []).filter(i => i && i.returned).length;
-    const late = safe(() => pullIsOverdue(p), false), left = safe(() => pullDaysLeft(p), null);
-    const rt = p.status === 'returned' ? 'Returned'
-      : p.status === 'draft' ? 'Draft'
-      : late ? Math.abs(left) + ' days late'
-      : p.returnDate ? 'Back ' + prDate(p.returnDate) : 'Out';
+  /* ── Build 779: what is out and when it is due back ───────────────────
+     Read only. Each loan's figures come from its record (items, return
+     date) and the classic pullIsOverdue / pullDaysLeft; the rows still
+     follow the classic filter's cards, sorted here by when they are due. */
+  const cap = (s) => { s = String(s || ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; };
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+  const itemsOf = (p) => ((p && p.items) || []).filter(Boolean);
+  const stillOut = (p) => itemsOf(p).filter(i => !i.returned);
+  const isLate = (p) => safe(() => pullIsOverdue(p), false);
+  const daysLeft = (p) => safe(() => pullDaysLeft(p), null);
+  const money0 = (n) => '$' + Math.round(n).toLocaleString('en-US');
+  const outValue = (p) => stillOut(p).reduce((a, i) => a + (parseFloat(i.retail) || 0), 0);
+  const inDays = (d) => d === 0 ? 'today' : d === 1 ? 'tomorrow' : d > 1 ? 'in ' + d + ' days' : '';
+  const signed = (p) => !!(p && p.signature);
+  /* late first (most late first), then out by soonest return date, then
+     drafts, then returned (latest first) */
+  function dueRank(p){
+    if (p.status === 'active') { const d = daysLeft(p); return isLate(p) ? [0, d] : [1, d == null ? 9e6 : d]; }
+    if (p.status === 'draft') return [2, 0];
+    return [3, -(Date.parse(p.returnedAt || p.updatedAt || p.createdAt || 0) || 0)];
+  }
+  const byDue = (a, b) => { const x = dueRank(a), y = dueRank(b); return x[0] - y[0] || x[1] - y[1]; };
+  function rowRt(p){
+    const d = daysLeft(p);
+    if (p.status === 'returned') return ['Returned', p.returnedAt ? prDate(p.returnedAt) : '', ''];
+    if (p.status === 'draft') return ['Draft', 'not out yet', ''];
+    if (isLate(p)) return [plural(Math.abs(d), 'day') + ' late', p.returnDate ? 'was due ' + prDate(p.returnDate) : '', ' vn-late'];
+    if (p.returnDate) return ['Due ' + prDate(p.returnDate), inDays(d), d != null && d <= 3 ? ' vn-pr-soon' : ''];
+    return ['Out', 'no return date', ''];
+  }
+  function pullRow(p, card){
+    const n = itemsOf(p).length, left = stillOut(p).length;
+    const rt = rowRt(p);
     const working = safe(() => STATE.workingPullId === p.id, false) && (p.status === 'active' || p.status === 'draft');
-    const sub = [p.contact, (p.pullType || 'Editorial'), n ? (p.status === 'active' && back ? back + ' of ' + n + ' back' : n + ' item' + (n === 1 ? '' : 's')) : '', working ? 'item tag taps log here' : ''].filter(Boolean).join(' · ');
-    const dots = $$('button[onclick]', card).length;
+    const count = !n ? '' : p.status === 'active' && left < n ? left + ' of ' + n + ' items still out' : plural(n, 'item');
+    const sub = [p.contact, cap(p.pullType || 'editorial'), count, working ? 'item tag taps log here' : ''].filter(Boolean).join(' · ');
+    const dots = card ? $$('button[onclick]', card).length : 0;
     return '<div class="vn-row vn-pr-row" role="button" tabindex="0" data-id="' + esc(p.id) + '">'
       + '<div class="vn-pr-main">' + esc(p.client || 'Untitled') + '<small>' + esc(sub) + '</small></div>'
-      + '<div class="vn-rt vn-pr-rt' + (late ? ' vn-late' : '') + '">' + esc(rt) + '</div>'
+      + '<div class="vn-rt vn-pr-rt' + rt[2] + '">' + esc(rt[0]) + (rt[1] ? '<small>' + esc(rt[1]) + '</small>' : '') + '</div>'
       + (dots ? '<button type="button" class="vn-pr-dots" aria-label="Actions for ' + esc(p.client || 'these samples') + '" data-dots="' + esc(p.id) + '">…</button>' : '')
       + '</div>';
   }
+  function outHead(all){
+    const act = all.filter(p => p.status === 'active');
+    const items = act.reduce((a, p) => a + stillOut(p).length, 0);
+    const late = act.filter(isLate), val = act.reduce((a, p) => a + outValue(p), 0);
+    const drafts = all.filter(p => p.status === 'draft').length;
+    if (!items) {
+      const sub = drafts ? plural(drafts, 'draft') + ' not sent yet' : all.length ? 'Everything you lent is back' : '';
+      return '<div class="vn-pr-head"><b>Nothing out right now</b>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</div>';
+    }
+    const who = new Set(act.filter(p => stillOut(p).length).map(p => (p.client || p.id).toLowerCase())).size;
+    const next = act.filter(p => !isLate(p) && p.returnDate).sort(byDue)[0];
+    const sub = [val > 0 ? money0(val) + ' retail' : '', late.length ? late.length + ' late' : '', next ? 'next back ' + prDate(next.returnDate) : ''].filter(Boolean);
+    return '<div class="vn-pr-head"><b>' + esc(plural(items, 'item') + ' out with ' + plural(who, 'borrower')) + '</b>'
+      + (sub.length ? '<span' + (late.length ? ' class="late"' : '') + '>' + esc(sub.join(' · ')) + '</span>' : '') + '</div>';
+  }
+  /* One next step for the list: the call to make first. Each button opens
+     the classic sheet or form (prOpenDetail, openPrCart) on a tap. */
+  let prNext = null;
+  function nextPull(all){
+    const act = all.filter(p => p.status === 'active').sort(byDue);
+    const late = act.filter(isLate)[0];
+    const who = (p) => p.client || p.contact || 'the borrower';
+    const reach = (p) => [p.contact && p.contact !== p.client ? p.contact : '', p.email].filter(Boolean).join(', ');
+    if (late) {
+      const n = stillOut(late).length, d = Math.abs(daysLeft(late));
+      return { text: 'Get ' + plural(n, 'item') + ' back from ' + who(late),
+        sub: ['Due back ' + prDate(late.returnDate) + ', ' + plural(d, 'day') + ' late', outValue(late) > 0 ? money0(outValue(late)) + ' retail' : '', reach(late)].filter(Boolean).join(' · '),
+        label: 'See items', run: () => prOpenDetail(late.id), late: true };
+    }
+    const soon = act.find(p => { const d = daysLeft(p); return d != null && d <= 3 && stillOut(p).length; });
+    if (soon) {
+      const d = daysLeft(soon);
+      return { text: plural(stillOut(soon).length, 'item') + ' from ' + who(soon) + ' due back ' + (d <= 1 ? inDays(d) : prDate(soon.returnDate)),
+        sub: [d > 1 ? cap(inDays(d)) : '', 'Tap Return on each item as it comes back'].filter(Boolean).join('. ') + '.', label: 'See items', run: () => prOpenDetail(soon.id) };
+    }
+    const uns = act.find(p => !signed(p));
+    if (uns) return { text: 'Get the loan terms signed by ' + who(uns), sub: 'Nothing records that they accepted the terms for these ' + plural(itemsOf(uns).length, 'item') + '.', label: 'Open', run: () => prOpenDetail(uns.id) };
+    const dr = all.filter(p => p.status === 'draft').sort((a, b) => (Date.parse(b.createdAt || 0) || 0) - (Date.parse(a.createdAt || 0) || 0))[0];
+    if (dr) return { text: 'Finish the draft for ' + who(dr), sub: 'It is saved but not out yet. Mark it as out when the samples leave.', label: 'Finish it', run: () => openPrCart(dr.id) };
+    const nx = act.find(p => p.returnDate);
+    if (nx) return { text: 'Nothing due back this week', sub: 'Next back: ' + who(nx) + ', ' + prDate(nx.returnDate) + '.' };
+    return { text: 'Nothing is out', sub: 'When a stylist or editor asks for samples, add them here with the date they come back.', label: '+ Send samples', run: () => openPrCart() };
+  }
+  function nextPanel(n, cls){
+    return '<div class="vn-pr-next' + (cls ? ' ' + cls : '') + (n.late ? ' late' : '') + '"><div class="vn-pr-next-t"><span>' + (n.run ? 'Next step' : 'Where it stands') + '</span><b>' + esc(n.text) + '</b>' + (n.sub ? '<small>' + esc(n.sub) + '</small>' : '') + '</div>'
+      + (n.run ? '<button type="button" class="vn-pr-next-b" data-act="next">' + esc(n.label) + '</button>' : '') + '</div>';
+  }
+  const anyPress = () => safe(() => (STATE.prPitches || []).length + (STATE.prCoverage || []).length + (STATE.prEditors || []).length, 0) > 0;
+  /* An empty workspace: what Press is for, in three steps. */
+  function startHTML(){
+    return '<div class="vn-pr-start"><b>Keep track of press</b><p>The samples you lend, the stories you pitch and the coverage that runs, in one place.</p>'
+      + '<ol class="vn-pr-first">'
+      + '<li><b>Lend samples</b><span>Who has which items, and the date they come back.</span></li>'
+      + '<li><b>Pitch a story</b><span>To an editor or writer, with a date to follow up.</span></li>'
+      + '<li><b>Log coverage</b><span>When the story runs, with its link.</span></li>'
+      + '</ol><div class="vn-pr-start-b"><button type="button" class="vn-pri" data-act="send">+ Send samples</button>'
+      + '<button type="button" class="vn-pr-ghost" data-act="pitch">+ New pitch</button>'
+      + '<button type="button" class="vn-pr-ghost" data-act="cov">+ Log coverage</button></div></div>';
+  }
   function pressHTML(c){
     const all = pulls(), f = pullFilter(c);
+    if (!all.length && !anyPress()) { prNext = null; return startHTML(); }
     const out = all.filter(p => p.status === 'active').length, ret = all.filter(p => p.status === 'returned').length;
-    const drafts = all.filter(p => p.status === 'draft').length, late = all.filter(p => safe(() => pullIsOverdue(p), false)).length;
-    const opts = [['active', 'Out', out]].concat(drafts ? [['draft', 'Drafts', drafts]] : [], [['returned', 'Returned', ret]], late ? [['overdue', 'Late', late]] : [], [['all', 'All', all.length]]);
-    let h = '<div class="vn-pr-filter" role="tablist">' + opts.map(o => '<button type="button" role="tab" aria-selected="' + (o[0] === f) + '" class="' + (o[0] === f ? 'on' : '') + '" data-f="' + o[0] + '">'
+    const drafts = all.filter(p => p.status === 'draft').length, late = all.filter(isLate).length;
+    const opts = [['active', 'Out', out]].concat(late ? [['overdue', 'Late', late]] : [], drafts ? [['draft', 'Drafts', drafts]] : [], [['returned', 'Returned', ret]], [['all', 'All', all.length]]);
+    prNext = nextPull(all);
+    let h = nextPanel(prNext) + outHead(all);
+    h += '<div class="vn-pr-filter" role="tablist">' + opts.map(o => '<button type="button" role="tab" aria-selected="' + (o[0] === f) + '" class="' + (o[0] === f ? 'on' : '') + '" data-f="' + o[0] + '">'
       + esc(o[1]) + (o[0] === 'all' ? '' : ' <span>' + o[2] + '</span>') + '</button>').join('') + '</div>';
     const cards = $$('#ag-pr-pulls-list .pr-pull-card', c);
-    if (cards.length) h += '<div class="vn-list">' + cards.map(pullRow).join('') + '</div>';
+    const rows = cards.map(card => {
+      const id = (/prOpenDetail\('([^']+)'\)/.exec(card.getAttribute('onclick') || '') || [])[1];
+      const p = pulls().find(x => x.id === id);
+      return p ? { p, card } : null;
+    }).filter(Boolean).sort((a, b) => byDue(a.p, b.p));
+    if (rows.length) h += '<div class="vn-list">' + rows.map(r => pullRow(r.p, r.card)).join('') + '</div>';
     else {
       const empty = !all.length ? 'No samples out yet. Use + Send samples when you lend or gift items to press or stylists.'
-        : f === 'active' ? 'Nothing is out right now.' : 'Nothing here.';
+        : f === 'active' ? 'Nothing is out right now.' : f === 'overdue' ? 'Nothing is late.' : 'Nothing here.';
       h += '<div class="vn-pr-quiet">' + esc(empty)
         + (f !== 'all' && all.length ? ' <button type="button" class="vn-pr-link" data-f="all">Show all ' + all.length + '</button>' : '') + '</div>';
     }
@@ -166,6 +258,15 @@
           return { label: /prSetWorkingPull/.test(oc) ? 'Log item tag taps here' : /prDeletePull/.test(oc) ? 'Delete this draft' : plainPr(b.title || txt(b)), danger: /Delete/.test(oc), run: () => b.click() };
         }) : []);
         VN.menu(d, items); return;
+      }
+      const a = ev.target.closest('[data-act]');
+      if (a) {
+        const k = a.dataset.act;
+        if (k === 'next') { if (prNext && prNext.run) prNext.run(); }
+        else if (k === 'send' && has('openPrCart')) openPrCart();
+        else if (k === 'pitch' && has('openPitchModal')) openPitchModal();
+        else if (k === 'cov' && has('openCoverageModal')) openCoverageModal();
+        VN.schedule(); return;
       }
       const f = ev.target.closest('[data-f]'); if (f) { setPullFilter(c, f.dataset.f); return; }
       const t = ev.target.closest('[data-tool]');
@@ -220,6 +321,8 @@
       if (w !== p.textContent) p.textContent = w;
     });
     $$('button', c).forEach(b => { if (!b.children.length && b.textContent === 'Mark Sent') b.textContent = 'Mark sent'; });
+    // Build 779: "1 put down: show" reads "1 hidden: show" (same classic link).
+    $$('.pr-sug-link', c).forEach(b => { if (b.children.length) return; const w = b.textContent.replace(/\bput down\b/g, 'hidden'); if (w !== b.textContent) b.textContent = w; });
   }
   /* The sample sheet (prOpenDetail) ended in six or more stacked buttons.
      It shows one: the sheet's own primary (Return all, Mark complete, or
@@ -268,6 +371,99 @@
     new MutationObserver(() => pullFoot()).observe(foot, { childList: true });
     pullFoot();
   })();
+  /* ── Build 779: the sample sheet opens with where the loan stands ──────
+     One panel at the top of #pr-detail-body (redrawn by the classic app on
+     every open or return; the panel follows it, once per state). Its button
+     only scrolls to the first item still out, or clicks the sheet's own
+     classic Edit button for a draft. Under html.vn-on only (next.css). */
+  function sheetPanel(){
+    const body = document.getElementById('pr-detail-body'); if (!body) return;
+    const H = document.documentElement;
+    const old = $(':scope > .vn-pr-next', body);
+    if (!H.classList.contains('vn-on')) { if (old) old.remove(); return; }
+    const foot = document.getElementById('pr-detail-foot');
+    const ids = [...((body.innerHTML + (foot ? foot.innerHTML : '')).matchAll(/pr[A-Za-z]+\('(PR[^']+)'/g))].map(m => m[1]);
+    const p = ids.length ? pulls().find(x => x.id === ids[0]) : null;
+    if (!p) { if (old) old.remove(); return; }
+    const n = itemsOf(p).length, left = stillOut(p).length, d = daysLeft(p);
+    let st;
+    if (p.status === 'returned' || (p.status === 'active' && n && !left)) st = { text: n ? 'All ' + plural(n, 'item') + ' are back' : 'These samples are back', sub: p.returnedAt ? 'Returned ' + prDate(p.returnedAt) + '.' : '' };
+    else if (p.status === 'draft') st = { text: 'This draft is not out yet', sub: 'Finish it and mark it as out when the samples leave.', label: 'Finish it', act: 'edit' };
+    else if (isLate(p)) st = { text: plural(left, 'item') + ' ' + (left === 1 ? 'is ' : 'are ') + plural(Math.abs(d), 'day') + ' late', sub: 'Due back ' + prDate(p.returnDate) + (left < n ? ', ' + (n - left) + ' of ' + n + ' back so far' : '') + '. Tap Return on each item as it comes back.', label: 'Go to items', act: 'items', late: true };
+    else if (p.returnDate) st = { text: plural(left, 'item') + ' due back ' + prDate(p.returnDate), sub: [cap(inDays(d)), left < n ? (n - left) + ' of ' + n + ' back so far' : '', 'Tap Return on each item as it comes back.'].filter(Boolean).join('. ').replace('..', '.'), label: 'Go to items', act: 'items' };
+    else st = { text: plural(left, 'item') + ' out, no return date', sub: 'Add a return date with Edit in More.', label: 'Go to items', act: 'items' };
+    const sig = p.id + '|' + JSON.stringify(st);
+    if (old && old.__sig === sig && old === body.firstElementChild) return;
+    if (old) old.remove();
+    const el = document.createElement('div');
+    el.innerHTML = nextPanel({ text: st.text, sub: st.sub, label: st.label, run: st.act ? 1 : 0, late: st.late }, 'vn-pr-sheetnext');
+    const panel = el.firstElementChild; panel.__sig = sig;
+    panel.addEventListener('click', ev => {
+      if (!ev.target.closest('[data-act="next"]')) return;
+      if (st.act === 'items') {
+        const b = $$('#pr-detail-body button[onclick^="prReturnItem("]')[0];
+        if (b) { b.scrollIntoView({ block: 'center', behavior: 'smooth' }); try { b.focus({ preventScroll: true }); } catch(e){} }
+      } else if (st.act === 'edit') {
+        const f = document.getElementById('pr-detail-foot');
+        const b = f && $$('button', f).find(x => (x.getAttribute('onclick') || '').indexOf("openPrCart('" + p.id + "')") >= 0);
+        if (b) b.click();
+      }
+    });
+    body.insertBefore(panel, body.firstChild);
+  }
+  (function watchSheet(){
+    const body = document.getElementById('pr-detail-body');
+    if (!body) { setTimeout(watchSheet, 1500); return; }
+    if (body.__vnWatch) return; body.__vnWatch = true;
+    new MutationObserver(() => sheetPanel()).observe(body, { childList: true });
+    sheetPanel();
+  })();
+  /* The sample form reads as the button that opens it ("Send samples");
+     the title gets a data attribute next.css shows in place of its words
+     (the classic text, set on each open, is left as it is). */
+  function cartTitle(){
+    const t = document.getElementById('pr-cart-title'); if (!t) return;
+    const w = (t.textContent || '').trim();
+    const m = /^Edit Pull\s*[—-]\s*(.+)$/.exec(w);
+    const want = w === 'New Press Pull' ? 'Send samples' : m ? 'Edit samples for ' + m[1] : '';
+    if ((t.getAttribute('data-vn-t') || '') !== want) { if (want) t.setAttribute('data-vn-t', want); else t.removeAttribute('data-vn-t'); }
+  }
+  (function watchCart(){
+    const t = document.getElementById('pr-cart-title');
+    if (!t) { setTimeout(watchCart, 1500); return; }
+    if (t.__vnWatch) return; t.__vnWatch = true;
+    new MutationObserver(cartTitle).observe(t, { childList: true, characterData: true, subtree: true });
+    cartTitle();
+  })();
+  /* Pitches: one next step above the list (a follow-up that is due, else a
+     draft to send); its button opens the classic pitch form. */
+  let pitchNx = null;
+  function nextPitch(){
+    const all = safe(() => (STATE.prPitches || []).filter(Boolean), []);
+    const now = Date.now();
+    const pub = (p) => p.publication || p.contact || 'this outlet';
+    const fu = all.filter(p => ['sent', 'opened', 'replied'].includes(p.status) && p.followUpDate && Date.parse(p.followUpDate) <= now)
+      .sort((a, b) => Date.parse(a.followUpDate) - Date.parse(b.followUpDate))[0];
+    if (fu) return { text: 'Follow up with ' + pub(fu), sub: [fu.subject || '', 'follow-up was due ' + prDate(fu.followUpDate)].filter(Boolean).join(' · '), label: 'Open', run: () => openPitchModal(fu.id) };
+    const dr = all.filter(p => p.status === 'draft').sort((a, b) => (Date.parse(b.updatedAt || b.createdAt || 0) || 0) - (Date.parse(a.updatedAt || a.createdAt || 0) || 0))[0];
+    if (dr) return { text: 'Send the ' + pub(dr) + ' pitch', sub: (dr.subject ? dr.subject + '. ' : '') + 'It is a draft: once it has gone, tap Mark sent.', label: 'Open', run: () => openPitchModal(dr.id) };
+    const live = all.filter(p => ['sent', 'opened'].includes(p.status)).length;
+    if (live) return { text: 'Waiting on ' + plural(live, 'reply', 'replies'), sub: 'Follow-up dates show here when they come due.' };
+    return null;
+  }
+  function pitchPanel(sc){
+    const c = content(sc); if (!c) return;
+    let el = $(':scope > .vn-pr-pnext', c);
+    pitchNx = nextPitch();
+    if (!pitchNx) { if (el) el.remove(); return; }
+    const html = nextPanel(pitchNx);
+    if (!el) {
+      el = document.createElement('div'); el.className = 'vn-pr-pnext';
+      el.addEventListener('click', ev => { if (ev.target.closest('[data-act="next"]') && pitchNx && pitchNx.run) pitchNx.run(); });
+      c.insertBefore(el, c.firstChild);
+    }
+    if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
+  }
   function prAfter(sc){
     watch('pr');
     $$('.ag-actions button[onclick^="openPrCart"]', sc).forEach(b => { if (b.getAttribute('aria-label') !== '+ Send samples') b.setAttribute('aria-label', '+ Send samples'); });
@@ -275,7 +471,8 @@
     if (sc.dataset.vnPr !== s) sc.dataset.vnPr = s;
     tidyPress(sc, s);
     if (s === 'hits') { const c = content(sc); if (c) covDots(c); return; }
-    if (s !== 'pulls') return;
+    if (s === 'pitches') { pitchPanel(sc); return; }
+    if (s !== 'pulls') { const c = content(sc), st = c && $(':scope > .vn-pr-pane', c); if (st) st.remove(); return; }
     const c = content(sc); const list = c && $('#ag-pr-pulls-list', c);
     if (!list) return;
     let p = $(':scope > .vn-pr-pane', c);
@@ -324,18 +521,26 @@
       { label: 'Press overview', nav: "'overview'" },
       { label: 'Press settings', nav: "'pr-prefs'" }
     ],
-    /* Press opens on Samples out, on the filter that has records in it;
-       with no samples out at all it opens on Pitches (its own nav item). */
+    /* Press opens on Samples out, on the filter that has records in it.
+       A workspace with pitches or coverage but no samples opens on Pitches;
+       an empty one on Samples out, with its first steps. Build 779: the
+       move waits until the classic app has kept its overview page (wireAgent
+       at 60 ms), so "Press overview" in "…" is the overview again. */
     home(){
-      if (!pulls().length) { VN.clickNav('pr', "'pitches'"); VN.schedule(); return; }
-      VN.clickNav('pr', "'pulls'");
-      setTimeout(() => {
-        try {
-          const all = pulls();
-          if (all.length && !all.some(p => p.status === 'active')) setPullFilter(prC(), 'all');
-        } catch(e){}
-        VN.schedule();
-      }, 150);
+      let n = 0;
+      const go = () => {
+        if (!safe(() => AGENTS.pr._overview, null) && n++ < 10) { setTimeout(go, 50); return; }
+        if (!pulls().length && anyPress()) { VN.clickNav('pr', "'pitches'"); VN.schedule(); return; }
+        VN.clickNav('pr', "'pulls'");
+        setTimeout(() => {
+          try {
+            const all = pulls();
+            if (all.length && !all.some(p => p.status === 'active')) setPullFilter(prC(), 'all');
+          } catch(e){}
+          VN.schedule();
+        }, 150);
+      };
+      setTimeout(go, 80);
     },
     after: (sc) => { if (sc) prAfter(sc); }
   });
