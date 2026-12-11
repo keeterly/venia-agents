@@ -741,10 +741,114 @@
      The classic handlers do the work (socOpenPost, socToggle through the
      classic click, socSwap through the classic drag); nothing is written here. */
   const inGrid = (el) => el && el.closest && el.closest('html.vn-on #cp-screen-mk #soc-grid');
-  document.addEventListener('click', ev => {
+  /* Build 791: dragging with a mouse moves a post to where you drop it.
+     The post follows the pointer, a bar shows where it will land (before or
+     after the post under the pointer), and on release the plan's order is
+     written once through the classic mkSequenceReorder (one step, one Undo
+     in the bar), the same call the classic swap makes. A press that barely
+     moves is still a click, so it opens the post. Fingers keep the classic
+     press-and-hold swap. */
+  let MD = null, mdAte = false;
+  const planTiles = (g) => $$(':scope > .soc-tile[data-plan="1"]', g);
+  function mdClear(){
+    if (!MD) return;
+    if (MD.ghost) MD.ghost.remove();
+    if (MD.tile) MD.tile.classList.remove('vn-mk-lift');
+    if (MD.mark) MD.mark.classList.remove('vn-mk-ins-b', 'vn-mk-ins-a');
+    document.documentElement.classList.remove('vn-mk-dragging');
+    MD = null;
+  }
+  function mdTarget(x, y){
+    const g = MD.grid;
+    const ts = planTiles(g).filter(t => t !== MD.tile);
+    if (!ts.length) return null;
+    // the planned post under the pointer, or the nearest one when it is over a gap or a posted tile
+    let best = null, bd = Infinity;
+    ts.forEach(t => {
+      const r = t.getBoundingClientRect();
+      const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      const d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = t; }
+    });
+    if (!best) return null;
+    const r = best.getBoundingClientRect();
+    return { tile: best, after: x > r.left + r.width / 2 };
+  }
+  function mdMove(ev){
+    if (!MD) return;
+    const dx = ev.clientX - MD.x, dy = ev.clientY - MD.y;
+    if (!MD.on) {
+      if (dx * dx + dy * dy < 36) return;
+      MD.on = true;
+      const r = MD.tile.getBoundingClientRect();
+      // A plain picture of the post: its photo if it has one, else its title and type.
+      const gh = document.createElement('div'); gh.className = 'vn-mk-ghost';
+      const img = $('img', MD.tile), ty = $('.vn-mk-type', MD.tile);
+      gh.innerHTML = (img ? '<img src="' + esc(img.getAttribute('src') || '') + '" alt="">' : '<span class="vn-mk-ghost-t">' + esc(String(MD.tile.getAttribute('title') || '').split(' · ')[0].slice(0, 48)) + '</span>')
+        + (ty ? '<span class="vn-mk-ghost-k">' + esc(ty.textContent) + '</span>' : '');
+      gh.style.width = r.width + 'px'; gh.style.height = r.height + 'px';
+      MD.ox = MD.x - r.left; MD.oy = MD.y - r.top;
+      document.body.appendChild(gh); MD.ghost = gh;
+      MD.tile.classList.add('vn-mk-lift');
+      document.documentElement.classList.add('vn-mk-dragging');
+    }
+    ev.preventDefault();
+    MD.ghost.style.transform = 'translate(' + (ev.clientX - MD.ox) + 'px,' + (ev.clientY - MD.oy) + 'px)';
+    const tg = mdTarget(ev.clientX, ev.clientY);
+    if (MD.mark && (!tg || MD.mark !== tg.tile)) MD.mark.classList.remove('vn-mk-ins-b', 'vn-mk-ins-a');
+    MD.to = tg;
+    if (tg) { MD.mark = tg.tile; tg.tile.classList.toggle('vn-mk-ins-a', tg.after); tg.tile.classList.toggle('vn-mk-ins-b', !tg.after); }
+    // keep the grid scrolling under the pointer near the top or bottom edge
+    const sc = MD.scroller;
+    if (sc) {
+      const sr = sc.getBoundingClientRect();
+      if (ev.clientY < sr.top + 60) sc.scrollTop -= 14; else if (ev.clientY > sr.bottom - 60) sc.scrollTop += 14;
+    }
+  }
+  function mdUp(){
+    document.removeEventListener('pointermove', mdMove, true);
+    document.removeEventListener('pointerup', mdUp, true);
+    document.removeEventListener('pointercancel', mdCancel, true);
+    if (!MD) return;
+    const was = MD;
+    if (!was.on) { MD = null; return; }      // a click: it opens the post
+    mdAte = true; setTimeout(() => { mdAte = false; }, 400);
+    const tg = was.to;
+    const shown = planTiles(was.grid).map(t => t.dataset.id);
+    mdClear();
+    if (!tg || !has('mkSequenceReorder')) return;
+    const id = was.id, rest = shown.filter(x => x !== id);
+    let at = rest.indexOf(tg.tile.dataset.id); if (at < 0) return;
+    if (tg.after) at += 1;
+    rest.splice(at, 0, id);
+    if (rest.join(',') === shown.join(',')) return;
+    // The grid shows the plan with the last post first, as Instagram does,
+    // so the plan's own order is the reverse of what is on screen.
+    const order = rest.slice().reverse();
+    try { mkSequenceReorder(order); } catch(e){ try { if (has('socFail')) socFail(e); } catch(_){} return; }
+    try { if (has('socRender')) socRender(); } catch(e){}
+    VN.schedule();
+  }
+  function mdCancel(){ document.removeEventListener('pointermove', mdMove, true); document.removeEventListener('pointerup', mdUp, true); document.removeEventListener('pointercancel', mdCancel, true); mdClear(); }
+  document.addEventListener('pointerdown', ev => {
+    if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
     const t = ev.target.closest && ev.target.closest('.soc-tile[data-plan="1"]');
     if (!t || !inGrid(t) || ev.target.closest('.soc-sel')) return;
-    if (safe(() => SOC_ATE_CLICK, false)) return;          // a drag just ended: the classic handler eats it
+    ev.stopPropagation();                    // the classic swap is for fingers now
+    mdClear(); mdAte = false;
+    MD = { id: t.dataset.id, tile: t, grid: t.parentElement, x: ev.clientX, y: ev.clientY, on: false, to: null, mark: null,
+      scroller: t.closest('.ag-content') || document.scrollingElement };
+    document.addEventListener('pointermove', mdMove, true);
+    document.addEventListener('pointerup', mdUp, true);
+    document.addEventListener('pointercancel', mdCancel, true);
+  }, true);
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && MD) mdCancel(); });
+  document.addEventListener('click', ev => {
+    const t = ev.target.closest && ev.target.closest('.soc-tile[data-plan="1"]');
+    if (mdAte && (!t || inGrid(t))) { mdAte = false; ev.preventDefault(); ev.stopPropagation(); return; }   // a mouse drag just ended
+    if (!t || !inGrid(t) || ev.target.closest('.soc-sel')) return;
+    if (safe(() => SOC_ATE_CLICK, false)) return;          // a finger drag just ended: the classic handler eats it
     if (safe(() => (SOC.sel || []).length, 0)) return;     // while picking several, a tap adds or removes one
     if (!has('socOpenPost')) return;
     ev.preventDefault(); ev.stopPropagation();
