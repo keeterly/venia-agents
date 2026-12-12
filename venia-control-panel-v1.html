@@ -3384,6 +3384,16 @@ body:has(.overlay.open) #sk-launch{ display:none !important; }
 .soc-ass-t::before{content:'';display:block;padding-top:100%}
 .soc-ass-t img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .soc-ass-t .soc-tile-txt{font-size:8px}
+.soc-drv-tops{display:flex;gap:6px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.soc-drv-tops::-webkit-scrollbar{display:none}
+.soc-drv-top{flex:none;border:1px solid var(--border);background:transparent;color:var(--ink);font:inherit;font-size:11px;padding:6px 11px;border-radius:999px;cursor:pointer;white-space:nowrap}
+.soc-drv-top span{color:var(--muted);margin-left:2px}
+.soc-drv-top.on{background:var(--ink);color:var(--bg,#fff);border-color:var(--ink)}
+.soc-drv-top.on span{color:inherit;opacity:.7}
+.soc-drv-h{font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin:16px 0 6px}
+.soc-drv-h:first-of-type{margin-top:4px}
+.soc-drv-more{display:flex;justify-content:center;margin:14px 0 4px}
+.soc-drv-note{font-size:11px;color:var(--muted);margin-top:10px;text-align:center}
 @media (max-width:768px){
   .soc-views{margin:-2px -2px 12px}
   .soc-bar{margin-left:-12px;margin-right:-12px;padding-left:12px;padding-right:12px}
@@ -4418,11 +4428,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') !== '1') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=806';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=807';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=806'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=807'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4556,8 +4566,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=806">
-<script src="/modules/goods/goods.js?b=806" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=807">
+<script src="/modules/goods/goods.js?b=807" defer></script>
 </head>
 <body>
 <script>
@@ -4715,7 +4725,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '806';
+  const BUILD = '807';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -48793,10 +48803,14 @@ function socCreateView(f){
 }
 function socAssetsView(f){
   // Once per visit, not once per render, and only when a folder is linked.
-  if (socDriveFolder() && SOC_DRIVE === null) { SOC_DRIVE = { at: 0, thumbs: {} }; socDriveSync(true); }
-  const assets = (STATE.mkAssets || []).filter(function(a){ return a && a.status !== 'archived'; });
+  socDriveEnsure();
+  // Build 807: Drive photos are listed from the folder itself (socDriveGrid);
+  // a Drive photo already used in a post is not shown twice.
+  const linked = !!socDriveFolder();
+  const assets = (STATE.mkAssets || []).filter(function(a){ return a && a.status !== 'archived' && !(linked && a.source === 'drive'); });
   const reqs = (STATE.mkAssetRequests || []).filter(function(r){ return r && r.status === 'open'; });
-  let html = socDriveRow()
+  let html = socDriveRow() + socDriveGrid()
+    + (linked ? '<div class="ag-sec-head soc-drv-own" style="margin-top:22px"><h2 class="ag-sec-title">Uploaded and imported</h2></div>' : '')
     + '<div class="soc-plan"><span class="soc-plan-f"><b>' + assets.length + '</b> assets</span>'
     + '<span class="soc-plan-f"><b>' + reqs.length + '</b> open requests</span>'
     + '<span class="soc-bar-sp"></span>'
@@ -48811,6 +48825,7 @@ function socAssetsView(f){
           + (uses ? '<span class="soc-tile-in"><span></span><span class="soc-tile-bot">'
               + '<span class="soc-chip soc-chip-d">' + uses + '×</span></span></span>' : '')
           + '</button>'; }).join('') + '</div>'
+    : linked ? '<div class="soc-empty">Nothing uploaded or imported yet.</div>'
     : '<div class="soc-empty">No assets yet. <b>Import</b> brings in the photography already on your styles, '
       + 'or any image URL.<br><br>The full library — rights, provenance, variants, duplicate detection and '
       + 'visual search — is the next phase; this is the shelf it sits on.</div>';
@@ -49442,71 +49457,156 @@ window.socDriveForget = function(){
   delete STATE.mkSocialPrefs.driveFolder;
   save(); SOC_DRIVE = null; socRender();
 };
-// Read the folder and make an asset per image. Idempotent: the asset id is
-// derived from the Drive file id, so syncing twice updates rather than doubles.
+// Read the folder — and every folder inside it, however deep (Build 807).
+// A shoot is filed the way a shoot is filed: 01_ASSETS / 00 - COLLECTIONS /
+// DEAR, SINCERELY, / RUNWAY - WYNSTON. Reading only the top level found the
+// folders and none of the pictures, so a linked folder looked empty.
+//
+// WHAT IS KEPT: nothing new in the workspace. The list lives in memory for this
+// visit, like the thumbnails, because a brand's archive runs to thousands of
+// photos and a record per photo would make every Social save carry all of
+// them. A photo becomes an asset record only when it is put in a post
+// (socDriveRecord), with the same id it always had (derived from the Drive
+// file id), so choosing it twice never makes two.
+//
+// READ-ONLY: files.list, nothing else. Nothing in Drive is created, moved,
+// renamed or shared.
+//
+// LIMITS: up to SOC_DRIVE_MAX_FILES photos across SOC_DRIVE_MAX_FOLDERS
+// folders, then it stops and says so rather than reading for minutes.
+const SOC_DRIVE_MAX_FILES = 3000;
+const SOC_DRIVE_MAX_FOLDERS = 300;
+const SOC_DRIVE_FOLDER = 'application/vnd.google-apps.folder';
+let SOC_DRIVE_UI = { top: '', show: 120 };
+function socDriveSize(url, px){ return url ? String(url).replace(/=s\d+(-[a-z0-9-]+)?$/i, '=s' + px) : ''; }
+function socDriveAid(fileId){ return mkSocialId('AST', 'drive-' + fileId); }
+async function socDriveList(tok, folderId){
+  const q = "'" + String(folderId).replace(/'/g, "\\'") + "' in parents and trashed = false"
+          + " and (mimeType = '" + SOC_DRIVE_FOLDER + "' or mimeType contains 'image/' or mimeType contains 'video/')";
+  let out = [], page = '';
+  do {
+    const u = 'https://www.googleapis.com/drive/v3/files?pageSize=1000&supportsAllDrives=true'
+      + '&includeItemsFromAllDrives=true&fields=' + encodeURIComponent('nextPageToken,files(id,name,mimeType,thumbnailLink,modifiedTime)')
+      + '&orderBy=name&q=' + encodeURIComponent(q) + (page ? '&pageToken=' + encodeURIComponent(page) : '');
+    const r = await fetch(u, { headers: { Authorization: 'Bearer ' + tok } });
+    const j = await r.json().catch(function(){ return {}; });
+    if (!r.ok) throw new Error(String((j.error && j.error.message) || ('HTTP ' + r.status)));
+    out = out.concat(j.files || []);
+    page = j.nextPageToken || '';
+  } while (page);
+  return out;
+}
+function socDriveEnsure(){
+  if (socDriveFolder() && SOC_DRIVE === null) { SOC_DRIVE = { at: 0, thumbs: {}, files: [], folders: [], reading: true }; socDriveSync(true); }
+  return SOC_DRIVE;
+}
+window.socDriveEnsure = socDriveEnsure;
+function socDriveDone(){ try { window.dispatchEvent(new CustomEvent('soc-drive')); } catch(e){} }
 window.socDriveSync = async function(quiet){
   const f = socDriveFolder();
   if (!f) return null;
+  if (SOC_DRIVE && SOC_DRIVE.reading && SOC_DRIVE.at) return SOC_DRIVE;   // already walking
   let tok;
   try { tok = await driveTokenSmart(); }
-  catch (e) { SOC_DRIVE = { at: Date.now(), thumbs: {}, error: 'Sign in to Google first (Settings → Integrations).' };
-              if (!quiet) socToast(SOC_DRIVE.error); socRender(); return null; }
-  const q = "'" + String(f.id).replace(/'/g, "\\'") + "' in parents and trashed = false"
-          + " and (mimeType contains 'image/' or mimeType contains 'video/')";
-  const u = 'https://www.googleapis.com/drive/v3/files?pageSize=200&supportsAllDrives=true'
-    + '&includeItemsFromAllDrives=true&fields=' + encodeURIComponent('files(id,name,mimeType,thumbnailLink,modifiedTime)')
-    + '&orderBy=modifiedTime desc&q=' + encodeURIComponent(q);
-  let j = {};
+  catch (e) { SOC_DRIVE = { at: Date.now(), thumbs: {}, files: [], folders: [], error: 'Sign in to Google first (Settings → Integrations).' };
+              if (!quiet) socToast(SOC_DRIVE.error); socRender(); socDriveDone(); return null; }
+  const prev = SOC_DRIVE && SOC_DRIVE.files && SOC_DRIVE.files.length ? SOC_DRIVE : null;
+  const run = { at: Date.now(), thumbs: (prev && prev.thumbs) || {}, files: (prev && prev.files) || [],
+                folders: (prev && prev.folders) || [], reading: true, found: 0, error: '' };
+  SOC_DRIVE = run;
+  if (!quiet) socRender();
+  const files = [], folders = [], thumbs = {};
+  let capped = false, skipped = 0;
+  const queue = [{ id: String(f.id), path: [] }];
+  const note = function(){
+    const el = document.getElementById('soc-drive-n');
+    if (el) el.textContent = 'Reading… ' + files.length + ' photo' + (files.length === 1 ? '' : 's');
+  };
+  async function visit(node){
+    let kids;
+    try { kids = await socDriveList(tok, node.id); }
+    catch (e) {
+      if (!node.path.length) throw e;      // the linked folder itself: say why
+      skipped++; return;                    // one unreadable subfolder: read the rest
+    }
+    let here = 0;
+    kids.forEach(function(k){
+      if (k.mimeType === SOC_DRIVE_FOLDER) {
+        if (folders.length + queue.length >= SOC_DRIVE_MAX_FOLDERS) { capped = true; return; }
+        queue.push({ id: String(k.id), path: node.path.concat(String(k.name || 'Folder')) });
+        return;
+      }
+      if (!k.thumbnailLink) return;         // nothing to show (a raw or an unprocessed upload)
+      if (files.length >= SOC_DRIVE_MAX_FILES) { capped = true; return; }
+      const aid = socDriveAid(k.id);
+      const thumb = String(k.thumbnailLink);
+      // Larger than Drive's default 220px, which is unusable in a feed tile.
+      thumbs[aid] = socDriveSize(thumb, 800);
+      files.push({ aid: aid, id: String(k.id), name: String(k.name || 'Drive file'),
+                   mime: String(k.mimeType || ''), video: /video/i.test(k.mimeType || ''),
+                   thumb: thumb, path: node.path.join(' / '), top: node.path[0] || '',
+                   folderId: node.id, modified: String(k.modifiedTime || '') });
+      here++;
+    });
+    if (node.path.length) folders.push({ id: node.id, path: node.path.join(' / '), top: node.path[0], n: here });
+    note();
+  }
   try {
-    const r = await fetch(u, { headers: { Authorization: 'Bearer ' + tok } });
-    j = await r.json().catch(function(){ return {}; });
-    if (!r.ok) {
-      const m = String((j.error && j.error.message) || ('HTTP ' + r.status));
-      SOC_DRIVE = { at: Date.now(), thumbs: {}, error: m };
-      if (!quiet) socToast(m);
-      socRender(); return null;
+    // A few folders at a time: fast enough for an archive of folders, gentle
+    // enough not to trip Drive's per-user rate limit.
+    while (queue.length) {
+      const batch = queue.splice(0, 4);
+      await Promise.all(batch.map(visit));
     }
   } catch (e) {
-    SOC_DRIVE = { at: Date.now(), thumbs: {}, error: String(e.message || e) };
-    if (!quiet) socToast(SOC_DRIVE.error); socRender(); return null;
+    SOC_DRIVE = { at: Date.now(), thumbs: run.thumbs, files: run.files, folders: run.folders, error: String(e.message || e) };
+    if (!quiet) socToast(SOC_DRIVE.error);
+    socRender(); socDriveDone(); return null;
   }
-  const files = (j.files || []);
-  const thumbs = {};
-  let added = 0, seen = 0;
-  try {
-    mkSocialTx('Read ' + files.length + ' file' + (files.length === 1 ? '' : 's') + ' from Drive', ['mkAssets'], function(){
-      files.forEach(function(file){
-        const id = mkSocialId('AST', 'drive-' + file.id);
-        // Larger than Drive's default 220px, which is unusable in a feed tile.
-        if (file.thumbnailLink) thumbs[id] = String(file.thumbnailLink).replace(/=s\d+$/, '=s800');
-        const existing = mkFind('mkAssets', id);
-        const rec = {
-          id: id, source: 'drive', driveId: String(file.id),
-          mediaType: /video/i.test(file.mimeType || '') ? 'video' : 'image',
-          filename: String(file.name || 'Drive file'),
-          // NOT a URL. The address Drive gives is authorised and expires; the
-          // id is the durable thing and the picture is fetched at display time.
-          sourceUrl: '',
-          driveFolderId: String(f.id),
-          styleIds: (existing && existing.styleIds) || [], tags: (existing && existing.tags) || [],
-          // It is in their own Drive. That is the strongest provenance the app
-          // can state without asking a question it cannot verify.
-          rights: (existing && existing.rights) || { status: 'owned', note: 'From the brand’s Drive folder' },
-          variants: [], useHistory: (existing && existing.useHistory) || [],
-          status: 'available', modifiedAt: String(file.modifiedTime || ''),
-          createdAt: (existing && existing.createdAt) || mkNow(), updatedAt: mkNow(),
-        };
-        if (existing) Object.assign(existing, rec); else { STATE.mkAssets.push(rec); added++; }
-        seen++;
-      });
-      return seen;
-    });
-  } catch (e) { socFail(e); return null; }
-  SOC_DRIVE = { at: Date.now(), thumbs: thumbs, error: '' };
-  if (!quiet) socToast(seen ? (added ? added + ' new · ' + seen + ' in the folder' : seen + ' in the folder, all known')
-                            : 'No images or video in that folder');
-  socRender();
+  files.sort(function(a, b){ return a.path === b.path ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.path.localeCompare(b.path, undefined, { numeric: true }); });
+  folders.sort(function(a, b){ return a.path.localeCompare(b.path, undefined, { numeric: true }); });
+  SOC_DRIVE = { at: Date.now(), thumbs: thumbs, files: files, folders: folders, capped: capped, skipped: skipped, error: '' };
+  if (SOC_DRIVE_UI.top && !files.some(function(x){ return x.top === SOC_DRIVE_UI.top; })) SOC_DRIVE_UI.top = '';
+  if (!quiet) socToast(files.length
+    ? files.length + ' photo' + (files.length === 1 ? '' : 's') + ' in ' + (folders.length + 1) + ' folder' + (folders.length ? 's' : '')
+      + (capped ? ' (stopped at the limit)' : '')
+    : 'No images or video in that folder');
+  socRender(); socDriveDone();
   return SOC_DRIVE;
+};
+// The photos found, for any screen that lets you pick one.
+window.socDrivePhotos = function(){ return (SOC_DRIVE && SOC_DRIVE.files) || []; };
+window.socDriveFile = function(aid){ return ((SOC_DRIVE && SOC_DRIVE.files) || []).find(function(x){ return x.aid === aid; }) || null; };
+// The record a Drive photo becomes when it is put in a post. Not pushed: the
+// caller adds it inside its own transaction so adding it and using it are one
+// change with one Undo.
+window.socDriveRecord = function(file){
+  if (!file) return null;
+  const f = socDriveFolder();
+  return {
+    id: file.aid, source: 'drive', driveId: file.id,
+    mediaType: file.video ? 'video' : 'image',
+    filename: file.name,
+    // NOT a URL. The address Drive gives is authorised and expires; the id is
+    // the durable thing and the picture is fetched at display time.
+    sourceUrl: '',
+    driveFolderId: f ? String(f.id) : String(file.folderId), drivePath: file.path || '',
+    styleIds: [], tags: [],
+    // It is in their own Drive. That is the strongest provenance the app can
+    // state without asking a question it cannot verify.
+    rights: { status: 'owned', note: 'From the brand’s Drive folder' },
+    variants: [], useHistory: [],
+    status: 'available', modifiedAt: file.modified || '',
+    createdAt: mkNow(), updatedAt: mkNow(),
+  };
+};
+// Make sure a picked photo has a record, so a post can point at it.
+window.socDriveAdopt = function(aid){
+  if (mkFind('mkAssets', aid)) return true;
+  const file = window.socDriveFile(aid); if (!file) return false;
+  const rec = window.socDriveRecord(file);
+  mkSocialTx('Add a photo from Drive', ['mkAssets'], function(){ STATE.mkAssets.push(rec); return 1; });
+  return true;
 };
 // One line, wherever the founder is looking at assets.
 function socDriveRow(){
@@ -49519,17 +49619,99 @@ function socDriveRow(){
       + '<span class="soc-bar-sp"></span>'
       + '<button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="socDriveConnect()">Link a folder</button></div>';
   }
-  const n = (STATE.mkAssets || []).filter(function(a){ return a && a.source === 'drive'
-    && a.driveFolderId === f.id && a.status !== 'archived'; }).length;
+  const n = (d.files || []).length, nf = (d.folders || []).length + 1;
+  const count = d.reading ? 'Reading… ' + n + ' photo' + (n === 1 ? '' : 's')
+    : n + ' photo' + (n === 1 ? '' : 's') + (nf > 1 ? ' in ' + nf + ' folders' : '') + (d.capped ? ', stopped at the limit' : '');
   return '<div class="soc-ig">'
     + '<span class="soc-plan-f"><b>' + esc(f.name) + '</b></span>'
     + (d.error ? '<span style="font-size:10px;letter-spacing:.2px;color:var(--gold,#8a6a1f);'
         + 'text-transform:none;line-height:1.5">' + esc(String(d.error).slice(0, 90)) + '</span>'
-       : '<span class="soc-plan-f">' + n + ' file' + (n === 1 ? '' : 's') + '</span>')
+       : '<span class="soc-plan-f" id="soc-drive-n">' + count + '</span>')
     + '<span class="soc-bar-sp"></span>'
-    + '<button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="socDriveSync()">Sync</button>'
+    + '<button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="socDriveSync()"' + (d.reading ? ' disabled' : '') + '>Sync</button>'
     + '<button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="socDriveForget()">Unlink</button></div>';
 }
+// The folders as a row to filter by: All, then each folder directly inside the
+// linked one. Deeper folders show as headings in the grid, in Drive's order.
+function socDriveTops(files){
+  const seen = {}, out = [];
+  files.forEach(function(x){ const t = x.top || ''; if (!(t in seen)) { seen[t] = 0; out.push(t); } seen[t]++; });
+  return out.map(function(t){ return { top: t, n: seen[t] }; });
+}
+window.socDriveFilter = function(top){ SOC_DRIVE_UI.top = top || ''; SOC_DRIVE_UI.show = 120; socRender(); };
+window.socDriveMore = function(){ SOC_DRIVE_UI.show += 120; socRender(); };
+function socDriveGrid(){
+  const d = SOC_DRIVE || {};
+  const all = d.files || [];
+  if (!socDriveFolder()) return '';
+  if (!all.length) {
+    return d.reading ? '<div class="soc-empty soc-drv-empty">Reading the folder and every folder inside it…</div>'
+      : (d.error ? '' : '<div class="soc-empty soc-drv-empty">No photos in this folder or the folders inside it.</div>');
+  }
+  const tops = socDriveTops(all);
+  const top = SOC_DRIVE_UI.top;
+  const list = top ? all.filter(function(x){ return x.top === top; }) : all;
+  const shown = list.slice(0, SOC_DRIVE_UI.show);
+  const used = {};
+  (STATE.mkPosts || []).forEach(function(p){ (p.assetIds || []).forEach(function(a){ used[a] = (used[a] || 0) + 1; }); });
+  let html = '';
+  if (tops.length > 1) {
+    html += '<div class="soc-drv-tops" role="tablist">'
+      + '<button class="soc-drv-top' + (!top ? ' on' : '') + '" onclick="socDriveFilter(\'\')">All <span>' + all.length + '</span></button>'
+      + tops.map(function(t){
+          const lab = t.top || esc((socDriveFolder() || {}).name || 'Top level');
+          return '<button class="soc-drv-top' + (top === t.top ? ' on' : '') + '" data-top="' + esc(t.top) + '" onclick="socDriveFilter(this.dataset.top)">'
+            + esc(lab) + ' <span>' + t.n + '</span></button>';
+        }).join('') + '</div>';
+  }
+  let path = null, open = false;
+  shown.forEach(function(x){
+    if (x.path !== path) {
+      if (open) html += '</div>';
+      path = x.path;
+      const sub = top ? path.slice(top.length).replace(/^ \/ /, '') : path;
+      if (sub || !top) html += '<div class="soc-drv-h">' + esc(sub || ((socDriveFolder() || {}).name || '')) + '</div>';
+      html += '<div class="soc-ass soc-drv-g">'; open = true;
+    }
+    const u = used[x.aid] || 0;
+    html += '<button class="soc-ass-t" data-aid="' + esc(x.aid) + '" onclick="socDriveInfo(this.dataset.aid)" title="' + esc(x.name) + '">'
+      + '<img src="' + esc(socDriveSize(x.thumb, 400)) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">'
+      + ((u || x.video) ? '<span class="soc-tile-in"><span></span><span class="soc-tile-bot">'
+          + (x.video ? '<span class="soc-chip soc-chip-d">Video</span>' : '')
+          + (u ? '<span class="soc-chip soc-chip-d">' + u + '×</span>' : '') + '</span></span>' : '')
+      + '</button>';
+  });
+  if (open) html += '</div>';
+  if (list.length > shown.length) {
+    html += '<div class="soc-drv-more"><button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="socDriveMore()">Show more ('
+      + (list.length - shown.length) + ' left)</button></div>';
+  }
+  if (d.capped) html += '<div class="soc-drv-note">Stopped at ' + SOC_DRIVE_MAX_FILES.toLocaleString() + ' photos or '
+    + SOC_DRIVE_MAX_FOLDERS + ' folders. Link a smaller folder to see the rest.</div>';
+  if (d.skipped) html += '<div class="soc-drv-note">' + d.skipped + ' folder' + (d.skipped === 1 ? '' : 's') + ' could not be read.</div>';
+  return html;
+}
+window.socDriveInfo = function(aid){
+  const x = window.socDriveFile(aid); if (!x) return;
+  const uses = (STATE.mkPosts || []).filter(function(p){ return (p.assetIds || []).indexOf(aid) >= 0; });
+  socSheet('soc-asset-modal',
+    '<div class="modal" style="max-width:460px"><div class="modal-head">'
+    + '<div class="modal-title">Photo</div>'
+    + '<button class="modal-close" aria-label="Close" onclick="socSheetClose(\'soc-asset-modal\')">✕</button></div>'
+    + '<div class="modal-body" style="display:flex;flex-direction:column;gap:12px">'
+    + '<img src="' + esc(socDriveSize(x.thumb, 1200)) + '" alt="" referrerpolicy="no-referrer" style="width:100%;max-height:360px;'
+    +   'object-fit:contain;background:var(--bg-off);border:1px solid var(--border)">'
+    + '<div style="font-size:12px;color:var(--ink)">' + esc(x.name) + '</div>'
+    + '<div style="font-size:11px;color:var(--muted);line-height:1.7">'
+    +   esc([((socDriveFolder() || {}).name || 'Drive'), x.path].filter(Boolean).join(' / '))
+    +   '<br>Used in ' + uses.length + ' post' + (uses.length === 1 ? '' : 's')
+    +   (uses.length ? ': ' + uses.map(function(p){ return esc(p.title || 'Untitled'); }).join(', ') : '')
+    + '</div>'
+    + '<div style="font-size:11px;color:var(--muted)">To use it, open a post and add it from its photos.</div>'
+    + '<div style="display:flex;gap:8px;justify-content:flex-end;border-top:1px solid var(--border);padding-top:12px">'
+    +   '<button class="btn btn-ghost" onclick="socSheetClose(\'soc-asset-modal\')">Close</button></div>'
+    + '</div></div>');
+};
 
 // ── CAMPAIGNS AND THE ROADMAP ─────────────────────────────────────────────
 // A campaign is the reason a sequence exists. Without one the grid is twelve
@@ -49899,7 +50081,14 @@ window.socCreatePost = function(){
 window.socReplaceOpen = function(id){
   const pid = id || SOC.sel[0];
   const p = mkFindPost(pid); if (!p) { socToast('Select a post first'); return; }
+  socDriveEnsure();
   const assets = (STATE.mkAssets || []).filter(function(a){ return a && a.status !== 'archived'; });
+  // Build 807: every photo in the linked Drive folder, at any depth, after the
+  // ones already in the workspace.
+  const have = {}; assets.forEach(function(a){ have[a.id] = 1; });
+  (window.socDrivePhotos() || []).forEach(function(x){
+    if (!have[x.aid]) assets.push({ id: x.aid, filename: x.name, thumbUrl: socDriveSize(x.thumb, 400) });
+  });
   socSheet('soc-repl-modal',
     '<div class="modal" style="max-width:520px"><div class="modal-head">'
     + '<div class="modal-title">Replace Photo</div>'
@@ -49908,7 +50097,7 @@ window.socReplaceOpen = function(id){
     + '<div style="font-size:11px;color:var(--muted);margin-bottom:12px">For '
     +   '<b style="color:var(--ink)">' + esc(p.title || 'Untitled post') + '</b></div>'
     + (assets.length
-        ? '<div class="soc-ass">' + assets.slice(0, 96).map(function(a){
+        ? '<div class="soc-ass">' + assets.slice(0, 600).map(function(a){
             const pic = (SOC_DRIVE && SOC_DRIVE.thumbs && SOC_DRIVE.thumbs[a.id]) || a.thumbUrl || a.sourceUrl;
             return '<button class="soc-ass-t" onclick="socReplacePick(\'' + esc(pid) + '\',\'' + esc(a.id) + '\')"'
               + ' title="' + esc(a.filename || '') + '">'
@@ -49923,7 +50112,7 @@ window.socReplaceOpen = function(id){
     + '</div></div>');
 };
 window.socReplacePick = function(pid, aid){
-  try { mkPostAssignAssets(pid, aid ? [aid] : []); } catch (e) { return socFail(e); }
+  try { if (aid && !mkFind('mkAssets', aid)) window.socDriveAdopt(aid); mkPostAssignAssets(pid, aid ? [aid] : []); } catch (e) { return socFail(e); }
   socToast(aid ? 'Photo replaced' : 'Photo removed'); socSheetClose('soc-repl-modal');
 };
 
