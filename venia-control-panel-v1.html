@@ -4477,11 +4477,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=871';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=874';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=871'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=874'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4615,8 +4615,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=871">
-<script src="/modules/goods/goods.js?b=871" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=874">
+<script src="/modules/goods/goods.js?b=874" defer></script>
 </head>
 <body>
 <script>
@@ -4774,7 +4774,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '871';
+  const BUILD = '874';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -10275,6 +10275,71 @@ function veniaTombKeys() {
   return o;
 }
 window.veniaTombKeys = veniaTombKeys;
+// ══ A REFUSED SAVE THAT EMPTIES A SECTION (Build 874) ═══════════════════════
+//
+// Dec 12: a Mac window held the care label settings (careDefaults) blank while
+// the cloud held them, so the database refused every Product save it sent
+// ("VENIA refused a save that would empty careDefaults in product") for 17
+// hours. Each refusal kept the edit on the device and retried, and the retry
+// sent the same blank section and was refused again, with nothing on screen
+// to say why.
+//
+// The wipe guard is right to refuse: only a person may empty a section. What
+// was missing is the next step. On that refusal, each section the database
+// named that is empty here and still held in the cloud is taken back from the
+// cloud copy this push just read, any stale "a person emptied it" mark for it
+// is dropped (the database has just said it does not count), and the push is
+// tried again with everything else this device changed. A section refilled
+// twice within 30 minutes is not refilled again, and the person is told in
+// plain words what is not saving and what to do.
+var VENIA_SECTION_NAMES = { careDefaults: 'the care label settings' };
+function veniaRefusedSections(msg) {
+  const m = /refused a save that would empty (.+?) in ([A-Za-z0-9_]+)/.exec(String(msg || ''));
+  if (!m) return null;
+  return { keys: m[1].split(/\s*,\s*/).filter(Boolean), module: m[2] };
+}
+window.veniaRefusedSections = veniaRefusedSections;
+function veniaRefillRefused(msg, cloud) {
+  const r = veniaRefusedSections(msg);
+  const out = { refilled: [], stuck: [], module: r ? r.module : '' };
+  if (!r) return out;
+  const keys = window.SYNC_KEYS || [];
+  const now = Date.now();
+  const tries = window.__vRefillTries = window.__vRefillTries || {};
+  let marks = null;
+  r.keys.forEach(function (k) {
+    if (keys.indexOf(k) < 0) { out.stuck.push(k); return; }
+    const here = (typeof STATE !== 'undefined' && STATE) ? STATE[k] : undefined;
+    const there = cloud && typeof cloud === 'object' ? cloud[k] : undefined;
+    const t = (tries[k] || []).filter(function (x) { return now - x < 30 * 60000; });
+    if (veniaCount(here) > 0 || veniaCount(there) === 0 || t.length >= 2) { out.stuck.push(k); tries[k] = t; return; }
+    try { STATE[k] = JSON.parse(JSON.stringify(there)); } catch (e) { out.stuck.push(k); return; }
+    t.push(now); tries[k] = t;
+    if (!marks) marks = veniaEmptyOkMap();
+    delete marks[k];
+    out.refilled.push(k);
+  });
+  if (marks) { try { localStorage.setItem('venia-empty-ok', JSON.stringify(marks)); } catch (e) {} }
+  if (out.refilled.length) {
+    try { save(); } catch (e) {}
+    try { if (typeof veniaNoteEmptied === 'function') veniaNoteEmptied(true); } catch (e) {}
+  }
+  try {
+    window.__syncStat = window.__syncStat || {};
+    window.__syncStat.refusedSave = { t: new Date().toISOString(), module: out.module, refilled: out.refilled.slice(), stuck: out.stuck.slice() };
+    if (out.refilled.length) console.warn('[VENIA] refused save: took ' + out.refilled.join(', ') + ' back from the cloud and will try again');
+  } catch (e) {}
+  return out;
+}
+window.veniaRefillRefused = veniaRefillRefused;
+// What the person reads when a save keeps being refused.
+function veniaRefusedMessage(r) {
+  const mod = (typeof MODULES !== 'undefined' && MODULES[r.module] && MODULES[r.module].label) || r.module || 'This section';
+  const what = (r.stuck.length ? r.stuck : r.refilled).map(function (k) { return VENIA_SECTION_NAMES[k] || ('"' + k + '"'); }).join(' and ');
+  return mod + ' changes aren\'t saving: this window\'s copy has ' + what
+    + ' empty, and VENIA OS won\'t let a save wipe them. Reload this page to fix it. Your changes stay on this computer.';
+}
+window.veniaRefusedMessage = veniaRefusedMessage;
 // ══ end WIPE GUARD ══════════════════════════════════════════════════════════
 // ══ ANOTHER TAB WROTE FIRST (Build 767) ═════════════════════════════════════
 // Every tab keeps the whole workspace in memory and save() wrote all of it to
@@ -72123,6 +72188,24 @@ window.veniaModulesRender = async function(){
       // signed in. Pause and ask for sign-in instead.
       if (modErr && ids.length && authErr(modErr) && (modStatus === 401 || !(await hasAuthSession()))) {
         pauseForSignIn('module write refused: ' + modErr);
+        return;
+      }
+      // Build 874: refused because it would empty a section. Take the named
+      // sections back from the cloud copy read above and try again; tell the
+      // person plainly when that is not enough.
+      if (modErr && ids.length && veniaRefusedSections(modErr)) {
+        var rf = veniaRefillRefused(modErr, cloudRow && cloudRow.data);
+        window.__syncStat.push = { t: new Date().toISOString(), ok: false, err: syncReason(modErr),
+          raw: String(modErr).slice(0, 140), via: rf.refilled.length ? 'refused, sections taken back from the cloud, retrying' : 'refused — base NOT advanced' };
+        if (rf.refilled.length && !rf.stuck.length) { pushFailed('refused, refilled ' + rf.refilled.join(', '), true); return; }
+        try {
+          var lastSaid = window.__vRefusedSaidAt || 0;
+          if (Date.now() - lastSaid > 10 * 60000 && document.visibilityState !== 'hidden' && typeof showToast === 'function') {
+            window.__vRefusedSaidAt = Date.now();
+            showToast(veniaRefusedMessage(rf), 'error');
+          }
+        } catch (e) {}
+        pushFailed('modules: ' + modErr);
         return;
       }
       if (modErr && ids.length) {
