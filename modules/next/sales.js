@@ -446,7 +446,162 @@
     }
     isoDates(m);
   }
-  const SHEETS = { 'sl-ord-modal': (m) => { foldOrderSheet(); decorateOrder(m); }, 'sl-quote-detail': decorateQuote, 'sl-acct-modal': decorateBuyer };
+
+  /* ── Build 832: the New quote form ─────────────────────────────────────
+     The classic form stays the one that saves (slSaveQuote reads the same
+     fields). Under the new design it gains:
+     - Pick styles: a searchable list of the catalogue, this season first;
+       tick several and each becomes a line, priced and sized as when its
+       name is typed (the classic slQuoteStylePick does the work).
+     - A "How many" box on each line that spreads a total over its sizes by
+       the style's size curve (evenly where it has none).
+     - Choosing a buyer fills what is still empty from their last quote:
+       currency (or their country's), payment terms, and this season's
+       delivery and cancel dates. A line says what was filled.
+     Presentation only: nothing is written until Save, as before. */
+  const EUR = /^(austria|belgium|croatia|cyprus|estonia|finland|france|germany|greece|ireland|italy|latvia|lithuania|luxembourg|malta|netherlands|portugal|slovakia|slovenia|spain)$/i;
+  const countryCur = (c) => { c = String(c || '').trim(); if (!c) return '';
+    if (EUR.test(c)) return 'EUR'; if (/^(uk|united kingdom|england|scotland|wales|great britain)$/i.test(c)) return 'GBP';
+    if (/^japan$/i.test(c)) return 'JPY'; if (/^canada$/i.test(c)) return 'CAD'; if (/^australia$/i.test(c)) return 'AUD';
+    if (/^(us|usa|united states)$/i.test(c)) return 'USD'; return ''; };
+  const catalog = () => safe(() => (VeniaOS.get('core.catalog') || []).filter(s => s && s.status !== 'archived'), []);
+  const qfNew = (m) => /new quote/i.test(($('.modal-title', m) || {}).textContent || '');
+  function qfFill(m){
+    const sel = $('#sl-q-buyer', m); if (!sel || !qfNew(m)) return;
+    const name = sel.value; const note = $('.vn-qf-filled', m);
+    if (!name) { if (note) note.remove(); return; }
+    const b = ((window.STATE && STATE.slBuyers) || []).find(x => x && x.name === name) || {};
+    const season = (($('#sl-q-season', m) || {}).value || '').trim();
+    const mine = quotes().filter(q => q.buyerName === name).sort((a, z) => String(z.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const last = mine[0] || null;
+    const filled = [];
+    // Currency: only while no line is priced (changing it then would ask to
+    // convert) and only to a currency with a season rate (no rate prompt).
+    const curEl = $('#sl-q-currency', m);
+    const priced = $$('#sl-q-items .sl-qi-ws', m).some(i => parseFloat(i.value) > 0);
+    const want = (last && last.currency) || countryCur(b.country);
+    if (curEl && want && curEl.value !== want && !priced && !curEl.dataset.vnTouched && (want === 'USD' || safe(() => fxRate(want) > 0, false))) {
+      curEl.value = want; try { slQuoteCurrencyChanged(curEl); } catch(e){} filled.push('currency');
+    }
+    const terms = $('#sl-q-terms', m);
+    if (terms && !terms.value && last && last.terms && [...terms.options].some(o => o.value === last.terms)) { terms.value = last.terms; filled.push('terms'); }
+    // Dates: this buyer's last quote for the same season, else any quote for it.
+    const sameSea = (q) => q && String(q.season || '').trim() === season && (q.shipStart || q.cancelDate);
+    const dq = mine.find(sameSea) || quotes().filter(sameSea).sort((a, z) => String(z.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+    const ss = $('#sl-q-ship-start', m), cd = $('#sl-q-cancel', m);
+    if (dq) {
+      let d = false;
+      if (ss && !ss.value && dq.shipStart) { ss.value = dq.shipStart; d = true; }
+      // A cancel date before delivery starts is a slip on the old quote: not copied.
+      const okCancel = dq.cancelDate && !(dq.shipStart && dq.cancelDate < dq.shipStart);
+      let c = false;
+      if (cd && !cd.value && okCancel) { cd.value = dq.cancelDate; c = true; }
+      if (d || c) filled.push(season + (d && c ? ' dates' : d ? ' delivery date' : ' cancel date'));
+    }
+    if (!filled.length) return;
+    const from = last ? 'your last quote to ' + name : (filled[0] === 'currency' ? name + '’s country' : 'your other ' + season + ' quotes');
+    const txt = 'Filled from ' + from + ': ' + filled.join(', ') + '. Change anything you need.';
+    let n = note;
+    if (!n) { n = document.createElement('div'); n.className = 'vn-qf-filled'; sel.insertAdjacentElement('afterend', n); }
+    n.textContent = txt;
+  }
+  function qfPick(m){
+    const season = (($('#sl-q-season', m) || {}).value || '').trim();
+    const all = catalog();
+    const picked = new Set();
+    let showAll = !season || !all.some(s => String(s.season || '').trim() === season), q = '';
+    const list = () => all.filter(s => (showAll || String(s.season || '').trim() === season)
+      && (!q || (String(s.name || '') + ' ' + String(s.styleId || '')).toLowerCase().indexOf(q) >= 0));
+    const body = document.createElement('div'); body.className = 'vn-qf-pick';
+    const paint = () => {
+      const rows = list();
+      body.innerHTML = '<input type="search" class="vn-qf-q" placeholder="Search by name or number" value="' + esc(q) + '">'
+        + (season ? '<label class="vn-qf-all"><input type="checkbox"' + (showAll ? ' checked' : '') + '> Show every season, not just ' + esc(season) + '</label>' : '')
+        + '<div class="vn-list">' + (rows.length ? rows.map(s => '<label class="vn-row vn-qf-row"><input type="checkbox" data-id="' + esc(s.id) + '"' + (picked.has(s.id) ? ' checked' : '') + '><span class="vn-qf-sn"><b>' + esc(s.name || s.styleId || 'Style') + '</b><small>' + esc([s.styleId, s.season, s.fabric].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">' + (s.wholesale ? '$' + esc(s.wholesale) : '') + '</span></label>').join('') : '<div class="vn-qf-none">No style matches that.</div>') + '</div>';
+      const box = $('.vn-qf-q', body);
+      box.addEventListener('input', () => { q = box.value.trim().toLowerCase(); const at = box.selectionStart; paint(); const nb = $('.vn-qf-q', body); nb.focus(); try { nb.setSelectionRange(at, at); } catch(e){} });
+      const al = $('.vn-qf-all input', body); if (al) al.addEventListener('change', () => { showAll = al.checked; paint(); });
+      $$('.vn-qf-row input', body).forEach(c => c.addEventListener('change', () => { if (c.checked) picked.add(c.dataset.id); else picked.delete(c.dataset.id); act(); }));
+    };
+    const act = () => { const b = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (b) b.textContent = picked.size ? 'Add ' + picked.size + (picked.size === 1 ? ' style' : ' styles') : 'Add'; };
+    paint();
+    VN.sheet('Pick styles', body, { action: { label: 'Add', run: () => {
+      const ids = [...picked]; if (!ids.length) return;
+      ids.forEach(id => {
+        const st = all.find(s => s.id === id); if (!st) return;
+        let row = $$('#sl-q-items .sl-q-item', m).find(r => !r.dataset.styleid && !r.classList.contains('sl-q-goods') && !(($('.sl-qi-style', r) || {}).value || '').trim());
+        if (!row) { try { slQuoteAddItem(); } catch(e){ return; } row = $$('#sl-q-items .sl-q-item', m).pop(); }
+        const inp = row && $('.sl-qi-style', row); if (!inp) return;
+        inp.value = safe(() => slStyleLabel(st), st.name || '');
+        try { slQuoteStylePick(inp); } catch(e){}
+      });
+      try { VN.closeSheet(); } catch(e){}
+      qfRows(m);
+    } } });
+  }
+  // The "How many" box on each style line.
+  function qfRows(m){
+    $$('#sl-q-items .sl-q-item:not(.sl-q-goods)', m).forEach(r => {
+      const wrap = $('.sl-qi-sizes-wrap', r); if (!wrap) return;
+      let f = $(':scope > .vn-qf-fill', wrap);
+      const st = catalog().find(s => s.id === r.dataset.styleid);
+      if (!f) {
+        f = document.createElement('label'); f.className = 'vn-qf-fill';
+        f.innerHTML = '<span>How many</span><input type="number" min="0" inputmode="numeric" placeholder="Total">';
+        wrap.insertBefore(f, wrap.firstChild);
+        const inp = $('input', f);
+        inp.addEventListener('change', () => {
+          const n = parseInt(inp.value, 10) || 0; if (!n) return;
+          const s2 = catalog().find(s => s.id === r.dataset.styleid);
+          const cells = $$('.sl-qi-sz', r); const list = cells.map(c => c.dataset.size);
+          const mix = {}; Object.entries((s2 && s2.sizeCurve) || {}).forEach(([k, v]) => { const x = parseFloat(v); if (list.indexOf(k) >= 0 && x > 0) mix[k] = x; });
+          const out = safe(() => ppSpreadByMix(mix, list, n), null); if (!out) return;
+          cells.forEach(c => { c.value = out[c.dataset.size] || ''; });
+          try { slQuoteRecalc(); } catch(e){}
+        });
+      }
+      const curve = st && st.sizeCurve && Object.keys(st.sizeCurve).length;
+      const t = curve ? 'Spread over the sizes by this style’s size curve' : 'Spread evenly over the sizes';
+      if (f.title !== t) f.title = t;
+    });
+  }
+  const QF_WORDS = [[/^Buyer Account$/, 'Buyer'], [/^Line items/, 'Styles'], [/^Payment terms$/, 'Payment terms'], [/^Ship \/ delivery window — start$/, 'Delivery starts'],
+    [/^Cancel date \(X-factory\)$/, 'Cancel date'], [/^Discount %$/, 'Discount %']];
+  function decorateQuoteForm(m){
+    if (!$('#sl-q-items', m)) return;
+    m.classList.add('vn-qf');
+    const t = $('.modal-title', m); if (t) { const w = t.textContent.replace(/ Quote$/, ' quote'); if (w !== t.textContent) t.textContent = w; }
+    $$('.modal-body div', m).forEach(d => { if (d.children.length) return; const s = d.textContent.trim(); QF_WORDS.forEach(([re, w]) => { if (re.test(s) && s !== w) d.textContent = w; }); });
+    $$('.sl-qi-ws-f > span', m).forEach(s => { if (s.textContent !== 'Wholesale') s.textContent = 'Wholesale'; });
+    $$('.sl-qi-sizes-lbl', m).forEach(s => { if (/size run/i.test(s.textContent)) s.textContent = 'Sizes'; });
+    // Pick styles, beside the classic "+ Add style" (which stays for typing one).
+    const add = $$('button', m).find(b => /^\+ Add style$/.test(b.textContent.trim()));
+    if (add && !$('.vn-qf-pickb', m)) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'ag-btn ag-btn-sm vn-qf-pickb'; b.textContent = 'Pick styles';
+      b.addEventListener('click', () => qfPick(m));
+      add.insertAdjacentElement('beforebegin', b);
+      add.textContent = 'Type one';
+    }
+    const sel = $('#sl-q-buyer', m);
+    if (sel && !sel.__vnq) { sel.__vnq = true; sel.addEventListener('change', () => qfFill(m)); }
+    const cur = $('#sl-q-currency', m);
+    if (cur && !cur.__vnq) { cur.__vnq = true; cur.addEventListener('change', () => { cur.dataset.vnTouched = '1'; }); }
+    if (sel && sel.value && !m.__vnqFilledFor) { m.__vnqFilledFor = sel.value; setTimeout(() => qfFill(m), 0); }
+    qfRows(m);
+  }
+  function watchQuoteForm(){
+    const m = document.getElementById('sl-quote-modal');
+    if (!m || m.__vnqObs) return;
+    m.__vnqObs = true;
+    let t = 0;
+    new MutationObserver(list => {
+      if (!H.classList.contains('vn-on')) return;
+      if (list.some(r => r.target === m)) m.__vnqFilledFor = '';   // a new open re-renders the whole form
+      if (!t) t = setTimeout(() => { t = 0; try { decorateQuoteForm(m); } catch(e){} }, 30);
+    }).observe(m, { childList: true, subtree: true });
+    decorateQuoteForm(m);
+  }
+  const SHEETS = { 'sl-ord-modal': (m) => { foldOrderSheet(); decorateOrder(m); }, 'sl-quote-detail': decorateQuote, 'sl-acct-modal': decorateBuyer, 'sl-quote-modal': () => watchQuoteForm() };
   function decorate(m){
     if (!H.classList.contains('vn-on') || !m || !SHEETS[m.id]) return;
     try { SHEETS[m.id](m); } catch(e){}
