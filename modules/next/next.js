@@ -331,6 +331,9 @@
     const all = tabEligible();
     let pick = null;
     try { if (typeof VN.tabPick === 'function') pick = VN.tabPick(all); } catch(e){ pick = null; }
+    // Build 870: until tabbar.js has loaded, this device's last bar, so the
+    // first paint already has the person's own order (no reshuffle after).
+    if (typeof VN.tabPick !== 'function') { try { const l = JSON.parse(localStorage.getItem('venia_tabbar_last') || 'null'); if (l && Array.isArray(l.order)) pick = l.order; } catch(e){} }
     if (Array.isArray(pick)) return pick.map(id => all.find(m => m.id === id)).filter(Boolean).slice(0, 4);
     return all.slice(0, 4);
   }
@@ -502,6 +505,26 @@
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
+  /* ── Build 870: lift the load cover (set by the loader in the app) ───────
+     once this design's styles are in and its first screen is painted, so the
+     first thing anyone sees is the settled screen, not the classic one
+     jumping into the new. */
+  function reveal(){
+    if (!H.classList.contains('vn-boot')) return;
+    const links = $$('link[data-vn-file], link[data-vn-next], link[data-vn-sales], link[data-vn-product], link[data-vn-auth]');
+    const loaded = l => new Promise(r => {
+      try { if (l.sheet) return r(); } catch(e){ return r(); }
+      l.addEventListener('load', r, { once: true }); l.addEventListener('error', r, { once: true }); setTimeout(r, 2500);
+    });
+    Promise.all(links.map(loaded)).then(() => {
+      try { paint(); } catch(e){}
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        H.classList.add('vn-boot-out');
+        setTimeout(() => H.classList.remove('vn-boot', 'vn-boot-out'), 200);
+      }));
+    });
+  }
+
   /* ── boot ─────────────────────────────────────────────────────────────── */
   function boot(){
     ROUTES.forEach(wrap);
@@ -509,6 +532,7 @@
     setTimeout(() => ROUTES.forEach(wrap), 1500);
     setTimeout(() => ROUTES.forEach(wrap), 5000);
     H.classList.add('vn-on');
+    reveal();
     // Actions bars are rewritten by each section; follow them.
     let t = 0;
     const mo = new MutationObserver(list => {

@@ -20,7 +20,7 @@
   const VN = window.VN;
   if (!VN || VN.tabbar) return;
   const H = document.documentElement, $ = VN.$, $$ = VN.$$, esc = VN.esc;
-  const MAX = 4, LS = 'venia_tabbar_v1:', ROW = 'tabbar', HOLD_MS = 450;
+  const MAX = 4, LS = 'venia_tabbar_v1:', LAST = 'venia_tabbar_last', ROW = 'tabbar', HOLD_MS = 450;
   const reduce = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* ── whose bar, and what they picked ──────────────────────────────────── */
@@ -42,12 +42,21 @@
   }
   function writeLocal(email, order, dirty){
     try { localStorage.setItem(LS + email, JSON.stringify({ order: order, dirty: !!dirty, at: Date.now() })); } catch(e){}
+    // Build 870: the bar this device showed last, for the first paint before
+    // anyone's sign-in is known (next.js and VN.tabPick read it).
+    try { localStorage.setItem(LAST, JSON.stringify({ order: order })); } catch(e){}
+  }
+  function readLast(){
+    try { const v = JSON.parse(localStorage.getItem(LAST) || 'null'); return v && typeof v === 'object' ? clean(v.order) : null; } catch(e){ return null; }
   }
   function load(){
     const e = me();
     if (e !== who) { who = e; saved = undefined; cloudFor = ''; }
     if (!who) return;
-    if (saved === undefined) { const l = readLocal(who); saved = l ? clean(l.order) : null; }
+    if (saved === undefined) {
+      const l = readLocal(who); saved = l ? clean(l.order) : null;
+      try { localStorage.setItem(LAST, JSON.stringify({ order: saved })); } catch(e){}
+    }
     if (cloudFor !== who && !cloudBusy && window.__sbClient && Date.now() - cloudAt > 60000) { cloudAt = Date.now(); syncCloud(who); }
   }
   async function syncCloud(email){
@@ -96,6 +105,7 @@
   VN.tabPick = function(){
     if (edit) return edit.slice();
     load();
+    if (!who) return readLast();
     return Array.isArray(saved) ? saved : null;
   };
 
