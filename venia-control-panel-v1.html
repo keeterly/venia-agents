@@ -4466,11 +4466,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') === '0') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=857';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=858';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=857'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=858'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4604,8 +4604,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=857">
-<script src="/modules/goods/goods.js?b=857" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=858">
+<script src="/modules/goods/goods.js?b=858" defer></script>
 </head>
 <body>
 <script>
@@ -4763,7 +4763,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '857';
+  const BUILD = '858';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -8220,6 +8220,9 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
           <div class="fg"><label class="fl" for="mm-weight">Weight</label><input class="fi" id="mm-weight" placeholder="e.g. 180 gsm, 7 oz"></div>
           <div class="fg"><label class="fl" for="mm-sample-price">Sample Price / Unit</label><input class="fi fi-mono" id="mm-sample-price" type="number" step="0.01" placeholder="If ≠ production cost"></div>
           <div class="fg"><label class="fl" for="mm-moq">MOQ</label><input class="fi" id="mm-moq" placeholder="e.g. 50yd per colorway"></div>
+          <!-- Build 858: sold by the roll. Orders then come in whole rolls and the rest is left over. -->
+          <div class="fg"><label class="fl" for="mm-roll-len">Roll length</label><input class="fi fi-mono" id="mm-roll-len" type="number" step="0.1" min="0" placeholder="e.g. 100" oninput="mmRollHint()"><div id="mm-roll-hint" style="font-size:10px;color:var(--muted);line-height:1.6;margin-top:5px">In the unit above. Leave blank if it isn't sold by the roll.</div></div>
+          <div class="fg"><label class="fl" for="mm-roll-price">Price per roll (USD)</label><input class="fi fi-mono" id="mm-roll-price" type="number" step="0.01" min="0" placeholder="e.g. 250" oninput="mmRollHint()"></div>
           <div class="fg full">
             <label class="fl">Swatch photo</label>
             <div style="display:flex;align-items:center;gap:12px">
@@ -10297,6 +10300,7 @@ function save() {
   // Before init() has loaded this device's copy, STATE is the empty defaults:
   // writing it would replace the saved workspace with nothing (Build 740).
   if (!window.__veniaBooted) return;
+  try { if (typeof fabCutSync === 'function') fabCutSync(); } catch (e) {}   // Build 858
   try { veniaNoteEmptied(false); } catch (e) {}
   const out = {};
   for (const k of SYNC_KEYS) if (STATE[k] !== undefined) out[k] = STATE[k];
@@ -18584,7 +18588,7 @@ function saveStyle() {
 function openMatModal(id=null) {
   document.getElementById('mat-modal-title').textContent = id ? 'Edit Material' : 'New Material';
   document.getElementById('mm-id').value = id||'';
-  const fields = ['name','supplier','cost','unit','lead','content','color','notes','width','moq','article','weight','sample-price','certs','cert-until','breaks'];
+  const fields = ['name','supplier','cost','unit','lead','content','color','notes','width','moq','article','weight','sample-price','certs','cert-until','breaks','roll-len','roll-price'];
   fields.forEach(f => { const el=document.getElementById(`mm-${f}`); if(el) el.value=''; });
   mmSetPhoto('');
   const srcSel = document.getElementById('mm-sourcing'); if (srcSel) srcSel.value = '';
@@ -18608,6 +18612,8 @@ function openMatModal(id=null) {
       document.getElementById('mm-notes').value = m.notes||'';
       document.getElementById('mm-width').value = m.width||'';
       document.getElementById('mm-moq').value = m.moq||'';
+      document.getElementById('mm-roll-len').value = m.rollLen||'';   // Build 858
+      document.getElementById('mm-roll-price').value = m.rollPrice||'';
       document.getElementById('mm-certs').value = m.certs||'';
       document.getElementById('mm-cert-until').value = m.certUntil||'';
       document.getElementById('mm-breaks').value = m.priceBreaks||'';
@@ -18622,6 +18628,7 @@ function openMatModal(id=null) {
   }
   try { mmStockPaint(id); } catch(e){}
   try { mmWidthHint(); } catch(e){}
+  try { mmRollHint(); } catch(e){}
   mmColorChips();
   try { mmSupLinkPaint(); } catch(e){}
   openModal('mat-modal');
@@ -18688,11 +18695,20 @@ function mmStockPaint(id){
       ${req && short > 0 ? `<div style="font-size:10.5px;color:var(--red);font-weight:700;margin-top:6px">Short ${short} ${esc(unit)} for committed production</div>`
         : (req && !noUse.length ? `<div style="font-size:10.5px;color:var(--green);margin-top:6px">Covered for committed production</div>` : '')}
       ${noUseLine}
+      ${fabStockHtml(m)}
       <button class="btn btn-ghost btn-sm" type="button" style="margin-top:10px" onclick="poOrderFabric('${m.id}')">Order fabric →</button>`;
   }
   box.innerHTML = `<div class="form-section"><div class="form-section-title">Stock</div>${body}</div>`;
 }
 window.mmStockPaint = mmStockPaint;
+// Build 858: what a roll works out to, under the roll fields.
+window.mmRollHint = function(){
+  const box = document.getElementById('mm-roll-hint'); if (!box) return;
+  const len = parseFloat((document.getElementById('mm-roll-len')||{}).value) || 0;
+  const pr = parseFloat((document.getElementById('mm-roll-price')||{}).value) || 0;
+  const u = String((document.getElementById('mm-unit')||{}).value || 'yd').trim() || 'yd';
+  box.textContent = len > 0 ? (pr > 0 ? '$' + (Math.round(pr / len * 100) / 100).toFixed(2) + ' a ' + u + '. ' : '') + 'Orders come in whole ' + len + ' ' + u + ' rolls; the rest is left over.' : "In the unit above. Leave blank if it isn't sold by the roll.";
+};
 // Render lot rows inside the modal
 function mmRenderLots(lots) {
   const list = document.getElementById('mm-lot-list');
@@ -18960,7 +18976,11 @@ function saveMaterial() {
     certs: ((document.getElementById('mm-certs')||{}).value || '').trim(),
     certUntil: (document.getElementById('mm-cert-until')||{}).value || '',
     priceBreaks: ((document.getElementById('mm-breaks')||{}).value || '').trim(),
+    // Build 858: sold by the roll. A price per roll and no price per unit fills it in.
+    rollLen: parseFloat((document.getElementById('mm-roll-len')||{}).value) > 0 ? fabR((document.getElementById('mm-roll-len')||{}).value) : '',
+    rollPrice: parseFloat((document.getElementById('mm-roll-price')||{}).value) > 0 ? fabR((document.getElementById('mm-roll-price')||{}).value) : '',
   };
+  if (data.rollLen && data.rollPrice && !(data.costPerUnit > 0)) data.costPerUnit = Math.round(data.rollPrice / data.rollLen * 10000) / 10000;
   if (id) {
     const idx = STATE.materials.findIndex(x=>x.id===id);
     const wasName = idx!==-1 ? String(STATE.materials[idx].name||'').trim() : '';
@@ -21338,7 +21358,8 @@ function fnDemand(opts){
     const left = fnUnitsLeft(po); if (!left) return;
     const s = rsStyle(po);
     const label = s ? fnStyleLabel(s) : ((typeof rsTitle === 'function' ? rsTitle(po) : 'Run') + ' ' + po.id);
-    fnRunBom(po).forEach(l => add(l, left, { kind: 'run', label, styleId: s ? s.id : '', poId: po.id, colour: po.colour || po.color || '' }));
+    // Build 858: a fabric this run has already cut (its fabric came off stock) is needed no more.
+    fnRunBom(po).forEach(l => { if (po.fabricCut && l && l.matId && po.fabricCut[l.matId]) return; add(l, left, { kind: 'run', label, styleId: s ? s.id : '', poId: po.id, colour: po.colour || po.color || '' }); });
   });
   // 2. Other garment POs: units still open beyond any run × the style's BOM.
   live.forEach(s => {
@@ -21366,7 +21387,8 @@ function fnOnOrder(matId){
   const out = { qty: 0, draft: 0, pos: 0 };
   (STATE.pos || []).filter(po => po.type === 'fabric' && po.materialId === matId && !['received','cancelled'].includes(po.status)).forEach(po => {
     const mu = matUnitOr(m); // Build 745
-    const q = fnConvert(parseFloat(po.qty) || 0, po.unit || mu, mu);
+    // Build 858: rolls already logged in are on hand, not on order.
+    const q = fnConvert(Math.max(0, (parseFloat(po.qty) || 0) - (parseFloat(po.inQty) || 0)), po.unit || mu, mu);
     out.qty += q; out.pos++;
     if (po.status === 'draft') out.draft += q;
   });
@@ -21396,35 +21418,406 @@ window.matSetOnHand = function(matId, v){
   if (isNaN(n) || n <= 0) delete m.qtyOnHand; else m.qtyOnHand = Math.round(n*100)/100;
   save(); renderMaterials();
 };
+// ── Build 858: fabric bought by the roll, rolls logged in, leftovers ────────
+// Keeter, Dec 12: a run's need is yield × units × waste and shrinkage, but
+// fabric is bought in whole rolls (two 100 yd rolls of Cotton Muslin from
+// Saltex at $250 a roll for Hamlet and Antigone), and "Leftovers not
+// tracked". Received fabric went into on hand and nothing ever took out what
+// a run cut, so on hand only grew and the next run was offered yards already
+// spoken for. Now:
+//  · a fabric can be sold by the roll (m.rollLen in its own unit, m.rollPrice
+//    in USD); orders round up to whole rolls and say what will be left over;
+//  · one fabric order can cover several runs: po.alloc = { runId: amount }
+//    sets each run's share aside, the rest of the rolls is left over.
+//    po.track = 858 marks orders made this way; older orders keep the old
+//    rules and are never changed by this;
+//  · rolls come in one at a time (po.inQty, po.rollsIn) and are kept on the
+//    fabric as m.rolls[] { id, rollNo, lot, qty, left, at, poId, photoUrl,
+//    quality, origin, grossKg, netKg, colour, by }. They sit beside m.lots,
+//    which carry shrinkage for tech packs, and never change them;
+//  · when a run's Cut step is done (or the run is received) the fabric set
+//    aside for it comes off stock once (run.fabricCut[matId]); taking the
+//    step back puts it back. A cut whose fabric hadn't been logged in yet
+//    owes it (c.owe) and takes it when it arrives;
+//  · on hand that no uncut run has set aside is left over (matFree), and a
+//    run's Order fabric offers it before buying more.
+const FAB_TRACK = 858;
+function fabR(n){ return Math.round((parseFloat(n) || 0) * 100) / 100; }
+function fabNow(){ return new Date().toISOString(); }
+function fabMat(id){ return (STATE.materials || []).find(x => x && x.id === id) || null; }
+function matRoll(m){
+  const len = parseFloat(m && m.rollLen) || 0; if (!(len > 0)) return null;
+  const price = parseFloat(m.rollPrice) || 0;
+  return { len, price, perUnit: price > 0 ? price / len : (parseFloat(m.costPerUnit) || 0) };
+}
+window.matRoll = matRoll;
+function matRollsFor(m, qty){ const r = matRoll(m); return r && qty > 0 ? Math.ceil(qty / r.len - 1e-9) : 0; }
+window.matRollsFor = matRollsFor;
+function fabOrderTotal(m, qty, rolls){
+  const r = matRoll(m);
+  if (r && rolls > 0 && r.price > 0) return fabR(rolls * r.price);
+  return fabR(qty * (parseFloat(m && m.costPerUnit) || 0));
+}
+// What has come in on an order so far (a received order: all of it).
+function fabIn(po){
+  if (!po) return 0;
+  if (po.status === 'received') return parseFloat(po.qty) || 0;
+  return Math.min(parseFloat(po.qty) || 0, parseFloat(po.inQty) || 0);
+}
+window.fabIn = fabIn;
+// A run's share of an order. Orders made before 858 belong to one run whole.
+function fabShare(po, runId){
+  if (po && po.alloc && typeof po.alloc === 'object') return parseFloat(po.alloc[runId]) || 0;
+  return parseFloat(po && po.qty) || 0;
+}
+function fabRunsOf(po){
+  const ids = Object.keys((po && po.alloc) || {});
+  if (po && po.runId && ids.indexOf(po.runId) < 0) ids.unshift(po.runId);
+  return ids;
+}
+window.fabRunsOf = fabRunsOf;
+function fabRunLabel(run){
+  if (!run) return 'a run';
+  let t = ''; try { t = rsTitle(run); } catch(e){ t = ''; }
+  t = String(t || (((run.items || [])[0] || {}).name) || run.id || 'Run').replace(/^[A-Z]{2,}-[A-Z0-9-]+\s+/, '');
+  t = t.toLowerCase().replace(/(^|\s)\S/g, s => s.toUpperCase());
+  return t + (run.colour ? ' ' + run.colour : '');
+}
+window.fabRunLabel = fabRunLabel;
+function fabRunCut(run){ return !!run && run.status !== 'cancelled' && (run.status === 'received' || rsMsDone(run, 'cut')); }
+// Fabric on hand that open, uncut runs have set aside on orders that came in.
+function fabEarmark(matId){
+  let e = 0;
+  const runs = {}; (STATE.pos || []).forEach(p => { if (p && p.kind === 'restock') runs[p.id] = p; });
+  (STATE.pos || []).forEach(p => {
+    if (!p || p.type !== 'fabric' || p.track !== FAB_TRACK || p.materialId !== matId || p.status === 'cancelled') return;
+    const inYd = fabIn(p); if (!(inYd > 0)) return;
+    let open = 0, gone = 0;
+    Object.keys(p.alloc || {}).forEach(rid => {
+      const run = runs[rid], s = parseFloat(p.alloc[rid]) || 0;
+      if (!run || run.status === 'cancelled' || !(s > 0)) return;
+      if (run.fabricCut && run.fabricCut[matId]) gone += s; else open += s;
+    });
+    e += Math.max(0, Math.min(inYd - gone, open));
+  });
+  return fabR(e);
+}
+window.fabEarmark = fabEarmark;
+// Left over: on hand that no uncut run is waiting for.
+function matFree(m){ return m ? Math.max(0, fabR((parseFloat(m.qtyOnHand) || 0) - fabEarmark(m.id))) : 0; }
+window.matFree = matFree;
+function fabRollsLeft(m){ return ((m && m.rolls) || []).filter(r => r && (parseFloat(r.left) || 0) > 0.05); }
+window.fabRollsLeft = fabRollsLeft;
+// Take an amount off stock, from the rolls of the given orders first, then
+// the oldest roll. Never below zero: what isn't there is returned short.
+function fabTake(m, yd, poIds){
+  yd = Math.max(0, fabR(yd)); poIds = poIds || [];
+  if (!m || !yd) return { yd: 0, rolls: [] };
+  const have = Math.max(0, parseFloat(m.qtyOnHand) || 0);
+  const take = fabR(Math.min(yd, have));
+  m.qtyOnHand = fabR(have - take);
+  const out = []; let left = take;
+  fabRollsLeft(m).slice().sort((a, b) => ((poIds.indexOf(a.poId) >= 0 ? 0 : 1) - (poIds.indexOf(b.poId) >= 0 ? 0 : 1))
+    || String(a.at || '').localeCompare(String(b.at || ''))).forEach(r => {
+    if (!(left > 0)) return;
+    const t = fabR(Math.min(left, parseFloat(r.left) || 0)); if (!(t > 0)) return;
+    r.left = fabR((parseFloat(r.left) || 0) - t); left = fabR(left - t); out.push({ id: r.id, yd: t });
+  });
+  m.updatedAt = fabNow();
+  return { yd: take, rolls: out };
+}
+// Put an amount back, onto the rolls it came off last first.
+function fabGiveBack(m, c, yd){
+  yd = Math.max(0, Math.min(fabR(yd), fabR(c.took))); if (!m || !yd) return 0;
+  m.qtyOnHand = fabR((parseFloat(m.qtyOnHand) || 0) + yd);
+  let left = yd; const rs = c.rolls || [];
+  for (let i = rs.length - 1; i >= 0 && left > 0; i--){
+    const x = rs[i], r = (m.rolls || []).find(y => y && y.id === x.id);
+    const t = fabR(Math.min(left, parseFloat(x.yd) || 0));
+    if (r) r.left = fabR((parseFloat(r.left) || 0) + t);
+    x.yd = fabR((parseFloat(x.yd) || 0) - t); left = fabR(left - t);
+  }
+  c.rolls = rs.filter(x => (parseFloat(x.yd) || 0) > 0);
+  c.took = fabR((parseFloat(c.took) || 0) - yd);
+  m.updatedAt = fabNow();
+  return yd;
+}
+// Fabric arriving (a roll logged, an order received): on hand goes up, and
+// any cut that happened before it was logged takes what it owes.
+function fabArrive(m, yd){
+  if (!m) return;
+  m.qtyOnHand = fabR((parseFloat(m.qtyOnHand) || 0) + (parseFloat(yd) || 0));
+  m.updatedAt = fabNow();
+  (STATE.pos || []).forEach(run => {
+    const c = run && run.fabricCut && run.fabricCut[m.id];
+    if (!c || !(parseFloat(c.owe) > 0)) return;
+    const t = fabTake(m, c.owe, Object.keys(c.from || {}));
+    if (!(t.yd > 0)) return;
+    c.took = fabR((parseFloat(c.took) || 0) + t.yd); c.owe = fabR(c.owe - t.yd);
+    c.rolls = (c.rolls || []).concat(t.rolls); run.updatedAt = fabNow();
+  });
+}
+function fabAddRoll(m, r){
+  if (!m) return null;
+  if (!Array.isArray(m.rolls)) m.rolls = [];
+  const qty = fabR(r.qty);
+  const rec = { id: 'RL' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase(),
+    rollNo: String(r.rollNo || '').trim().slice(0, 40), lot: String(r.lot || '').trim().slice(0, 40),
+    qty, left: qty, at: r.at || new Date().toISOString().slice(0, 10), poId: r.poId || '' };
+  ['photoUrl', 'quality', 'origin', 'colour', 'by', 'width', 'content'].forEach(k => { if (r[k]) rec[k] = String(r[k]).slice(0, k === 'photoUrl' ? 600 : 120); });
+  ['grossKg', 'netKg'].forEach(k => { const n = parseFloat(r[k]); if (n > 0) rec[k] = fabR(n); });
+  if (r.lenRaw && r.unitRaw) { rec.lenRaw = fabR(r.lenRaw); rec.unitRaw = String(r.unitRaw).slice(0, 8); }
+  if (r.cut) rec.cut = true;   // a cut length, not a whole roll
+  m.rolls.push(rec);
+  m.updatedAt = fabNow();
+  return rec;
+}
+// The orders on a run that 858 keeps track of.
+function fabRunOrders(run){
+  const ids = new Set(run.fabricPoIds || []);
+  return (STATE.pos || []).filter(p => p && p.type === 'fabric' && p.track === FAB_TRACK && p.status !== 'cancelled' && p.materialId
+    && (ids.has(p.id) || (p.alloc && p.alloc[run.id] != null)));
+}
+function fabCutApply(run){
+  const by = {};
+  fabRunOrders(run).forEach(p => { (by[p.materialId] = by[p.materialId] || []).push(p); });
+  let changed = false;
+  Object.keys(by).forEach(mid => {
+    if (run.fabricCut && run.fabricCut[mid]) return;
+    const m = fabMat(mid); if (!m) return;
+    let fromStock = 0, plan = 0; const from = {};
+    by[mid].forEach(p => {
+      fromStock += parseFloat(p.fromStock) || 0;
+      const s = fabShare(p, run.id); if (s > 0) { from[p.id] = fabR(s); plan += s; }
+    });
+    const t = fabTake(m, plan, Object.keys(from));
+    run.fabricCut = run.fabricCut || {};
+    run.fabricCut[mid] = { used: fabR(plan + fromStock), plan: fabR(plan + fromStock), fromStock: fabR(fromStock), from,
+      took: t.yd, owe: fabR(plan - t.yd), rolls: t.rolls, at: fabNow() };
+    changed = true;
+  });
+  return changed;
+}
+function fabCutUndo(run){
+  let changed = false;
+  Object.keys(run.fabricCut || {}).forEach(mid => {
+    const c = run.fabricCut[mid], m = fabMat(mid);
+    if (m && c) fabGiveBack(m, c, c.took);
+    delete run.fabricCut[mid]; changed = true;
+  });
+  if (run.fabricCut && !Object.keys(run.fabricCut).length) delete run.fabricCut;
+  return changed;
+}
+// Runs on every save: a run whose Cut step is done takes its fabric off
+// stock once; one that is taken back gives it back. Only runs with orders
+// 858 tracks, so older runs and their stock are never touched.
+function fabCutSync(){
+  if (window.__vApplyingRemote || window.__fabSyncing) return;
+  window.__fabSyncing = true;
+  try {
+    (STATE.pos || []).forEach(run => {
+      if (!run || run.kind !== 'restock' || run.status === 'cancelled') return;
+      const has = run.fabricCut && Object.keys(run.fabricCut).length;
+      if (!has && !(run.fabricPoIds || []).length && !(STATE.pos || []).some(p => p && p.track === FAB_TRACK && p.alloc && p.alloc[run.id] != null)) return;
+      let cut = false; try { cut = fabRunCut(run); } catch(e){ return; }
+      const ch = cut ? fabCutApply(run) : (has ? fabCutUndo(run) : false);
+      if (ch) {
+        run.updatedAt = fabNow();
+        try { if (RS_DRAFT && RS_DRAFT.id === run.id) { if (run.fabricCut) RS_DRAFT.fabricCut = JSON.parse(JSON.stringify(run.fabricCut)); else delete RS_DRAFT.fabricCut; } } catch(e){}
+        try { logActivity((cut ? 'Cut: fabric for ' : 'Cut taken back: fabric returned to stock for ') + fabRunLabel(run)); } catch(e){}
+      }
+    });
+  } catch(e){ console.warn('[858] cut sync', e); }
+  finally { window.__fabSyncing = false; }
+}
+window.fabCutSync = fabCutSync;
+// "How much did cutting this run really use?": take more off, or put back.
+window.fabCutEdit = function(runId, matId){
+  const run = (STATE.pos || []).find(p => p && p.id === runId);
+  const c = run && run.fabricCut && run.fabricCut[matId]; const m = fabMat(matId);
+  if (!c || !m) return;
+  const unit = m.unit || 'yd';
+  const s = prompt('How much ' + (m.name || 'fabric') + ' did cutting ' + fabRunLabel(run) + ' use? (' + unit + ')\nIt was counted as ' + fnNum(c.used) + ' ' + unit + ', what was set aside for it.', String(c.used));
+  if (s == null) return;
+  const v = parseFloat(s);
+  if (isNaN(v) || v < 0) { showToast('Enter an amount'); return; }
+  const delta = fabR(v - c.used);
+  if (delta > 0) {
+    const t = fabTake(m, delta, Object.keys(c.from || {}));
+    c.took = fabR((parseFloat(c.took) || 0) + t.yd); c.rolls = (c.rolls || []).concat(t.rolls);
+    if (t.yd < delta) c.owe = fabR((parseFloat(c.owe) || 0) + delta - t.yd);
+  } else if (delta < 0) {
+    let back = -delta;
+    const o = Math.min(back, parseFloat(c.owe) || 0); c.owe = fabR((parseFloat(c.owe) || 0) - o); back = fabR(back - o);
+    if (back > 0) fabGiveBack(m, c, back);
+  }
+  c.used = fabR(v); c.edited = fabNow();
+  run.updatedAt = fabNow();
+  save();
+  try { logActivity('Cut: ' + fnNum(v) + ' ' + unit + ' of ' + m.name + ' used for ' + fabRunLabel(run)); } catch(e){}
+  try { renderMaterials(); } catch(e){}
+  try { if (RS_DRAFT && RS_DRAFT.id === runId) { RS_DRAFT.fabricCut = JSON.parse(JSON.stringify(run.fabricCut)); rsRender(runId); } } catch(e){}
+  try { if (window.VN && VN.schedule) VN.schedule(); } catch(e){}
+  showToast(fnNum(v) + ' ' + unit + ' used. ' + fnNum(matFree(m)) + ' ' + unit + ' of ' + m.name + ' left over', 'success');
+};
+// Open runs still short of a fabric, besides the one being ordered for, so
+// one roll order can cover them. Runs with no amount per piece are named.
+function fabOpenGaps(matId, exceptId){
+  const out = [];
+  const m = fabMat(matId);
+  (STATE.pos || []).forEach(run => {
+    if (!run || run.kind !== 'restock' || run.id === exceptId || ['received', 'cancelled'].includes(run.status)) return;
+    if (run.fabricCut && run.fabricCut[matId]) return;
+    let lines = []; try { lines = (fnRunBom(run) || []).filter(x => x && x.matId === matId && rsIsFabricLine(x)); } catch(e){ return; }
+    if (!lines.length) return;
+    const units = fnUnitsLeft(run); if (!units) return;
+    const to = (m && m.unit) || lines[0].unit || 'yd';
+    const need = Math.ceil(lines.reduce((a, x) => a + fnConvert(rsLineNeed(x, units, run.colour), x.unit || to, to), 0));
+    if (!(need > 0)) { out.push({ run, gap: 0, noYield: true }); return; }
+    const ids = new Set(run.fabricPoIds || []);
+    const cov = (STATE.pos || []).filter(p => p && ids.has(p.id) && p.type === 'fabric' && p.status !== 'cancelled' && p.materialId === matId)
+      .reduce((a, p) => a + fabShare(p, run.id) + (parseFloat(p.fromStock) || 0), 0);
+    const gap = fabR(need - cov);
+    if (gap > 0) out.push({ run, gap });
+  });
+  return out;
+}
+window.fabOpenGaps = fabOpenGaps;
+// One line under a fabric order: rolls, what is in, whose it is, left over.
+function fabOrderNote(po){
+  if (!po || po.type !== 'fabric') return '';
+  const m = fabMat(po.materialId), u = po.unit || (m && m.unit) || 'yd';
+  const bits = [];
+  if (po.rolls) bits.push(po.rolls + (po.rolls === 1 ? ' roll' : ' rolls') + (po.rollLen ? ' of ' + fnNum(po.rollLen) + ' ' + u : ''));
+  else if (po.cut) bits.push('cut to length');
+  const inYd = fabIn(po);
+  if (po.status !== 'received' && inYd > 0) bits.push(po.rolls ? (po.rollsIn || 0) + ' of ' + po.rolls + ' in' : fnNum(inYd) + ' ' + u + ' in');
+  if (po.track === FAB_TRACK && po.alloc) {
+    const runs = Object.keys(po.alloc).map(rid => { const r = (STATE.pos || []).find(p => p && p.id === rid); const s = parseFloat(po.alloc[rid]) || 0; return r && s > 0 ? fabRunLabel(r) + ' ' + fnNum(s) + ' ' + u : ''; }).filter(Boolean);
+    if (runs.length) bits.push('for ' + runs.join(', '));
+    const used = Object.values(po.alloc).reduce((a, x) => a + (parseFloat(x) || 0), 0);
+    const over = fabR((parseFloat(po.qty) || 0) - used);
+    if (over > 0) bits.push(fnNum(over) + ' ' + u + ' left over');
+  }
+  return bits.length ? '<div style="font-size:10.5px;color:var(--muted);margin-top:4px;line-height:1.5">' + slEsc(bits.join(' · ')) + '</div>' : '';
+}
+window.fabOrderNote = fabOrderNote;
+// Log one roll (from its tag photo, or typed): it becomes a roll on the
+// fabric, its length goes into stock, and the order it came on counts it.
+// mat: a material id, or { new: {...} } to start a fabric from the tag.
+window.fabLogRoll = function(mat, roll, poId, opts){
+  opts = opts || {};
+  let m = null, made = false;
+  if (mat && typeof mat === 'object' && mat.new) {
+    const n = mat.new;
+    m = { id: 'MAT' + Date.now(), name: String(n.name || 'New fabric').trim().slice(0, 80), type: 'Fabric', supplier: String(n.supplier || '').trim().slice(0, 80),
+      sourcing: 'nominated', costPerUnit: 0, unit: n.unit || 'yd', leadDays: 0, content: String(n.content || '').slice(0, 80), colors: '', color: '',
+      width: String(n.width || '').slice(0, 30), moq: '', notes: 'Added from a roll tag', lots: [], rolls: [], createdAt: fabNow(), updatedAt: fabNow() };
+    try { const v = (STATE.vendors || []).find(x => x && String(x.name || '').trim() && String(x.name).trim().toLowerCase() === m.supplier.toLowerCase()); if (v) m.vendorId = v.id; } catch(e){}
+    STATE.materials = STATE.materials || []; STATE.materials.push(m); made = true;
+  } else m = fabMat(mat);
+  if (!m) return null;
+  const qty = fabR(roll && roll.qty); if (!(qty > 0)) return null;
+  const po = poId ? (STATE.pos || []).find(p => p && p.id === poId && p.type === 'fabric') : null;
+  const rec = fabAddRoll(m, Object.assign({}, roll, { qty, poId: po ? po.id : '' }));
+  fabArrive(m, qty);
+  if (po) {
+    po.inQty = fabR((parseFloat(po.inQty) || 0) + qty); po.rollsIn = (parseInt(po.rollsIn, 10) || 0) + 1;
+    if (po.inQty >= (parseFloat(po.qty) || 0) - 0.05 && po.status !== 'received') { po.status = 'received'; po.receivedAt = fabNow(); }
+    po.updatedAt = fabNow();
+    try { fabRunsOf(po).forEach(rid => rsSyncFromFabric(rid)); } catch(e){}
+  }
+  const tag = String(opts.remember || '').trim();
+  if (tag) {
+    m.tagNames = Array.isArray(m.tagNames) ? m.tagNames : [];
+    if (!m.tagNames.some(t => String(t).toLowerCase() === tag.toLowerCase())) m.tagNames.push(tag.slice(0, 60));
+  }
+  save();
+  try { logActivity('Roll ' + (rec.rollNo || '') + ' logged in: ' + fnNum(qty) + ' ' + (m.unit || 'yd') + ' of ' + m.name + (po ? ' on ' + po.id : '') + (made ? ' (new fabric from the tag)' : '')); } catch(e){}
+  try { renderMaterials(); } catch(e){}
+  try { renderProduction(); } catch(e){}
+  return { roll: rec, mat: m, po, made };
+};
+window.fabRememberTag = function(matId, tag){
+  const m = fabMat(matId); tag = String(tag || '').trim(); if (!m || !tag) return;
+  m.tagNames = Array.isArray(m.tagNames) ? m.tagNames : [];
+  if (!m.tagNames.some(t => String(t).toLowerCase() === tag.toLowerCase())) { m.tagNames.push(tag.slice(0, 60)); m.updatedAt = fabNow(); save(); }
+};
+// Stock on the fabric's panel: rolls, set aside, left over, Log a roll.
+function fabStockHtml(m){
+  if (!m) return '';
+  const unit = m.unit || 'yd', r = matRoll(m);
+  const ear = fabEarmark(m.id), free = matFree(m), rs = fabRollsLeft(m);
+  const bits = [];
+  if (r) bits.push('Sold by the roll: ' + fnNum(r.len) + ' ' + unit + (r.price > 0 ? ' at $' + fabR(r.price).toLocaleString('en-US') : ''));
+  if (ear > 0) bits.push(fnNum(ear) + ' ' + unit + ' set aside for runs not cut yet');
+  if (ear > 0 || rs.length || (m.rolls || []).length) bits.push(fnNum(free) + ' ' + unit + ' left over');
+  const list = rs.slice().sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))).slice(0, 8).map(x =>
+    '<div style="display:flex;gap:8px;align-items:center;font-size:10.5px;color:var(--ink);padding:3px 0">'
+    + (x.photoUrl ? '<a href="' + slEsc(x.photoUrl) + '" target="_blank" rel="noopener" style="color:var(--teal)">Tag</a>' : '')
+    + '<span style="font-family:\'DM Mono\',monospace">' + slEsc(x.rollNo ? 'Roll ' + x.rollNo : (x.cut ? 'Cut length' : 'Roll')) + '</span>'
+    + '<span>' + fnNum(x.left) + ' of ' + fnNum(x.qty) + ' ' + slEsc(unit) + ' left</span>'
+    + (x.lot ? '<span style="color:var(--muted)">lot ' + slEsc(x.lot) + '</span>' : '')
+    + '<span style="color:var(--muted)">' + slEsc(veniaDate ? veniaDate(x.at) : x.at) + '</span></div>').join('');
+  const log = typeof window.vnRollLog === 'function'
+    ? '<button class="btn btn-ghost btn-sm" type="button" style="margin-top:8px" onclick="vnRollLog({matId:\'' + m.id + '\'})">Log a roll from its tag</button>' : '';
+  if (!bits.length && !list && !log) return '';
+  return '<div style="margin-top:10px;font-size:10.5px;color:var(--muted);line-height:1.6">' + slEsc(bits.join(' · ')) + '</div>' + (list ? '<div style="margin-top:4px">' + list + '</div>' : '') + log;
+}
+window.fabStockHtml = fabStockHtml;
 // Fabric PO: a real, trackable purchase to a mill — payments and receiving ride
 // the same PO rails as garment POs; receiving lands in material stock.
 window.poOrderFabric = function(matId){
   const m = (STATE.materials||[]).find(x => x.id === matId); if (!m) return;
   const need = Math.max(0, matRequired(matId) - (parseFloat(m.qtyOnHand)||0) - matOnOrder(matId));
   const noUse = matUsageMissing(matId);
-  const qtyStr = prompt('Order how much ' + (m.name||'fabric') + '? (' + (m.unit||'yd') + ')' + (need ? '\nShortfall vs open POs: ' + need : '')
-    + (noUse.length ? '\nNo usage per unit yet on: ' + noUse.join(', ') + ' — their need isn\'t counted.' : ''), need ? String(Math.ceil(need)) : '');
-  if (qtyStr == null) return;
-  const qty = parseFloat(qtyStr);
-  if (isNaN(qty) || qty <= 0){ showToast('Enter a quantity'); return; }
+  const unit = m.unit || 'yd';
+  const roll = matRoll(m); // Build 858: a fabric sold by the roll is ordered in whole rolls
+  let qty, rolls = 0;
+  if (roll) {
+    const def = Math.max(1, matRollsFor(m, need));
+    const rStr = prompt('Order how many rolls of ' + (m.name||'fabric') + '? (' + fnNum(roll.len) + ' ' + unit + ' a roll' + (roll.price > 0 ? ', $' + fabR(roll.price).toLocaleString('en-US') + ' a roll' : '') + ')'
+      + '\nOr type a length with its unit, like 40 ' + unit + ', to order it cut to length.'
+      + (need ? '\nShort ' + fnNum(need) + ' ' + unit + ' for open runs: ' + def + (def === 1 ? ' roll covers' : ' rolls cover') + ' it with ' + fnNum(fabR(def * roll.len - need)) + ' ' + unit + ' left over.' : '')
+      + (noUse.length ? '\nNo usage per unit yet on: ' + noUse.join(', ') + ' — their need isn\'t counted.' : ''), String(def));
+    if (rStr == null) return;
+    const cutM = /^\s*([0-9]+(?:\.[0-9]+)?)\s*(yds?|yards?|m|mtrs?|met(?:er|re)s?)\s*$/i.exec(String(rStr));
+    if (cutM) {
+      const tu = /^y/i.test(cutM[2]) ? 'yd' : 'm';
+      qty = fabR(fnConvert(parseFloat(cutM[1]), tu, unit));
+      if (!(qty > 0)){ showToast('Enter a length'); return; }
+    } else {
+      rolls = parseInt(rStr, 10);
+      if (!(rolls > 0)){ showToast('Enter how many rolls, or a length like 40 ' + unit); return; }
+      qty = fabR(rolls * roll.len);
+    }
+  } else {
+    const qtyStr = prompt('Order how much ' + (m.name||'fabric') + '? (' + unit + ')' + (need ? '\nShortfall vs open POs: ' + need : '')
+      + (noUse.length ? '\nNo usage per unit yet on: ' + noUse.join(', ') + ' — their need isn\'t counted.' : ''), need ? String(Math.ceil(need)) : '');
+    if (qtyStr == null) return;
+    qty = parseFloat(qtyStr);
+    if (isNaN(qty) || qty <= 0){ showToast('Enter a quantity'); return; }
+  }
   if (m.moq && qty < parseFloat(m.moq) && !confirm('Below this supplier\'s MOQ (' + m.moq + '). Order anyway?')) return;
-  const cost = parseFloat(m.costPerUnit)||0;
   const po = {
     id: 'PO-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2,4).toUpperCase(),
     type: 'fabric', materialId: m.id,
     vendor: m.supplier || 'Mill', season: '',
-    qty: qty, unit: m.unit || 'yd',
+    qty: qty, unit: unit,
     units: 0, items: [],
     currency: 'USD', depositPct: 50,
-    total: Math.round(qty * cost * 100)/100,
-    exFactory: '', status: 'placed', notes: 'Fabric order — ' + (m.name||''),
+    total: fabOrderTotal(m, qty, rolls),
+    exFactory: '', status: 'placed', notes: 'Fabric order — ' + (m.name||'') + (rolls ? ' · ' + rolls + (rolls === 1 ? ' roll' : ' rolls') : ''),
+    track: FAB_TRACK, alloc: {},
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   };
+  if (rolls) { po.rolls = rolls; po.rollLen = roll.len; }
+  else if (roll) { po.cut = true; po.notes += ' · cut to length'; }
   poList().unshift(po);
   save();
-  try { logActivity('Fabric PO ' + po.id + ' — ' + qty + ' ' + po.unit + ' of ' + (m.name||'') + ' from ' + po.vendor); } catch(e){}
+  try { logActivity('Fabric PO ' + po.id + ' — ' + qty + ' ' + po.unit + (rolls ? ' (' + rolls + (rolls === 1 ? ' roll' : ' rolls') + ')' : '') + ' of ' + (m.name||'') + ' from ' + po.vendor); } catch(e){}
   renderMaterials();
-  showToast('Fabric PO ' + po.id + ' created — track it in Production', 'success');
+  showToast('Fabric PO ' + po.id + ' created' + (rolls && need ? ': ' + fnNum(fabR(qty - need)) + ' ' + unit + ' will be left over' : '') + ' — track it in Production', 'success');
 };
 // ── Sourcing > Fabric to order (Build 742) ─────────────────────────────────
 // Every fabric open production needs, on one page: need (BOM yield, with
@@ -21451,8 +21844,11 @@ function fnRows(){
     const toOrder = vendor ? 0 : Math.round(Math.max(0, need - onHand - oo.qty) * 10) / 10;
     const cost = parseFloat(m.costPerUnit) || 0;
     const mu = matUnitOr(m); // Build 745: no unit saved → yards, and said so
+    // Build 858: left over (on hand no uncut run waits for), and rolls to order.
+    const free = matFree(m), roll = matRoll(m), rollsTo = roll ? matRollsFor(m, toOrder) : 0;
     rows.push({ m, e, need, onHand, oo, toOrder, vendor, cost, unit: fnUnitWord(mu), noUnit: matNoUnit(m),
-      needYd: fnToYd(need, mu), toOrderYd: fnToYd(toOrder, mu), booked: Math.round(e.booked * 10) / 10 });
+      needYd: fnToYd(need, mu), toOrderYd: fnToYd(toOrder, mu), booked: Math.round(e.booked * 10) / 10,
+      free, roll, rollsTo, rollsOver: roll && rollsTo ? fabR(rollsTo * roll.len - toOrder) : 0 });
   });
   rows.sort((a, b) => (a.vendor - b.vendor) || (b.toOrder * (b.cost || 1) - a.toOrder * (a.cost || 1)) || (b.need - a.need) || String(a.m.name).localeCompare(String(b.m.name)));
   return { rows, noLink: d.noLink };
@@ -22440,7 +22836,7 @@ window.poOpenModal = function(id){
           <span style="font-size:12px">${po.type === 'fabric'
             ? slEsc((po.qty||0) + ' ' + (po.unit||'yd') + ' of ' + (((STATE.materials||[]).find(m => m.id === po.materialId)||{}).name || 'fabric'))
             : slEsc((po.units||0) + ' units · ' + rsTitle(po) + (((po.items||[])[0]||{}).colorway ? ' · ' + po.items[0].colorway : ''))}
-            <span style="color:var(--muted);font-size:10px;margin-left:6px">${po.kind === 'restock' ? 'Change it on the Produce card' : ''}</span></span>
+            <span style="color:var(--muted);font-size:10px;margin-left:6px">${po.kind === 'restock' ? 'Change it on the Produce card' : ''}</span>${po.type === 'fabric' ? fabOrderNote(po) : ''}</span>
           <span style="font-family:'DM Mono',monospace;font-size:16px;font-weight:600">${slMoneyC(cur, po.total||0)}</span>
         </div>
         <div id="po-split-view" style="font-size:9.5px;color:var(--muted);font-family:'DM Mono',monospace;margin-top:4px;text-align:right"></div>
@@ -22482,7 +22878,8 @@ window.poOpenModal = function(id){
       </div>` : ''}
       <div><div style="${lbl}">Notes</div><textarea id="po-notes" rows="2" style="${fld};font-family:inherit;resize:vertical" placeholder="Packing, labels, shipping terms…">${slEsc(po?.notes||'')}</textarea></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px">
-        ${po&&poOpen(po)&&po.status!=='draft' ? `<button class="btn btn-ghost btn-sm" onclick="poReceive('${po.id}')">⇣ Receive into stock</button>` : ''}
+        ${po&&po.type==='fabric'&&poOpen(po)&&typeof window.vnRollLog==='function' ? `<button class="btn btn-ghost btn-sm" onclick="closeModal('po-modal');vnRollLog({poId:'${po.id}'})">Log a roll from its tag</button>` : ''}
+        ${po&&poOpen(po)&&po.status!=='draft' ? `<button class="btn btn-ghost btn-sm" onclick="poReceive('${po.id}')">⇣ ${po.type==='fabric'&&(parseInt(po.rollsIn,10)||0) ? 'Receive the rest' : 'Receive into stock'}</button>` : ''}
         ${po ? `<button class="btn btn-ghost btn-sm" onclick="poDelete('${po.id}')">Delete</button>` : ''}
         <button class="btn btn-ghost" onclick="closeModal('po-modal')">Cancel</button>
         <button class="btn btn-gold" onclick="poSave('${po?po.id:''}')">Save</button>
@@ -22584,15 +22981,25 @@ window.poReceive = function(id){
   // Fabric POs receive into MATERIAL stock, whole-shipment.
   if (po.type === 'fabric' || po.type === 'trim'){
     const m = (STATE.materials||[]).find(x => x.id === po.materialId);
-    if (!confirm('Receive fabric PO ' + id + ' — add ' + (po.qty||0) + ' ' + (po.unit||'yd') + (m ? ' of ' + m.name : '') + ' into material stock?')) return;
-    if (m) m.qtyOnHand = Math.round(((parseFloat(m.qtyOnHand)||0) + (parseFloat(po.qty)||0)) * 100) / 100;
+    // Build 858: rolls already logged in from their tags are not added twice.
+    const add = fabR(Math.max(0, (parseFloat(po.qty)||0) - (parseFloat(po.inQty)||0)));
+    const rollsLeft = po.type === 'fabric' && po.rolls ? Math.max(0, po.rolls - (parseInt(po.rollsIn, 10) || 0)) : 0;
+    if (!confirm('Receive fabric PO ' + id + ' — add ' + add + ' ' + (po.unit||'yd') + (rollsLeft ? ' (' + rollsLeft + (rollsLeft === 1 ? ' roll' : ' rolls') + ')' : '') + (m ? ' of ' + m.name : '') + ' into material stock?'
+      + ((parseInt(po.rollsIn, 10) || 0) ? '\n' + po.rollsIn + (po.rollsIn === 1 ? ' roll is' : ' rolls are') + ' already logged in.' : ''))) return;
+    if (m && po.type === 'fabric' && po.track === FAB_TRACK) {
+      // Rolls not logged one by one come in without a roll number.
+      if (rollsLeft) { let rest = add; for (let i = 0; i < rollsLeft && rest > 0; i++) { const q = i === rollsLeft - 1 ? rest : Math.min(rest, parseFloat(po.rollLen) || rest); fabAddRoll(m, { qty: q, poId: po.id }); rest = fabR(rest - q); } }
+      else if (add > 0) fabAddRoll(m, { qty: add, poId: po.id, cut: !!po.cut });
+      fabArrive(m, add);
+    } else if (m) m.qtyOnHand = Math.round(((parseFloat(m.qtyOnHand)||0) + add) * 100) / 100;
+    po.inQty = parseFloat(po.qty) || 0; if (po.rolls) po.rollsIn = po.rolls;
     po.status = 'received'; po.receivedAt = new Date().toISOString(); po.updatedAt = po.receivedAt;
-    try { if (po.runId) rsSyncFromFabric(po.runId); } catch(e){}
+    try { fabRunsOf(po).forEach(rid => rsSyncFromFabric(rid)); } catch(e){}
     save();
-    try { logActivity('Fabric PO ' + id + ' received — ' + (po.qty||0) + ' ' + (po.unit||'yd') + ' into material stock'); } catch(e){}
+    try { logActivity('Fabric PO ' + id + ' received — ' + add + ' ' + (po.unit||'yd') + ' into material stock'); } catch(e){}
     closeModal('po-modal'); renderProduction();
     try { renderMaterials(); } catch(e){}
-    showToast((po.qty||0) + ' ' + (po.unit||'yd') + ' received', 'success');
+    showToast(add + ' ' + (po.unit||'yd') + ' received', 'success');
     return;
   }
   // Garment POs receive PARTIALLY: real production ships in split lots.
@@ -23881,6 +24288,10 @@ function rsCommit(opts){
       if (wasIt.receivedQty) out.items[0].receivedQty = wasIt.receivedQty;
       if (was.shopPushes) out.shopPushes = was.shopPushes;
       if (was.receivedAt && !out.receivedAt) out.receivedAt = was.receivedAt;
+      // Build 858: the cut record is the stored run's (save() keeps it), and
+      // a shared fabric order added while this page was open stays linked.
+      if (was.fabricCut) out.fabricCut = was.fabricCut; else delete out.fabricCut;
+      if ((was.fabricPoIds || []).length) out.fabricPoIds = Array.from(new Set((out.fabricPoIds || []).concat(was.fabricPoIds)));
       if (['partial','received'].includes(was.status) && !['partial','received','cancelled'].includes(out.status)) out.status = was.status;
     }
     out.status = rsStatusFor(out);
@@ -23995,7 +24406,8 @@ function rsLineOrders(d, l){
   return poList().filter(p => ids.has(p.id) && p.status !== 'cancelled'
     && (rsIsFabricLine(l) ? (p.type !== 'trim' && p.materialId && p.materialId === l.matId) : (p.type === 'trim' && p.lineKey === rsLineKey(l))));
 }
-function rsLineCovered(d, l){ return rsLineOrders(d, l).reduce((a, p) => a + (parseFloat(p.qty) || 0) + (parseFloat(p.fromStock) || 0), 0); }
+// Build 858: an order shared by several runs covers only this run's share.
+function rsLineCovered(d, l){ return rsLineOrders(d, l).reduce((a, p) => a + fabShare(p, d.id) + (parseFloat(p.fromStock) || 0), 0); }
 // Keep draft fabric and trim orders the size the run needs now. A placed
 // order is the mill's, so it is never changed here; the BOM line shows the gap.
 function rsSyncOrders(d){
@@ -24005,11 +24417,24 @@ function rsSyncOrders(d){
     const orders = rsLineOrders(d, l); if (!orders.length) return;
     const drafts = orders.filter(p => p.status === 'draft'); if (!drafts.length) return;
     const need = Math.ceil(rsMatNeed(d, l, units));
-    const fixed = orders.filter(p => p.status !== 'draft').reduce((a, p) => a + (parseFloat(p.qty) || 0), 0)
+    const fixed = orders.filter(p => p.status !== 'draft').reduce((a, p) => a + fabShare(p, d.id), 0)
       + orders.reduce((a, p) => a + (parseFloat(p.fromStock) || 0), 0);
     const want = Math.max(0, need - fixed);
     drafts.forEach((p, n) => {
       const q = n === 0 ? want : 0;
+      // Build 858: an order 858 tracks keeps this run's share, and whole rolls.
+      if (p.track === FAB_TRACK && p.alloc && d.id) {
+        if (fabR(p.alloc[d.id]) === fabR(q)) return;
+        p.alloc[d.id] = fabR(q);
+        const pm = fabMat(p.materialId), roll = matRoll(pm);
+        const tot = Object.values(p.alloc).reduce((a, x) => a + (parseFloat(x) || 0), 0);
+        const rolls = roll && p.rolls ? matRollsFor(pm, tot) : 0;
+        const nq = rolls ? fabR(rolls * roll.len) : fabR(tot);
+        if (p.rolls) p.rolls = rolls;
+        p.qty = nq; p.total = rolls ? fabOrderTotal(pm, nq, rolls) : fabR(nq * (parseFloat(pm && pm.costPerUnit) || 0)); p.updatedAt = new Date().toISOString();
+        if (!nq && !(parseFloat(p.fromStock) > 0)){ p.status = 'cancelled'; p.notes = (p.notes ? p.notes + ' · ' : '') + 'Cancelled: the runs no longer need it'; }
+        return;
+      }
       if ((parseFloat(p.qty) || 0) === q) return;
       const per = (parseFloat(p.qty) || 0) > 0 ? (p.total || 0) / p.qty : 0;
       p.qty = q; p.total = Math.round(q * per * 100) / 100; p.updatedAt = new Date().toISOString();
@@ -24021,12 +24446,29 @@ function rsSyncOrders(d){
 function rsCancelDraftOrders(d){
   const ids = new Set(d.fabricPoIds || []);
   const linked = poList().filter(p => ids.has(p.id) && p.status !== 'cancelled');
+  const kept = new Set();
   linked.forEach(p => {
+    // Build 858: an order other runs share stays for them; this run's share
+    // is no longer set aside (a draft shrinks to what the others need).
+    if (p.track === FAB_TRACK && p.alloc && d.id && Object.keys(p.alloc).some(k => k !== d.id && parseFloat(p.alloc[k]) > 0)) {
+      delete p.alloc[d.id]; kept.add(p.id);
+      if (p.status === 'draft') {
+        const pm = fabMat(p.materialId), roll = matRoll(pm);
+        const tot = Object.values(p.alloc).reduce((a, x) => a + (parseFloat(x) || 0), 0);
+        const rolls = roll && p.rolls ? matRollsFor(pm, tot) : 0;
+        p.qty = rolls ? fabR(rolls * roll.len) : fabR(tot); if (p.rolls) p.rolls = rolls;
+        p.total = rolls ? fabOrderTotal(pm, p.qty, rolls) : fabR(p.qty * (parseFloat(pm && pm.costPerUnit) || 0));
+      }
+      if (p.runId === d.id) p.runId = Object.keys(p.alloc).find(k => parseFloat(p.alloc[k]) > 0) || p.runId;
+      p.notes = (p.notes ? p.notes + ' · ' : '') + (d.id || 'A run') + ' left this order';
+      p.updatedAt = new Date().toISOString();
+      return;
+    }
     const back = parseFloat(p.fromStock) || 0;
     if (back && p.materialId){ const m = (STATE.materials||[]).find(x => x.id === p.materialId); if (m) m.qtyOnHand = Math.round(((parseFloat(m.qtyOnHand)||0) + back) * 100) / 100; p.fromStock = 0; }
     if (p.status === 'draft' || (back && !(parseFloat(p.qty) > 0))){ p.status = 'cancelled'; p.updatedAt = new Date().toISOString(); p.notes = (p.notes ? p.notes + ' · ' : '') + 'Cancelled with ' + (d.id || 'its run') + (back ? '; ' + back + ' back in stock' : ''); }
   });
-  return linked.filter(p => p.status !== 'cancelled' && p.status !== 'draft');
+  return linked.filter(p => !kept.has(p.id) && p.status !== 'cancelled' && p.status !== 'draft');
 }
 window.rsOrderFabric = async function(i){
   rsReadForm();
@@ -24042,16 +24484,40 @@ window.rsOrderFabric = async function(i){
   const unit = m.unit || l.unit || 'yd';
   // Fabric already on the shelf can go into the run instead of being bought.
   let fromStock = 0;
-  const onHand = Math.floor(parseFloat(m.qtyOnHand) || 0);
+  // Build 858: only what is left over: fabric set aside for runs not cut yet isn't offered.
+  const onHand = Math.floor(matFree(m));
   if (onHand > 0 && !covered){
     const use = Math.min(onHand, gap);
-    const v = await veniaChoose({ title: onHand + ' ' + unit + ' of ' + m.name + ' on hand',
+    const v = await veniaChoose({ title: onHand + ' ' + unit + ' of ' + m.name + ' left over',
       body: 'This run needs ' + need + ' ' + unit + '. Use what you have and order the rest, or order it all new?',
       choices: [ { label: 'Use ' + use + ' on hand, order ' + (gap - use), value: 'use', style: 'primary' }, { label: 'Order all ' + gap + ' ' + unit, value: 'all' } ], cancel: 'Not now' });
     if (!v) return;
     if (v === 'use') fromStock = use;
   }
-  const qty = gap - fromStock;
+  // Build 858: a fabric sold by the roll is ordered in whole rolls, and one
+  // order can cover the other open runs still short of it.
+  const want = gap - fromStock;
+  const roll = matRoll(m);
+  let qty = want, rolls = 0, also = [];
+  if (want > 0 && roll) {
+    const gaps = fabOpenGaps(m.id, d.id), others = gaps.filter(o => o.gap > 0), noYield = gaps.filter(o => o.noYield);
+    const nr = n => n + (n === 1 ? ' roll' : ' rolls');
+    const r1 = matRollsFor(m, want), allNeed = want + others.reduce((a, o) => a + o.gap, 0), r2 = matRollsFor(m, allNeed);
+    const choices = [];
+    if (others.length) choices.push({ label: nr(r2) + ' for ' + (others.length === 1 ? 'both runs' : 'all ' + (others.length + 1) + ' runs') + (roll.price > 0 ? ', $' + fabR(r2 * roll.price).toLocaleString('en-US') : ''), value: 'all', style: 'primary' });
+    choices.push({ label: nr(r1) + ' for this run only' + (roll.price > 0 ? ', $' + fabR(r1 * roll.price).toLocaleString('en-US') : ''), value: 'one', style: others.length ? '' : 'primary' });
+    // Keeter, Dec 12: "Not all fabric orders are full rolls though". A cut length, at the price per unit.
+    const cpu = parseFloat(m.costPerUnit) || 0;
+    choices.push({ label: fnNum(want) + ' ' + unit + ' cut to length' + (cpu > 0 ? ', $' + fabR(want * cpu).toLocaleString('en-US') : ''), value: 'cut' });
+    const body = 'This run needs ' + fnNum(want) + ' ' + unit + (fromStock ? ' more after the ' + fromStock + ' ' + unit + ' left over' : '') + '. ' + m.name + ' comes in ' + fnNum(roll.len) + ' ' + unit + ' rolls, so '
+      + nr(r1) + ' leaves ' + fnNum(fabR(r1 * roll.len - want)) + ' ' + unit + ' over.'
+      + (others.length ? '\n' + others.map(o => fabRunLabel(o.run) + ' needs ' + fnNum(o.gap) + ' ' + unit).join(', ') + ' too. One order of ' + nr(r2) + ' covers ' + (others.length === 1 ? 'both' : 'them all') + ' and leaves ' + fnNum(fabR(r2 * roll.len - allNeed)) + ' ' + unit + ' over.' : '')
+      + (noYield.length ? '\n' + noYield.map(o => fabRunLabel(o.run)).join(', ') + (noYield.length === 1 ? ' has' : ' have') + ' no amount per piece of ' + m.name + ' yet, so ' + (noYield.length === 1 ? 'it isn\'t' : 'they aren\'t') + ' counted.' : '');
+    const v = await veniaChoose({ title: 'Order ' + m.name, body, choices, cancel: 'Not now' });
+    if (!v) return;
+    if (v === 'all') { also = others; rolls = r2; } else if (v === 'one') rolls = r1;
+    qty = rolls ? fabR(rolls * roll.len) : fabR(want);
+  }
   const runId = rsCommit();
   const cost = parseFloat(m.costPerUnit)||0;
   const fpo = {
@@ -24059,10 +24525,16 @@ window.rsOrderFabric = async function(i){
     type: 'fabric', materialId: m.id, runId,
     vendor: m.supplier || 'Mill', season: d.season || '',
     qty, fromStock, unit, units: 0, items: [],
-    currency: 'USD', depositPct: 50, total: Math.round(qty * cost * 100)/100,
-    exFactory: '', status: qty > 0 ? 'draft' : 'received', notes: 'Fabric for ' + runId + ' — ' + rsTitle(d) + ' ' + rsKindWord(d) + rsShipToNote(d) + (fromStock ? ' · ' + fromStock + ' ' + unit + ' from stock' : ''),
+    currency: 'USD', depositPct: 50, total: rolls ? fabOrderTotal(m, qty, rolls) : Math.round(qty * cost * 100)/100,
+    exFactory: '', status: qty > 0 ? 'draft' : 'received', notes: 'Fabric for ' + runId + ' — ' + rsTitle(d) + ' ' + rsKindWord(d) + rsShipToNote(d) + (fromStock ? ' · ' + fromStock + ' ' + unit + ' from stock' : '')
+      + (also.length ? ' · also ' + also.map(o => fabRunLabel(o.run) + ' (' + o.run.id + ')').join(', ') : ''),
+    track: FAB_TRACK, alloc: {},
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   };
+  fpo.alloc[runId] = fabR(rolls ? want : qty);
+  also.forEach(o => { fpo.alloc[o.run.id] = fabR(o.gap); });
+  if (rolls) { fpo.rolls = rolls; fpo.rollLen = roll.len; }
+  else if (roll && qty > 0) { fpo.cut = true; fpo.notes += ' · cut to length'; }
   if (!qty) fpo.receivedAt = fpo.createdAt;
   // Fabric taken from stock is set aside for this run, so the next run isn't
   // offered the same yards. Deleting or cancelling the run puts it back.
@@ -24071,6 +24543,13 @@ window.rsOrderFabric = async function(i){
   const run = poList().find(p => p.id === runId);
   run.fabricPoIds = (run.fabricPoIds||[]).concat(fpo.id);
   d.fabricPoIds = run.fabricPoIds.slice();
+  // Build 858: the other runs this order covers carry it too.
+  also.forEach(o => {
+    o.run.fabricPoIds = (o.run.fabricPoIds || []).concat(fpo.id);
+    o.run.ms = o.run.ms || {};
+    if (!o.run.ms.fabricOrd || !o.run.ms.fabricOrd.done) o.run.ms.fabricOrd = { date: (o.run.ms.fabricOrd && o.run.ms.fabricOrd.date) || rsIso(new Date()), done: false };
+    o.run.updatedAt = new Date().toISOString();
+  });
   // The fabric order is the first milestone: date it today if it had none.
   run.ms = run.ms || {};
   if (!run.ms.fabricOrd || !run.ms.fabricOrd.done) run.ms.fabricOrd = { date: (run.ms.fabricOrd && run.ms.fabricOrd.date) || rsIso(new Date()), done: false };
@@ -24080,7 +24559,7 @@ window.rsOrderFabric = async function(i){
   try { logActivity('Fabric PO ' + fpo.id + ' drafted for ' + runId + ' — ' + qty + ' ' + unit + ' of ' + m.name + (fromStock ? ' (+' + fromStock + ' from stock)' : '')); } catch(e){}
   try { renderProduction(); } catch(e){}
   rsRender(runId);
-  showToast(qty ? 'Fabric PO ' + fpo.id + ' drafted — ' + qty + ' ' + unit + (fromStock ? ' plus ' + fromStock + ' from stock' : '') + '. Place it from Production when the mill confirms' : 'Covered from stock: ' + fromStock + ' ' + unit, 'success');
+  showToast(qty ? 'Fabric PO ' + fpo.id + ' drafted — ' + (rolls ? rolls + (rolls === 1 ? ' roll, ' : ' rolls, ') : '') + qty + ' ' + unit + (fromStock ? ' plus ' + fromStock + ' from stock' : '') + (also.length ? ', also for ' + also.map(o => fabRunLabel(o.run)).join(', ') : '') + '. Place it from Production when the mill confirms' : 'Covered from stock: ' + fromStock + ' ' + unit, 'success');
 };
 function rsShipToNote(d){
   if (rsMaker(d) !== 'cmt') return '';
@@ -24490,7 +24969,9 @@ function rsRender(id){
       : fpo ? (() => { const cov = rsLineCovered(d, l), gapN = Math.ceil(rsMatNeed(d, l, units)) - cov;
           return gapN > 0 && !noUse
             ? `<span style="font-size:10px;color:var(--amber);font-family:'DM Mono',monospace;white-space:nowrap">${cov} ordered · ${gapN} short</span> <button class="btn btn-ghost btn-sm" onclick="rsOrderFabric(${i})">Order ${gapN} more</button>`
-            : `<span style="font-size:10px;color:var(--green);font-family:'DM Mono',monospace;white-space:nowrap">Ordered · ${slEsc(PO_STATUSES[fpo.status]||fpo.status)}${fpo.fromStock ? ' · ' + fpo.fromStock + ' from stock' : ''}</span>`; })()
+            : (d.id && d.fabricCut && d.fabricCut[l.matId])
+              ? `<span style="font-size:10px;color:var(--green);font-family:'DM Mono',monospace;white-space:nowrap">Cut · ${fnNum(d.fabricCut[l.matId].used)} used</span> <button class="btn btn-ghost btn-sm" onclick="fabCutEdit('${d.id}','${l.matId}')" title="Change how much cutting used">Change</button>`
+              : `<span style="font-size:10px;color:var(--green);font-family:'DM Mono',monospace;white-space:nowrap">Ordered · ${slEsc(PO_STATUSES[fpo.status]||fpo.status)}${fpo.fromStock ? ' · ' + fpo.fromStock + ' from stock' : ''}${fpo.rolls ? ' · ' + fpo.rolls + (fpo.rolls === 1 ? ' roll' : ' rolls') : (fpo.cut ? ' · cut to length' : '')}${fpo.alloc && Object.keys(fpo.alloc).length > 1 ? ' · shared' : ''}</span>`; })()
       : (l.matId && (() => { const mm = (STATE.materials||[]).find(x => x.id === l.matId); return mm && String(mm.supplier||'').trim() && parseFloat(mm.costPerUnit) > 0; })())
         ? `<button id="rs-of-${i}" class="btn btn-ghost btn-sm" onclick="rsOrderFabric(${i})">Order fabric</button>`
         : '';

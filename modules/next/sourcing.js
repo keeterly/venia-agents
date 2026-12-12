@@ -40,6 +40,7 @@
     // and all purchase orders (Product > Production) stay one tap away.
     more: [
       { label: 'Add material', go: () => call('openMatModal'), when: () => !tabOn('materials') },
+      { label: 'Log a roll from its tag', go: () => call('vnRollLog', {}), when: () => !!fn('vnRollLog') },   // Build 858
       { label: 'Add supplier', go: () => call('openVendorModal'), when: () => !tabOn('suppliers') },
       { label: 'Ask a supplier for a sample or quote', go: () => call('srcAskOpen'), when: () => !tabOn('asks') },
       '-',
@@ -134,7 +135,8 @@
     if (ready) {
       const l = leadOf(ready.m), q = own(ready.toOrder, ready.unit);
       const sub = [ready.m.supplier ? 'From ' + ready.m.supplier : 'No supplier yet', 'about ' + money(ready.toOrder * ready.cost), l ? 'takes about ' + leadTxt(l) + ' to arrive' : 'no lead time saved'].join(' · ');
-      return { text: 'Order ' + q.main + ' of ' + (ready.m.name || 'this fabric'), sub, label: 'Order it', run: () => { call('poOrderFabric', ready.m.id); VN.schedule(); } };
+      const rl = ready.rollsTo ? ready.rollsTo + (ready.rollsTo === 1 ? ' roll' : ' rolls') + ' (' + num(ready.rollsTo * ready.roll.len) + ' ' + unitWord(ready.unit) + ')' : '';   // Build 858
+      return { text: 'Order ' + (rl || q.main) + ' of ' + (ready.m.name || 'this fabric'), sub: rl ? sub + ' · ' + num(ready.rollsOver) + ' ' + unitWord(ready.unit) + ' will be left over' : sub, label: 'Order it', run: () => { call('poOrderFabric', ready.m.id); VN.schedule(); } };
     }
     const gap = ours.find(r => r.toOrder > 0);
     if (gap) {
@@ -163,18 +165,18 @@
     const sub = [m.supplier || 'No supplier', r.cost > 0 ? '$' + r.cost.toFixed(2) + ' / ' + unitWord(r.unit) : ''].filter(Boolean).join(' · ');
     let to;
     if (r.vendor) to = '<span class="vn-src-mute">Factory buys</span>';
-    else if (r.toOrder > 0) to = '<b class="short">' + esc(own(r.toOrder, r.unit).main) + '</b>';
+    else if (r.toOrder > 0) to = '<b class="short">' + esc(own(r.toOrder, r.unit).main) + '</b>' + (r.rollsTo ? '<small>' + esc(plural(r.rollsTo, 'roll', 'rolls')) + '</small>' : '');
     else if (r.need > 0 && !r.e.noUse.length) to = '<b class="ok">Covered</b>';
     else to = dash;
     const oo = r.oo.qty > 0 ? esc(own(r.oo.qty, r.unit).main) + (r.oo.draft > 0 ? '<small>' + (r.oo.draft >= r.oo.qty ? 'draft' : num(r.oo.draft) + ' in draft') + '</small>' : '') : dash;
     // Phone: one plain line of the figures under the name.
-    const line = [r.need > 0 ? 'need ' + own(r.need, r.unit).main : '', r.onHand > 0 ? num(r.onHand) + ' on hand' : '', r.oo.qty > 0 ? num(r.oo.qty) + ' on order' + (r.oo.draft > 0 ? ' (draft)' : '') : '', l ? l.days + ' days to arrive' : ''].filter(Boolean).join(' · ');
+    const line = [r.need > 0 ? 'need ' + own(r.need, r.unit).main : '', r.onHand > 0 ? num(r.onHand) + ' on hand' : '', r.onHand > 0 && r.free < r.onHand ? num(r.free) + ' left over' : '', r.oo.qty > 0 ? num(r.oo.qty) + ' on order' + (r.oo.draft > 0 ? ' (draft)' : '') : '', l ? l.days + ' days to arrive' : ''].filter(Boolean).join(' · ');
     return '<button type="button" class="vn-src-tr" data-i="' + i + '">'
       + '<span class="vn-src-nm"><b>' + esc(m.name || 'Fabric') + '</b><small>' + esc(sub) + '</small>'
       + (miss.length ? '<small class="vn-src-miss">' + esc(miss.join(' · ')) + '</small>' : '')
       + (line ? '<small class="vn-src-line">' + esc(line) + '</small>' : '') + '</span>'
       + cell('Needed', r.need > 0 ? esc(own(r.need, r.unit).main) : (r.e.noUse.length ? '<i class="vn-src-mute">not yet</i>' : dash))
-      + cell('On hand', r.onHand > 0 ? esc(own(r.onHand, r.unit).main) : dash)
+      + cell('On hand', r.onHand > 0 ? esc(own(r.onHand, r.unit).main) + (r.free < r.onHand ? '<small>' + esc(num(r.free) + ' left over') + '</small>' : '') : dash)
       + cell('On order', oo)
       + cell('To order', to, 'vn-src-to')
       + cell('Lead time', l ? esc(leadTxt(l)) : '<i class="vn-src-mute">not set</i>', 'vn-src-lead')
@@ -261,9 +263,10 @@
     h += '<div class="vn-list">'
       + fact('Needed', r.need, u, { hint: 'for open production runs and orders' })
       + fact('On hand', r.onHand, u)
+      + (r.onHand > 0 && r.free < r.onHand ? fact('Left over', r.free, u, { hint: 'on hand that no run still to be cut is waiting for', none: 'None' }) : '')   // Build 858
       + fact('On order', r.oo.qty, u, { extra: r.oo.draft > 0 ? (r.oo.draft >= r.oo.qty ? 'draft, not placed' : num(r.oo.draft) + ' ' + unitWord(u) + ' in draft') : '' })
       + (r.vendor ? '<div class="vn-row vn-src-fact"><span>To order</span><span class="vn-rt">The factory buys it</span></div>'
-        : fact('To order', r.toOrder, u, { tone: 'short', none: r.need > 0 ? 'Covered' : '—', extra: r.toOrder > 0 && r.cost > 0 ? 'about ' + money(r.toOrder * r.cost) : '' }))
+        : fact('To order', r.toOrder, u, { tone: 'short', none: r.need > 0 ? 'Covered' : '—', extra: r.toOrder > 0 && r.rollsTo ? plural(r.rollsTo, 'roll', 'rolls') + (r.roll.price > 0 ? ', ' + money(r.rollsTo * r.roll.price) : '') + ', ' + num(r.rollsOver) + ' ' + unitWord(u) + ' left over' : (r.toOrder > 0 && r.cost > 0 ? 'about ' + money(r.toOrder * r.cost) : '') }))
       + '<div class="vn-row vn-src-fact"><span>Lead time' + (l && l.from === 'supplier' ? '<small>the supplier\'s usual</small>' : '') + '</span><span class="vn-rt"><b>' + esc(l ? leadTxt(l) : 'Not set') + '</b></span></div>'
       + '</div>';
     const lines = r.e.lines.slice().sort((a, b) => b.qty - a.qty);
@@ -291,7 +294,7 @@
       h += '<div class="vn-sec">Fabric orders</div><div class="vn-list vn-src-acts">' + pos.map(po => '<button type="button" class="vn-row" data-po="' + esc(po.id) + '"><span class="vn-src-nm"><b>'
         + esc(num(parseFloat(po.qty) || 0) + ' ' + unitWord(po.unit || u)) + '</b><small>' + esc([po.vendor || '', po.total > 0 ? money(po.total) : '', po.id].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt' + (po.status === 'draft' ? ' vn-src-draft' : '') + '">' + esc(statusTxt(po.status)) + '</span><i class="vn-src-chev"></i></button>').join('') + '</div>';
     }
-    h += shrinkRow(r.m);
+    h += shrinkRow(r.m) + rollsRow(r.m);
     // Build 823: Edit is in the sheet's "…"; a row here only when something is missing.
     if (!r.vendor && (r.noUnit || !(r.cost > 0))) h += '<div class="vn-list vn-src-acts"><button type="button" class="vn-row" data-act="open">' + esc('Add ' + (r.noUnit && !(r.cost > 0) ? 'unit and price' : r.noUnit ? 'unit' : 'price')) + '<i class="vn-src-chev"></i></button></div>';
     return h;
@@ -310,7 +313,7 @@
     let h = '<div class="vn-src-sub">' + esc([m.type || '', m.supplier || 'No supplier'].filter(Boolean).join(' · ')) + '</div>';
     h += '<div class="vn-list">' + row('Price', cost > 0 ? '$' + cost.toFixed(2) + (u ? ' / ' + u : '') : 'Not set') + row('Lead time', l ? leadTxt(l) : 'Not set')
       + row('Width', m.width || '') + row('Minimum order', m.moq ? String(m.moq) : '') + row('Content', m.content || '') + '</div>';
-    h += shrinkRow(m);
+    h += shrinkRow(m) + rollsRow(m);
     h += '<div class="vn-src-note">No open run or order uses it right now.</div>';
     return h;
   }
@@ -364,6 +367,46 @@
       if (ev.target.closest('.vn-shr-add')) { list = read(body); list.push({ c: '', l: '', w: '', lot: '' }); body.innerHTML = paint(); const ins = $$('.vn-shr-c', body); if (ins.length) ins[ins.length - 1].focus(); }
     });
   }
+  /* ── Build 858: rolls ─────────────────────────────────────────────────
+     One row on the material's sheet: sold by the roll, rolls with fabric
+     left on them, and what is left over. A tap opens the rolls (each with
+     what is left on it, its tag photo and lot) and Log a roll. Reads only;
+     logging goes through rolls.js and the app's own fabLogRoll. */
+  function rollsWords(m){
+    const u = unitWord(m.unit || 'yd'), r = fn('matRoll') ? window.matRoll(m) : null;
+    const rs = fn('fabRollsLeft') ? window.fabRollsLeft(m) : [];
+    const bits = [];
+    if (r) bits.push(num(r.len) + ' ' + u + ' a roll' + (r.price > 0 ? ' at ' + money(r.price) : ''));
+    if (rs.length) bits.push(plural(rs.length, 'roll', 'rolls') + ' with fabric left');
+    if (fn('matFree') && (rs.length || (m.rolls || []).length || parseFloat(m.qtyOnHand) > 0)) bits.push(num(window.matFree(m)) + ' ' + u + ' left over');
+    return bits.join(' · ');
+  }
+  function rollsRow(m){
+    if (!m || !isCloth(m) || !fn('vnRollLog')) return '';
+    const w = rollsWords(m);
+    return '<div class="vn-list"><button type="button" class="vn-row vn-src-shr" data-rolls="' + esc(m.id) + '"><span class="vn-src-nm"><b>Rolls</b><small>' + esc(w || 'Log a roll from its tag when one arrives') + '</small></span>'
+      + '<i class="vn-src-chev" aria-hidden="true"></i></button></div>';
+  }
+  function rollsSheet(id){
+    const m = matById(id); if (!m) return;
+    const u = unitWord(m.unit || 'yd');
+    const rs = (m.rolls || []).slice().sort((a, b) => ((parseFloat(b.left) > 0.05) - (parseFloat(a.left) > 0.05)) || String(b.at || '').localeCompare(String(a.at || '')));
+    const date = d => { try { return veniaDate(d); } catch(e){ return d || ''; } };
+    const row = x => '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(x.rollNo ? 'Roll ' + x.rollNo : (x.cut ? 'Cut length' : 'Roll, no number')) + '</b><small>'
+      + esc([date(x.at), x.lot ? 'lot ' + x.lot : '', x.quality || '', x.colour || '', x.poId ? 'on the ' + ((((window.STATE && STATE.pos) || []).find(p => p && p.id === x.poId) || {}).vendor || 'fabric') + ' order' : ''].filter(Boolean).join(' · ')) + '</small>'
+      + (x.photoUrl ? '<small><a href="' + esc(x.photoUrl) + '" target="_blank" rel="noopener">Tag photo</a></small>' : '') + '</span>'
+      + '<span class="vn-rt"><b>' + esc(num(x.left) + ' of ' + num(x.qty) + ' ' + u) + '</b><small>left</small></span></div>';
+    const w = rollsWords(m);
+    let h = '<div class="vn-src-sub">' + esc(w || 'No rolls logged yet') + '</div>';
+    if (!(fn('matRoll') && window.matRoll(m))) h += '<div class="vn-src-note">Add its roll length and price per roll (Edit material in "…") and orders come in whole rolls.</div>';
+    h += rs.length ? '<div class="vn-list">' + rs.slice(0, 40).map(row).join('') + '</div>' : '<div class="vn-src-note">When a roll arrives, take a photo of its tag. Enigma reads the roll number and length, and the roll is kept here with what is left on it after each cut.</div>';
+    VN.sheet((m.name || 'Fabric') + ': rolls', h, { action: { label: 'Log a roll', run: () => { VN.closeSheet(); call('vnRollLog', { matId: id }); } }, more: [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }] });
+  }
+  document.addEventListener('click', ev => {
+    const b = ev.target && ev.target.closest && ev.target.closest('.vn-sheet-wrap [data-rolls]'); if (!b) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const id = b.dataset.rolls; VN.closeSheet(); setTimeout(() => rollsSheet(id), 0);
+  }, true);
   // A tap on a Shrinkage row, in whichever material sheet it sits.
   document.addEventListener('click', ev => {
     const b = ev.target && ev.target.closest && ev.target.closest('.vn-sheet-wrap [data-shrink]'); if (!b) return;
