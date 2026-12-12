@@ -1734,7 +1734,12 @@ body:has(#cp-screen-boards.active) #sk-launch{ display:none !important; }
 .dr4-name{font-size:13px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dr4-sub{font-size:11px;color:#555;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dr4-when{font-size:10.5px;color:var(--muted);margin-top:3px}
-.dr4-mini{position:absolute;right:6px;bottom:6px;border:0;background:none;font:inherit;font-size:10.5px;color:var(--muted);cursor:pointer;opacity:0;padding:2px 4px}
+.dr4-minis{position:absolute;right:6px;bottom:6px;display:flex;gap:2px}
+.dr4-mini{border:0;background:none;font:inherit;font-size:10.5px;color:var(--muted);cursor:pointer;opacity:0;padding:2px 4px}
+.dr4-only{color:var(--ink);font-weight:500}
+.dr4-form label.dr4-check{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink)}
+.dr4-form label.dr4-check input{display:inline-block;width:auto;height:auto;margin:0}
+.dr4-check span{font-size:11.5px;color:#666;flex-basis:100%;padding-left:21px}
 .dr4-card:hover .dr4-mini,.dr4-card:focus-within .dr4-mini,.dr4-trash .dr4-mini{opacity:1}
 .dr4-mini:hover{color:var(--ink);text-decoration:underline}
 .dr4-trash summary{font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted);cursor:pointer;padding:6px 0}
@@ -4753,7 +4758,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '844';
+  const BUILD = '845';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -35515,7 +35520,7 @@ window.mmWidthHint = function(){
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const toast = (m) => { try { if (typeof showToast === 'function') showToast(m); } catch(e){} };
   const newId = () => 'pat_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const LIST_COLS = 'id,workspace_id,name,kind,style_id,style_code,style_name,season,base_size,sizes,piece_count,release,thumb,source,rev,created_by,created_at,updated_by,updated_at,trashed_at';
+  const LIST_COLS = 'id,workspace_id,name,kind,style_id,style_code,style_name,season,base_size,sizes,piece_count,release,thumb,source,rev,created_by,created_at,updated_by,updated_at,trashed_at,private_to';
   const ago = (t) => {
     const d = (Date.now() - new Date(t).getTime()) / 1000;
     if (!isFinite(d)) return '';
@@ -35702,7 +35707,8 @@ window.mmWidthHint = function(){
     const cid = newId();
     if (r) r._copiedTo = cid;
     if (pend[id]) { pend[id].patch = null; if (pend[id].timer) { clearTimeout(pend[id].timer); pend[id].timer = null; } }
-    const row = Object.assign({ id: cid, workspace_id: WS(), kind: r ? r.kind : 'style', source: 'new', rev: 0, created_by: email, updated_by: email },
+    const row = Object.assign({ id: cid, workspace_id: WS(), kind: r ? r.kind : 'style', source: 'new', rev: 0, created_by: email, updated_by: email,
+      private_to: r && r.private_to ? email : null },
       patch, { name: String(patch.name || 'Pattern') + ' (copy from this computer)' });
     const ins = await c.from('venia_patterns').insert(row);
     if (ins.error) throw ins.error;
@@ -35762,13 +35768,19 @@ window.mmWidthHint = function(){
     const sub = [cwNote, r.style_code || (st && st.styleId) || '', r.base_size ? 'base ' + r.base_size : '', (r.sizes || []).length ? (r.sizes[0] + '–' + r.sizes[r.sizes.length - 1]) : '',
       r.piece_count ? r.piece_count + ' piece' + (r.piece_count === 1 ? '' : 's') : ''].filter(Boolean).join(' · ');
     const pic = r.thumb && r.piece_count && /^data:image\/svg\+xml/.test(r.thumb) ? `<img alt="" src="${esc(r.thumb)}">` : `<span class="dr4-noimg">${r.kind === 'block' ? 'Block' : 'No drawing yet'}</span>`;
-    const act = opts.trash
+    // Build 845: "Only me" patterns, and Add to library to share one.
+    const mine = !!DR4.email && String(r.created_by || '').toLowerCase() === DR4.email;
+    const priv = !!r.private_to;
+    const share = opts.trash ? ''
+      : priv ? `<button class="dr4-mini" title="Share it with the team" onclick="event.stopPropagation();dr4SetOnlyMe('${esc(r.id)}',false)">Add to library</button>`
+      : mine ? `<button class="dr4-mini" title="Hide it from everyone else" onclick="event.stopPropagation();dr4SetOnlyMe('${esc(r.id)}',true)">Only me</button>` : '';
+    const act = `<span class="dr4-minis">${share}` + (opts.trash
       ? `<button class="dr4-mini" onclick="event.stopPropagation();dr4Restore('${esc(r.id)}')">Restore</button>`
-      : `<button class="dr4-mini" title="Move to Trash" aria-label="Move ${esc(r.name)} to Trash" onclick="event.stopPropagation();dr4Trash('${esc(r.id)}')">Trash</button>`;
+      : `<button class="dr4-mini" title="Move to Trash" aria-label="Move ${esc(r.name)} to Trash" onclick="event.stopPropagation();dr4Trash('${esc(r.id)}')">Trash</button>`) + `</span>`;
     return `<div class="dr4-card${DR4.current === r.id ? ' on' : ''}" ${opts.trash ? '' : `onclick="${open}" role="button" tabindex="0" onkeydown="if(event.key==='Enter')${open}"`}>
       <div class="dr4-pic">${pic}</div>
       <div class="dr4-meta"><div class="dr4-name">${esc(r.name)}</div><div class="dr4-sub">${esc(sub)}</div>
-      <div class="dr4-when">${esc(ago(r.updated_at))}${r.updated_by ? ' · ' + esc(who(r.updated_by)) : ''}</div></div>${act}</div>`;
+      <div class="dr4-when">${priv ? '<span class="dr4-only">Only you</span> · ' : ''}${esc(ago(r.updated_at))}${r.updated_by ? ' · ' + esc(who(r.updated_by)) : ''}</div></div>${act}</div>`;
   }
   function render(){
     const body = document.getElementById('dr4-body');
@@ -35794,7 +35806,8 @@ window.mmWidthHint = function(){
     // Patterns only on this computer
     if (DR4.local && DR4.local.length && !q) {
       const n = DR4.local.length;
-      html += `<div class="dr4-offer"><div><strong>${n} pattern${n === 1 ? ' is' : 's are'} saved only on this computer.</strong> Copy ${n === 1 ? 'it' : 'them'} into the library so ${n === 1 ? 'it opens' : 'they open'} anywhere. The originals stay here.</div>
+      const made = madeMap(), un = DR4.local.filter(it => !made[it.localId]).length;
+      html += `<div class="dr4-offer"><div><strong>${n} pattern${n === 1 ? ' is' : 's are'} saved only on this computer.</strong> Copy ${n === 1 ? 'it' : 'them'} into the library so ${n === 1 ? 'it opens' : 'they open'} anywhere. The originals stay here.${un ? ` ${un === n ? (n === 1 ? 'It was' : 'They were') : un + ' of them ' + (un === 1 ? 'was' : 'were')} drawn before VENIA OS noted who drew what, so ${un === 1 ? 'it goes' : 'they go'} in without a name.` : ''}</div>
         <div class="dr4-offer-b"><button class="dr4-btn dr4-primary" onclick="dr4CopyLocal()">Copy ${n} in</button><button class="dr4-btn" onclick="dr4SkipLocal()">Not now</button></div></div>`;
     }
     const shown = live.filter(hit);
@@ -35868,7 +35881,7 @@ window.mmWidthHint = function(){
   };
   window.dr4Trash = async function(id){
     const r = rowOf(id); if (!r) return;
-    if (!confirm('Move ' + r.name + ' to Trash?\n\nIt leaves the library for everyone and can be brought back from Trash. Nothing is deleted.')) return;
+    if (!confirm('Move ' + r.name + ' to Trash?\n\n' + (r.private_to ? 'It can be brought back from Trash.' : 'It leaves the library for everyone and can be brought back from Trash.') + ' Nothing is deleted.')) return;
     const at = new Date().toISOString();
     const res = await sb().from('venia_patterns').update({ trashed_at: at }).eq('id', id);
     if (res.error) { toast('Couldn’t move it to Trash: ' + res.error.message); return; }
@@ -35880,6 +35893,20 @@ window.mmWidthHint = function(){
     const res = await sb().from('venia_patterns').update({ trashed_at: null }).eq('id', id);
     if (res.error) { toast('Couldn’t bring it back: ' + res.error.message); return; }
     r.trashed_at = null; render();
+  };
+  // Build 845: Only me hides a pattern from everyone else, the company owner
+  // included; Add to library shares it again. Only the person who made it can
+  // make it theirs alone (the database checks this too).
+  window.dr4SetOnlyMe = async function(id, on){
+    const r = rowOf(id); if (!r) return;
+    const email = await me();
+    if (on && !confirm('Make ' + r.name + ' only yours?\n\nEveryone else stops seeing it until you add it to the library again.')) return;
+    await save();
+    const res = await sb().from('venia_patterns').update({ private_to: on ? email : null }).eq('id', id);
+    if (res.error) { toast((on ? 'Couldn’t make it only yours: ' : 'Couldn’t add it to the library: ') + res.error.message); return; }
+    r.private_to = on ? email : null;
+    toast(on ? r.name + ' is only yours now.' : r.name + ' is in the library for the team.');
+    render();
   };
 
   // New pattern: the details VENIA OS already knows, then Dr4ft starts it.
@@ -35911,7 +35938,8 @@ window.mmWidthHint = function(){
       <label>Base size<input id="dr4-n-base" value="${esc(base)}"></label></div>
       <label>Sizes<input id="dr4-n-sizes" value="${esc(sizes.join(', '))}"></label>
       <label>Start from<select id="dr4-n-from"><option value="">A blank pattern</option>${blocks.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}</select></label>
-      <div class="dr4-hint">It is saved to the library from the first line, under its season and style.</div>
+      <label class="dr4-check"><input type="checkbox" id="dr4-n-only"> Only me <span>Nobody else sees it until you add it to the library.</span></label>
+      <div class="dr4-hint">It is saved from the first line, under its season and style.</div>
       <div class="dr4-form-b"><button type="button" class="dr4-btn" onclick="document.getElementById('dr4-new').remove()">Cancel</button><button class="dr4-btn dr4-primary" type="submit">Start drafting</button></div>
     </form>`;
     document.getElementById('dr4-new')?.remove();
@@ -35944,7 +35972,8 @@ window.mmWidthHint = function(){
     const email = await me();
     const row = { id: newId(), workspace_id: WS(), name: v('dr4-n-name') || 'New pattern', kind: 'style', style_id: st ? st.id : null,
       style_code: st ? st.styleId || null : null, style_name: st ? st.name || null : null, season: v('dr4-n-season') || null,
-      base_size: v('dr4-n-base') || null, sizes: sizes, source: 'new', rev: 0, created_by: email, updated_by: email };
+      base_size: v('dr4-n-base') || null, sizes: sizes, source: 'new', rev: 0, created_by: email, updated_by: email,
+      private_to: document.getElementById('dr4-n-only')?.checked ? email : null };
     const res = await sb().from('venia_patterns').insert(row);
     if (res.error) { toast('Couldn’t start it: ' + res.error.message); return; }
     row.created_at = row.updated_at = new Date().toISOString();
@@ -35969,10 +35998,26 @@ window.mmWidthHint = function(){
   // Dr4ft offers them once per browser; after that the library asks it again
   // each time it opens, so a pattern drawn here is never left behind. Patterns
   // that came from a library (they carry a libraryId) are not offered.
+  // Build 845: who drew each pattern kept in this browser. Dr4ft keeps them per
+  // computer, not per person, so VENIA OS notes who was signed in when each
+  // one first turned up here, and offers it only to that person. Patterns
+  // already here before this was noted have no name ('') and go in unnamed.
+  const madeKey = () => 'venia-dr4ft-madeby:' + WS();
+  function madeMap(){ try { return JSON.parse(localStorage.getItem(madeKey()) || '{}') || {}; } catch(e){ return {}; } }
+  function tagLocal(items){
+    const m = madeMap(), first = !m.__since;
+    if (first) m.__since = new Date().toISOString();
+    if (!first && !DR4.email) return m;     // not signed in yet: note them next time
+    (items || []).forEach(it => { if (it && it.localId && !(it.localId in m)) m[it.localId] = first ? '' : DR4.email; });
+    try { localStorage.setItem(madeKey(), JSON.stringify(m)); } catch(e){}
+    return m;
+  }
   function offerLocal(items){
+    const made = tagLocal(items);
     const done = copiedMap();
     if (done.__skipped && Date.now() - new Date(done.__skipped).getTime() < 14 * 86400000) { DR4.local = null; return; }
-    DR4.local = (items || []).filter(it => it && it.pattern && !it.libraryId && !String(it.localId || '').startsWith('lib-') && !done[it.localId]);
+    DR4.local = (items || []).filter(it => it && it.pattern && !it.libraryId && !String(it.localId || '').startsWith('lib-') && !done[it.localId]
+      && (!made[it.localId] || made[it.localId] === DR4.email));
     if (DR4.showing) render();
   }
   async function checkLocal(){
@@ -35981,7 +36026,7 @@ window.mmWidthHint = function(){
   window.dr4SkipLocal = function(){ const m = copiedMap(); m.__skipped = new Date().toISOString(); try { localStorage.setItem(copiedKey(), JSON.stringify(m)); } catch(e){} DR4.local = null; render(); };
   window.dr4CopyLocal = async function(){
     const items = DR4.local || []; if (!items.length) return;
-    const email = await me(); const m = copiedMap(); let n = 0, fail = 0;
+    const email = await me(); const m = copiedMap(); const made = madeMap(); let n = 0, fail = 0;
     setStatus('Copying ' + items.length + ' into the library…');
     for (const it of items) {
       const p = it.pattern || {}; const sz = p.sizes || {};
@@ -35989,7 +36034,9 @@ window.mmWidthHint = function(){
       const row = { id: newId(), workspace_id: WS(), name: String(it.name || p.name || 'Pattern').slice(0, 200), kind: it.kind === 'block' ? 'block' : 'style',
         style_id: v && v.id && styleOf(v.id) ? v.id : null, style_code: v ? v.code || null : null, style_name: v ? v.name || null : null,
         season: p.season || (v && v.season) || null, base_size: sz.base || null, sizes: Array.isArray(sz.list) ? sz.list : [],
-        piece_count: Array.isArray(p.pieces) ? p.pieces.filter(x => x && !x.hidden).length : 0, doc: p, source: 'browser', rev: 0, created_by: email, updated_by: email };
+        piece_count: Array.isArray(p.pieces) ? p.pieces.filter(x => x && !x.hidden).length : 0, doc: p, source: 'browser', rev: 0,
+        // drawn here before VENIA OS noted who drew it: it goes in with no name rather than yours
+        created_by: made[it.localId] ? email : null, updated_by: made[it.localId] ? email : null };
       const res = await sb().from('venia_patterns').insert(row);
       if (res.error) { fail++; continue; }
       m[it.localId] = row.id; n++;
