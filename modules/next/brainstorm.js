@@ -1481,6 +1481,7 @@
   function paint(){
     const s = sheet();
     if (!s || !on() || s.hasAttribute('data-solo')) return;
+    if (VN.gestures && VN.gestures.later && VN.gestures.later(paint)) return;   // Build 871: not mid-drag
     const t = tab();
     // Canvas is gone and Plan opens only from Today: anything else lands on the home list.
     if ((t === 'map' || (t === 'plan' && !planOK)) && !bouncing) { bouncing = true; try { call('dumpTab', 'inbox'); } finally { bouncing = false; } return; }

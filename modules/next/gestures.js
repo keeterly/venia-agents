@@ -46,6 +46,15 @@
   const HOLD_MS = 420, SLOP = 8, LOCK = 10, FLICK = 0.55;
   const regs = [];
   let g = null, swallowAt = 0, swallowRow = null, raf = 0;
+  // While a row is dragged or swiped, or settling, the list must not be
+  // redrawn under the finger: redraws wait here and run once it's over.
+  let settle = 0, pend = [];
+  const busy = () => !!(g && g.mode !== 'wait') || settle > 0;
+  function flush(){
+    if (busy() || !pend.length) return;
+    const p = pend; pend = [];
+    p.forEach(f => { try { f(); } catch (e) {} });
+  }
   const on = () => H.classList.contains('vn-on');
   const buzz = (n) => { try { navigator.vibrate && navigator.vibrate(n); } catch(e){} };
   const call = (f, ...a) => { try { return typeof f === 'function' ? f(...a) : undefined; } catch(e){ console.warn('[VN] gestures', e); } };
@@ -92,7 +101,9 @@
     if (!g) return;
     clearTimeout(g.timer); cancelAnimationFrame(raf); raf = 0;
     H.classList.remove('vn-g-busy');
+    if (g.sc && g.scSB !== undefined) g.sc.style.scrollBehavior = g.scSB;
     g = null;
+    setTimeout(flush, 0);
   }
 
   /* ── hold ────────────────────────────────────────────────────────────── */
@@ -123,18 +134,28 @@
     g.mids = g.rects.map(b => b.top + b.height / 2);
     g.half = me.height / 2; g.top0 = me.top;
     g.sc = scroller(row); g.sc0 = g.sc ? g.sc.scrollTop : 0;
+    // Measured once: nothing is read from the page while the row moves.
+    g.scb = !g.sc ? null : g.sc === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : g.sc.getBoundingClientRect();
+    // A smooth-scrolling list (Brainstorm's is) would ease every edge-scroll
+    // step and lag behind the finger: plain scrolling while dragging.
+    if (g.sc) { g.scSB = g.sc.style.scrollBehavior; g.sc.style.scrollBehavior = 'auto'; }
+    g.key = '';
     // From the lifted state straight into the drag: no transition, so no jump.
     row.style.transition = 'none';
     row.classList.add('vn-g-drag');
     row.style.zIndex = '30'; row.style.pointerEvents = 'none';
     g.sibs.forEach(s => { if (s !== row) s.style.transition = 'transform .2s cubic-bezier(.2,.8,.2,1)'; });
     place();
-    const loop = () => { if (!g || g.mode !== 'drag') return; edgeScroll(); place(); raf = requestAnimationFrame(loop); };
+    const loop = () => {
+      if (!g || g.mode !== 'drag') return;
+      if (!g.row.isConnected) { cancel(); return; }   // the list was rebuilt: let go cleanly
+      edgeScroll(); place(); raf = requestAnimationFrame(loop);
+    };
     raf = requestAnimationFrame(loop);
   }
   function edgeScroll(){
     if (!g.sc) return;
-    const b = g.sc === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : g.sc.getBoundingClientRect();
+    const b = g.scb;
     const EDGE = 64;
     let v = 0;
     if (g.y < b.top + EDGE) v = -Math.ceil((b.top + EDGE - g.y) / 6);
@@ -142,9 +163,14 @@
     if (v) g.sc.scrollTop += v;
   }
   function place(){
-    const ds = g.sc ? g.sc.scrollTop - g.sc0 : 0;
+    const st = g.sc ? g.sc.scrollTop : 0;
+    // Nothing moved since the last frame: nothing to write.
+    const key = g.x + ',' + g.y + ',' + st;
+    if (key === g.key) return;
+    g.key = key;
+    const ds = g.sc ? st - g.sc0 : 0;
     const dy = g.y - g.y0;
-    g.row.style.transform = 'translate3d(0,' + (dy + ds) + 'px,0) scale(1.03)';
+    g.row.style.transform = 'translate3d(0,' + (dy + ds) + 'px,0) scale(1.02)';
     const tgt = g.r.drop ? call(g.r.drop, document.elementFromPoint ? document.elementFromPoint(g.x, g.y) : null, g.row) : null;
     if (tgt !== g.over) { if (g.over) g.over.classList.remove('vn-g-over'); g.over = tgt || null; if (tgt) { tgt.classList.add('vn-g-over'); buzz(6); } }
     let to = g.from;
@@ -171,6 +197,7 @@
       s.over.classList.remove('vn-g-over');
       clearRow(row); s.sibs.forEach(x => { x.style.transform = ''; x.style.transition = ''; });
       call(s.r.onDrop, row, s.over);
+      setTimeout(flush, 0);
       return;
     }
     // Settle into the slot it was dropped in, then hand the new order over.
@@ -179,12 +206,15 @@
     else if (s.to < s.from) off = s.rects[s.to].top - s.rects[s.from].top;
     row.style.transition = 'transform .16s cubic-bezier(.2,.8,.2,1)';
     row.style.transform = 'translate3d(0,' + off + 'px,0) scale(1)';
+    settle++;
     setTimeout(() => {
+      settle--;
       const moved = s.to !== s.from;
       const ids = moved ? s.sibs.map(x => call(s.r.id, x)) : null;
       if (moved) { const [m] = ids.splice(s.from, 1); ids.splice(s.to, 0, m); }
       clearRow(row); s.sibs.forEach(x => { x.style.transform = ''; x.style.transition = ''; });
       if (moved) call(s.r.onReorder, row, ids);
+      flush();
     }, 170);
   }
 
@@ -241,12 +271,14 @@
       row.style.transform = 'translate3d(' + (side === 'right' ? s.w : -s.w) + 'px,0,0)';
       if (s.rv) s.rv.classList.add('vn-g-go');
       buzz(12);
-      setTimeout(() => { call(s.r.onSwipe, row, side); setTimeout(() => { clearRow(row); tidy(); }, 30); }, 190);
+      settle++;
+      setTimeout(() => { settle--; call(s.r.onSwipe, row, side); setTimeout(() => { clearRow(row); tidy(); flush(); }, 30); }, 190);
     } else {
       // Short of the line: it springs back.
       row.style.transition = 'transform .4s cubic-bezier(.2,1.4,.4,1)';
       row.style.transform = 'translate3d(0,0,0)';
-      setTimeout(() => { clearRow(row); tidy(); }, 420);
+      settle++;
+      setTimeout(() => { settle--; clearRow(row); tidy(); flush(); }, 420);
     }
   }
 
@@ -317,7 +349,10 @@
 
   VN.gestures = {
     register(cfg){ if (cfg && typeof cfg.row === 'function') regs.push(cfg); return cfg; },
-    busy: () => !!(g && g.mode !== 'wait'),
+    busy,
+    // A list's redraw that arrives mid-gesture: run fn once the gesture is over.
+    // Returns true when it was put off (the caller should stop there).
+    later(fn){ if (!busy()) return false; if (pend.indexOf(fn) < 0) pend.push(fn); return true; },
     HOLD_MS
   };
 })();
