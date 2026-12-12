@@ -809,6 +809,8 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const sd = snoozedOrDropped(), me = who();
     const day = (v) => { try { return window.veniaDate ? window.veniaDate(v, 'day') : String(v).slice(0, 10); } catch(e){ return ''; } };
     const items = [{ label: 'Add to Today', run: addSheet }];
+    // Build 851: planning the day is Today's job; it opens Brainstorm's day planner.
+    if (modOn('brainstorm') && fn('vnBsPlanDay')) items.push({ label: 'Plan my day with Enigma', run: () => window.vnBsPlanDay() });
     if (me) {
       const A = (window.STATE && STATE.todayAssign) || {};
       const mine = (window.__todayItems || []).filter(i => i && i.key && A[i.key] && A[i.key].to === me);

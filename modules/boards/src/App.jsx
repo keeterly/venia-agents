@@ -1,12 +1,11 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { store } from './store.js';
 import { inHost, tellHost, vnLook } from './host.js';
-import { TEMPLATES, templateElements, legacyCardElements, boardCard } from './elements.js';
+import { TEMPLATES, templateElements, boardCard } from './elements.js';
 import Board from './Board.jsx';
 import { NameBox } from './namebox.jsx';
 import { ImportSheet } from './importer.jsx';
 import { ViewOnly } from './share.jsx';
-import { FROM_BRAINSTORM, syncFromBrainstorm } from './frombrainstorm.js';
 
 // Who sees a board, in a word or two on its card (Build 661).
 function accessTag(b) {
@@ -19,7 +18,6 @@ function accessTag(b) {
 }
 
 export const LEGACY_ID = 'b-brainstorm-board';
-const FROM_IDS = new Set(FROM_BRAINSTORM.map(f => f.id));
 
 function useRoute() {
   const read = () => {
@@ -66,26 +64,6 @@ function ago(iso) {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-// Bring the old Brainstorm Board across the first time Boards opens.
-async function ensureLegacyBoard(boards) {
-  if (store.mode !== 'cloud' || !store.canEdit) return false;
-  if (boards.some(b => b.id === LEGACY_ID)) return false;
-  const trashed = await store.listBoards({ trash: true });
-  if (trashed.some(b => b.id === LEGACY_ID)) return false;
-  if (await store.wasPurged(LEGACY_ID)) return false;
-  const cards = await store.legacyBoardCards();
-  if (!cards.length) return false;
-  const elements = cards.filter(c => c.kind !== 'img').flatMap(legacyCardElements);
-  // Created with a fixed id so it's made once; photos are fetched when the
-  // board first opens (they need their bytes).
-  const row = {
-    title: 'Brainstorm board', parent_id: null,
-    scene: { elements, appState: {}, legacyPending: cards.filter(c => c.kind === 'img') },
-  };
-  // Brainstorm is shared across the brand, so its board starts shared too (Build 663).
-  try { await store.createBoard({ ...row, id: LEGACY_ID, everyone: 'edit' }); return true; } catch (e) { return false; }
-}
-
 function Home({ fresh = false }) {
   const [boards, setBoards] = useState(null);
   const [trash, setTrash] = useState(false);
@@ -122,8 +100,9 @@ function Home({ fresh = false }) {
     const stale = () => mine !== loadSeq.current;
     try {
       let list = await store.listBoards({ trash });
-      if (!trash && await ensureLegacyBoard(list)) list = await store.listBoards();
-      if (!trash && await syncFromBrainstorm(list)) list = await store.listBoards();
+      // Build 849: Boards is its own module. Nothing is copied in from
+      // Brainstorm any more; the boards made from it before stay as ordinary
+      // boards, with everything on them. A goal links to a board instead.
       if (stale()) return;
       setBoards(list);
       const th = await store.thumbs(list.map(b => b.id)); if (stale()) return; setThumbs(th);
@@ -161,11 +140,8 @@ function Home({ fresh = false }) {
     const term = q.trim().toLowerCase();
     if (term) return boards.filter(b => (b.title + ' ' + (b.search_text || '')).toLowerCase().includes(term));
     if (trash) return boards;
-    return boards.filter(b => (!b.parent_id || !byId[b.parent_id]) && !FROM_IDS.has(b.id));
+    return boards.filter(b => !b.parent_id || !byId[b.parent_id]);
   }, [boards, q, trash, byId]);
-  // Brainstorm's maps, together above your own boards (Build 663).
-  const fromBrainstorm = useMemo(() => (trash || q.trim() || !boards) ? []
-    : FROM_BRAINSTORM.map(f => byId[f.id] && !byId[f.id].trashed_at ? { ...byId[f.id], blurb: f.blurb } : null).filter(Boolean), [boards, trash, q, byId]);
   const pinned = useMemo(() => (trash || q.trim() || !boards) ? [] : boards.filter(b => pins.has(b.id)), [boards, pins, trash, q]);
   // Build 844: yours, and the ones other people shared with you.
   const isMine = (b) => store.mode !== 'cloud' || String(b.owner || b.created_by || '').toLowerCase() === store.email;
@@ -293,12 +269,7 @@ function Home({ fresh = false }) {
       )}
       {err && <div className="note-bar warn">{err}</div>}
 
-      {fromBrainstorm.length > 0 && (<>
-        <div className="section-label">From Brainstorm <span className="section-sub">Brainstorm's maps, kept here. New goals and notes are added each time Boards opens.</span></div>
-        <div className="grid">{fromBrainstorm.map(b => renderCard(b, 'bs:'))}</div>
-        <div className="section-label">Your boards</div>
-      </>)}
-      {boards === null ? <div className="empty">Opening…</div> : shown.length === 0 && !fromBrainstorm.length ? (
+      {boards === null ? <div className="empty">Opening…</div> : shown.length === 0 ? (
         <div className="empty">
           {trash ? 'Trash is empty.' : q ? 'No board matches that.' : (
             <>
