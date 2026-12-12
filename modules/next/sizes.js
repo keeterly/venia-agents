@@ -226,7 +226,10 @@
     const cutBy = ((d.ms || {}).cut || {}).date || '';
     const cutOf = l => { try { return bomCutOf(l) || l.placement || ''; } catch(e){ return l.placement || ''; } };
     const isFab = l => { try { return rsIsFabricLine(l) || !!cutOf(l); } catch(e){ return /fabric|lining/i.test(l.lineType || ''); } };
-    const need = l => { try { return rsLineNeed(l, units); } catch(e){ return 0; } };
+    const need = l => { try { return rsLineNeed(l, units, d.colour); } catch(e){ return 0; } };
+    // Build 827: the fabric's shrinkage for this run's colour, and how much bigger to cut.
+    const shr = l => { try { return fn('matShrinkFor') && l.matId ? matShrinkFor(l.matId, d.colour) : null; } catch(e){ return null; } };
+    const grow = (p) => Math.round((1 / (1 - p / 100) - 1) * 1000) / 10;
     const lines = (d.bom || []).filter(l => (l.matName || l.matId) && isFab(l));
     const today = new Date().toISOString().slice(0, 10);
     const e = esc;
@@ -259,9 +262,11 @@
       + '</tbody></table>'
       + (g > 1 ? '<div class="note">The ratio is the smallest whole-number split of the run, ' + g + ' times over. The cutter plans the marker and lays.</div>' : '')
       + '<div class="sec">Fabric to cut</div>'
-      + (lines.length ? '<table><thead><tr><th style="text-align:left">Cut</th><th style="text-align:left">Fabric</th><th ' + th + '>Per unit</th><th ' + th + '>Waste</th><th ' + th + '>For ' + units + ' units</th><th ' + th + '>Used</th></tr></thead><tbody>'
-        + lines.map(l => '<tr><td>' + e(cutOf(l) || '—') + '</td><td>' + e(l.matName || '') + '</td><td class="n">' + (parseFloat(l.qty) ? e(l.qty) + ' ' + e(l.unit || '') : '—') + '</td><td class="n">' + (parseFloat(l.waste) ? e(l.waste) + '%' : '—') + '</td><td class="n"><b>' + (need(l) ? need(l) + ' ' + e(l.unit || '') : '—') + '</b></td><td class="blank"></td></tr>').join('')
-        + '</tbody></table>' : '<div class="note" style="margin:0 0 18px">No fabric on this run’s materials yet.</div>')
+      + (lines.length ? '<table><thead><tr><th style="text-align:left">Cut</th><th style="text-align:left">Fabric</th><th ' + th + '>Per unit</th><th ' + th + '>Waste</th><th ' + th + '>Shrinkage</th><th ' + th + '>For ' + units + ' units</th><th ' + th + '>Used</th></tr></thead><tbody>'
+        + lines.map(l => '<tr><td>' + e(cutOf(l) || '—') + '</td><td>' + e(l.matName || '') + '</td><td class="n">' + (parseFloat(l.qty) ? e(l.qty) + ' ' + e(l.unit || '') : '—') + '</td><td class="n">' + (parseFloat(l.waste) ? e(l.waste) + '%' : '—') + '</td><td class="n">' + (shr(l) ? e(shr(l).l + '% × ' + shr(l).w + '%') : '—') + '</td><td class="n"><b>' + (need(l) ? need(l) + ' ' + e(l.unit || '') : '—') + '</b></td><td class="blank"></td></tr>').join('')
+        + '</tbody></table>'
+        + (lines.some(l => shr(l)) ? '<div class="note">' + lines.filter(l => shr(l)).filter((l, i, a) => a.findIndex(x => x.matId === l.matId) === i).map(l => { const x = shr(l); return e(l.matName || 'This fabric') + ' shrinks ' + x.l + '% in length and ' + x.w + '% in width' + (x.lot ? ' (lot ' + e(x.lot) + ')' : '') + ': cut the pattern ' + grow(x.l) + '% longer and ' + grow(x.w) + '% wider. The fabric above already allows for it.'; }).join('<br>') + '</div>' : '')
+        : '<div class="note" style="margin:0 0 18px">No fabric on this run’s materials yet.</div>')
       + '<div class="sec">Notes</div><div style="border:1px solid #bbb;min-height:70px;padding:8px;font-size:11px;margin-bottom:6px">' + e(d.notes || '') + '</div>'
       + '<div class="sig"><div>Cut by</div><div>Date</div><div>Pieces counted</div></div>'
       + '<div class="bar"><button onclick="window.print()">Print or save as PDF</button></div>'

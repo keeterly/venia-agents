@@ -265,7 +265,7 @@
         const nm = gone ? (runName(ln.poId) || 'A product no longer in the line') : ln.label;
         const what = [gone ? 'No longer in the line' : (ln.kind === 'run' ? 'Production run' : 'On an order'), ln.placement].filter(Boolean).join(' · ');
         return '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(nm) + '</b>' + (what ? '<small>' + esc(what) + '</small>' : '') + '</span>'
-          + '<span class="vn-rt"><b>' + esc(own(ln.qty, u).main) + '</b><small>' + esc(plural(ln.units, 'piece', 'pieces') + ' × ' + per + (ln.waste ? ' + ' + num(ln.waste) + '% waste' : '')) + '</small></span></div>';
+          + '<span class="vn-rt"><b>' + esc(own(ln.qty, u).main) + '</b><small>' + esc(plural(ln.units, 'piece', 'pieces') + ' × ' + per + (ln.waste ? ' + ' + num(ln.waste) + '% waste' : '') + (ln.shrink ? ' + ' + num(ln.shrink) + '% shrinkage' : '')) + '</small></span></div>';
       }).join('') + '</div>';
     } else h += '<div class="vn-src-note">No open run or order uses it with an amount per piece yet.</div>';
     const noUseNames = r.e.noUse.map(lbl => { const mm = /^(?:Production run|Run)\s+(PO-[A-Z0-9]+)$/.exec(String(lbl)); return mm ? (runName(mm[1]) || lbl) : lbl; }).filter((v, i, a) => a.indexOf(v) === i);
@@ -279,6 +279,7 @@
       h += '<div class="vn-sec">Fabric orders</div><div class="vn-list vn-src-acts">' + pos.map(po => '<button type="button" class="vn-row" data-po="' + esc(po.id) + '"><span class="vn-src-nm"><b>'
         + esc(num(parseFloat(po.qty) || 0) + ' ' + unitWord(po.unit || u)) + '</b><small>' + esc([po.vendor || '', po.total > 0 ? money(po.total) : '', po.id].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt' + (po.status === 'draft' ? ' vn-src-draft' : '') + '">' + esc(statusTxt(po.status)) + '</span><i class="vn-src-chev"></i></button>').join('') + '</div>';
     }
+    h += shrinkRow(r.m);
     // Build 823: Edit is in the sheet's "…"; a row here only when something is missing.
     if (!r.vendor && (r.noUnit || !(r.cost > 0))) h += '<div class="vn-list vn-src-acts"><button type="button" class="vn-row" data-act="open">' + esc('Add ' + (r.noUnit && !(r.cost > 0) ? 'unit and price' : r.noUnit ? 'unit' : 'price')) + '<i class="vn-src-chev"></i></button></div>';
     return h;
@@ -297,9 +298,66 @@
     let h = '<div class="vn-src-sub">' + esc([m.type || '', m.supplier || 'No supplier'].filter(Boolean).join(' · ')) + '</div>';
     h += '<div class="vn-list">' + row('Price', cost > 0 ? '$' + cost.toFixed(2) + (u ? ' / ' + u : '') : 'Not set') + row('Lead time', l ? leadTxt(l) : 'Not set')
       + row('Width', m.width || '') + row('Minimum order', m.moq ? String(m.moq) : '') + row('Content', m.content || '') + '</div>';
+    h += shrinkRow(m);
     h += '<div class="vn-src-note">No open run or order uses it right now.</div>';
     return h;
   }
+  /* ── Build 827: shrinkage by colour or wash ───────────────────────────
+     One row on the material's sheet; a tap opens one sheet to set length
+     and width shrinkage for each colour (or every colour), with a lot note.
+     It saves through the app's own matShrinkSave (STATE.materials[].shrink,
+     a new field), and runs and Fabric to order add it for the run's colour. */
+  const isCloth = (m) => /^(fabric|lining)$/i.test(String((m && m.type) || '')) || !m.type;
+  function shrinkWords(m){
+    const list = ((m && Array.isArray(m.shrink)) ? m.shrink : []).filter(x => x && (parseFloat(x.l) > 0 || parseFloat(x.w) > 0));
+    if (!list.length) return 'None';
+    return list.map(x => (String(x.c || '').trim() || 'Every colour') + ' ' + num(parseFloat(x.l) || 0) + '% × ' + num(parseFloat(x.w) || 0) + '%').join(', ');
+  }
+  function shrinkRow(m){
+    if (!m || !isCloth(m) || !fn('matShrinkSave')) return '';
+    return '<div class="vn-list"><button type="button" class="vn-row vn-src-shr" data-shrink="' + esc(m.id) + '"><span class="vn-src-nm"><b>Shrinkage</b><small>Length × width, by colour or wash</small></span>'
+      + '<span class="vn-rt">' + esc(shrinkWords(m)) + '</span><i class="vn-src-chev"></i></button></div>';
+  }
+  function colourChoices(m){
+    const out = new Set();
+    String((m && (m.colors || m.color)) || '').split(/[,/]+/).map(x => x.trim()).filter(Boolean).forEach(x => out.add(x));
+    ((window.STATE && STATE.pos) || []).forEach(po => { if (po && po.kind === 'restock' && !['received', 'cancelled'].includes(po.status) && (po.bom || []).some(l => l && l.matId === m.id) && po.colour) out.add(String(po.colour).trim()); });
+    return Array.from(out);
+  }
+  function shrinkSheet(id){
+    const m = matById(id); if (!m) return;
+    let list = ((Array.isArray(m.shrink) ? m.shrink : []).filter(Boolean)).map(x => ({ c: x.c || '', l: x.l || '', w: x.w || '', lot: x.lot || '' }));
+    const picks = colourChoices(m);
+    if (!list.length) list = picks.length ? picks.map(c => ({ c, l: '', w: '', lot: '' })) : [{ c: '', l: '', w: '', lot: '' }];
+    const rowH = (x, i) => '<div class="vn-shr-row" data-i="' + i + '">'
+      + '<input class="vn-shr-c" placeholder="Every colour" value="' + esc(x.c) + '" aria-label="Colour or wash" list="vn-shr-picks">'
+      + '<label><input class="vn-shr-l" inputmode="decimal" value="' + esc(x.l) + '" placeholder="0" aria-label="Length shrinkage"><span>%</span></label>'
+      + '<label><input class="vn-shr-w" inputmode="decimal" value="' + esc(x.w) + '" placeholder="0" aria-label="Width shrinkage"><span>%</span></label>'
+      + '<input class="vn-shr-lot" placeholder="Lot (optional)" value="' + esc(x.lot) + '" aria-label="Lot">'
+      + '<button type="button" class="vn-shr-x" aria-label="Remove">✕</button></div>';
+    const paint = () => '<p class="vn-src-note">How much this fabric shrinks after washing or dyeing, measured on the current lot. Fabric to order and each run add it for the run\'s colour. Leave the colour empty for every colour not listed.</p>'
+      + '<datalist id="vn-shr-picks">' + picks.map(c => '<option value="' + esc(c) + '">').join('') + '</datalist>'
+      + '<div class="vn-shr-list"><div class="vn-shr-head"><span>Colour or wash</span><span>Length</span><span>Width</span></div>' + list.map(rowH).join('') + '</div>'
+      + '<button type="button" class="vn-row vn-shr-add">+ Add a colour</button>';
+    const read = (body) => $$('.vn-shr-row', body).map(r => ({ c: $('.vn-shr-c', r).value, l: $('.vn-shr-l', r).value, w: $('.vn-shr-w', r).value, lot: $('.vn-shr-lot', r).value }));
+    const body = VN.sheet('Shrinkage · ' + (m.name || 'Fabric'), paint(), { action: { label: 'Save', run: () => {
+      const vals = read(body);
+      const bad = vals.find(x => (parseFloat(x.l) || 0) >= 60 || (parseFloat(x.w) || 0) >= 60 || parseFloat(x.l) < 0 || parseFloat(x.w) < 0);
+      if (bad) { try { toast('Shrinkage is a percent between 0 and 60'); } catch(e){} return; }
+      if (call('matShrinkSave', id, vals) !== false) { VN.closeSheet(); try { toast('Shrinkage saved for ' + (m.name || 'this fabric')); } catch(e){} VN.schedule(); }
+    } } });
+    body.addEventListener('click', ev => {
+      const x = ev.target.closest('.vn-shr-x');
+      if (x) { list = read(body); list.splice(+x.closest('.vn-shr-row').dataset.i, 1); if (!list.length) list = [{ c: '', l: '', w: '', lot: '' }]; body.innerHTML = paint(); return; }
+      if (ev.target.closest('.vn-shr-add')) { list = read(body); list.push({ c: '', l: '', w: '', lot: '' }); body.innerHTML = paint(); const ins = $$('.vn-shr-c', body); if (ins.length) ins[ins.length - 1].focus(); }
+    });
+  }
+  // A tap on a Shrinkage row, in whichever material sheet it sits.
+  document.addEventListener('click', ev => {
+    const b = ev.target && ev.target.closest && ev.target.closest('.vn-sheet-wrap [data-shrink]'); if (!b) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const id = b.dataset.shrink; VN.closeSheet(); setTimeout(() => shrinkSheet(id), 0);
+  }, true);
   function openMaterial(id){
     const d = rows(); const r = d && d.rows.find(x => x.m.id === id);
     if (r) { openFabric(id); return; }
