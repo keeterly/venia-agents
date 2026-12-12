@@ -158,16 +158,32 @@
       if (b.search) h += '<div class="vn-sp-crumbs"><span>' + (b.folders.length ? b.folders.length + ' folder' + (b.folders.length === 1 ? '' : 's') + ' and ' : '') + b.photos.length + ' photo' + (b.photos.length === 1 ? '' : 's') + ' found</span></div>';
       else h += '<div class="vn-sp-crumbs"><button type="button" data-go="[]">' + esc(root) + '</button>'
         + b.path.map((s, i) => '<span>/</span><button type="button" data-go="' + esc(JSON.stringify(b.path.slice(0, i + 1))) + '">' + esc(s) + '</button>').join('') + '</div>';
-      if (reading()) h += '<p class="vn-sp-libp">Still reading your Drive folder…</p>';
       if (b.folders.length) h += '<div class="vn-sp-folds">' + b.folders.map(t => '<button type="button" class="vn-sp-fold" data-go="' + esc(JSON.stringify(t.segs)) + '">'
         + '<span class="vn-sp-fimg">' + (t.cover ? '<img src="' + esc(thumb(t.cover.thumb)) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>'
         + '<span class="vn-sp-fname">' + esc(t.name) + '</span><span class="vn-sp-fn">' + t.n + ' photo' + (t.n === 1 ? '' : 's') + '</span></button>').join('') + '</div>';
       const shown = b.photos.slice(0, st.show);
       if (shown.length) {
-        h += '<div class="vn-sp-libg">' + shown.map(x => { const k = picked.indexOf(x.aid); return '<button type="button" class="vn-sp-libt' + (k >= 0 ? ' on' : '') + '" data-aid="' + esc(x.aid) + '" aria-label="' + esc(x.name) + '"><img src="' + esc(x.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vn-sp-libn">' + (k >= 0 ? k + 1 : '') + '</span></button>'; }).join('') + '</div>';
+        h += '<div class="vn-sp-libg">' + shown.map(x => { const k = picked.indexOf(x.aid); return '<button type="button" class="vn-sp-libt' + (k >= 0 ? ' on' : '') + '" data-aid="' + esc(x.aid) + '" aria-label="' + esc(x.name) + '"><img src="' + esc(x.src) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="vn-sp-libn">' + (k >= 0 ? k + 1 : '') + '</span></button>'; }).join('') + '</div>';
         if (b.photos.length > shown.length) h += '<div class="vn-sp-libmore"><button type="button" class="vn-sp-more" data-more="1">Show more (' + (b.photos.length - shown.length) + ' left)</button></div>';
       } else if (!b.folders.length) h += '<p class="vn-sp-libp">' + (b.search ? 'Nothing matches that.' : 'No photos in this folder.') + '</p>';
-      res.innerHTML = h;
+      // Build 815: the reading note goes last, so nothing above it moves when it goes.
+      if (reading()) h += '<p class="vn-sp-libp vn-sp-libr">Still reading your Drive folder…</p>';
+      paintRes(h);
+    }
+    /* Build 815: Keeter, Dec 11: "Choose from photos bounces around due to
+       the amount of images on screen". The sheet redrew all of its photos
+       whenever Drive reported in (the folder walk, and since 813 each batch
+       of post pictures), which reloaded every image and moved the scroll.
+       Now a redraw that changes nothing is skipped, and one that does keeps
+       the place, unless the person moved somewhere (a folder, a search). */
+    let lastHtml = '', jump = false;
+    function paintRes(h){
+      if (h === lastHtml) return;
+      const sc = body.closest('.vn-sheet-body') || body.parentElement;
+      const y = sc ? sc.scrollTop : 0;
+      lastHtml = h; res.innerHTML = h;
+      if (sc) sc.scrollTop = jump ? 0 : y;
+      jump = false;
     }
     const remember = () => { try { if (typeof window.socDriveRemember === 'function' && (!st.path.length || st.path[0] !== OWN)) window.socDriveRemember(st.path, st.sort); } catch(e){} };
     const add = () => {
@@ -188,11 +204,11 @@
       }
     };
     let qt = 0;
-    qEl.addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { st.q = qEl.value; st.show = LIB_STEP; render(); }, 150); });
-    sortEl.addEventListener('click', () => { st.sort = st.sort === 'name' ? 'new' : 'name'; st.show = LIB_STEP; remember(); render(); });
+    qEl.addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { st.q = qEl.value; st.show = LIB_STEP; jump = true; render(); }, 150); });
+    sortEl.addEventListener('click', () => { st.sort = st.sort === 'name' ? 'new' : 'name'; st.show = LIB_STEP; remember(); jump = true; render(); });
     res.addEventListener('click', ev => {
       const go = ev.target.closest('[data-go]');
-      if (go) { try { st.path = JSON.parse(go.dataset.go) || []; } catch(e){ st.path = []; } st.q = ''; qEl.value = ''; st.show = LIB_STEP; remember(); render(); return; }
+      if (go) { try { st.path = JSON.parse(go.dataset.go) || []; } catch(e){ st.path = []; } st.q = ''; qEl.value = ''; st.show = LIB_STEP; remember(); jump = true; render(); return; }
       if (ev.target.closest('[data-more]')) { st.show += LIB_STEP; render(); return; }
       const t = ev.target.closest('.vn-sp-libt'); if (!t) return;
       const a = t.dataset.aid, n = picked.indexOf(a);
