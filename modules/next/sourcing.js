@@ -110,7 +110,8 @@
     const n = ours.filter(r => r.need > 0).length, short = ours.filter(r => r.toOrder > 0).length;
     const sub = [];
     if (cost > 0) sub.push('About ' + money(cost) + (noCost ? ', not counting ' + noCost + ' without a price' : ''));
-    sub.push(n + ' fabric' + (n === 1 ? '' : 's') + ' need ' + num(needYd) + ' yd for open production' + (short ? ', ' + short + ' short' : ''));
+    // Build 823: the rows below give each fabric's need; the line says only the total cost.
+    if (!sub.length && short) sub.push(plural(short, 'fabric', 'fabrics') + ' short');
     return '<div class="vn-src-head"><b>' + (toYd > 0 ? num(toYd) + ' yd to order' : 'Nothing to order') + '</b><span>' + esc(sub.join(' · ')) + '</span></div>';
   }
 
@@ -169,8 +170,7 @@
   }
   function tableHtml(rs){
     return '<div class="vn-list vn-src-table"><div class="vn-src-th" aria-hidden="true"><span>Fabric</span><span>Needed</span><span>On hand</span><span>On order</span><span>To order</span><span>Lead time</span><i></i></div>'
-      + rs.map(rowHtml).join('') + '</div>'
-      + '<p class="vn-src-foot">Needed is the amount one piece uses (with waste) times the pieces still to make on open runs and orders. Each fabric is in the unit it is bought in; the total above is in yards.</p>';
+      + rs.map(rowHtml).join('') + '</div>';
   }
   function posHtml(){
     const pos = fabricPos(); if (!pos.length) return '';
@@ -183,12 +183,13 @@
   }
   function notesHtml(){
     const box = document.getElementById('src-needs'); if (!box) return '';
-    const flags = $$('.fn-flags li', box).map(li => li.innerHTML);
-    const how = $$(':scope > .fn-how', box).map(p => p.innerHTML);
-    let h = '';
-    if (flags.length) h += '<div class="vn-src-h">Check before you order</div><div class="vn-list vn-src-flags">' + flags.map(f => '<div class="vn-row"><i class="vn-src-dot"></i><span>' + f + '</span></div>').join('') + '</div>';
-    if (how.length) h += '<details class="vn-src-how"><summary>How this is counted</summary>' + how.map(t => '<p>' + t + '</p>').join('') + '</details>';
-    return h;
+    // Build 823 (design rules): the classic "Check before you order" notes are
+    // each already on their fabric's row (no price, no unit, no amount per
+    // piece, draft orders), so they are not listed again. How it is counted
+    // sits behind ⓘ.
+    const how = ['Needed is the amount one piece uses (with waste) times the pieces still to make on open runs and orders. Each fabric is in the unit it is bought in; the total above is in yards.']
+      .concat($$(':scope > .fn-how', box).map(p => p.innerHTML));
+    return '<details class="vn-src-how"><summary><span class="vn-src-i" aria-hidden="true">ⓘ</span> How this is counted</summary>' + how.map((t, i) => '<p>' + (i ? t : esc(t)) + '</p>').join('') + '</details>';
   }
   function emptyHtml(){
     const has = ((window.STATE && STATE.materials) || []).length > 0;
@@ -258,13 +259,17 @@
     if (lines.length) {
       h += '<div class="vn-list vn-src-used">' + lines.map(ln => {
         const per = ln.converted ? num(ln.perRaw) + ' ' + unitWord(ln.unitRaw) : num(ln.per) + ' ' + unitWord(u);
-        const named = ln.poId && String(ln.label).indexOf(ln.poId) >= 0;
-        const what = [named ? '' : (ln.kind === 'run' ? 'Run' : 'On an order') + (ln.poId ? ' ' + ln.poId : ''), ln.placement].filter(Boolean).join(' · ');
-        return '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(ln.label) + '</b>' + (what ? '<small>' + esc(what) + '</small>' : '') + '</span>'
+        // Build 823: a run whose product is no longer on file reads by the
+        // product named on the run itself, not by its code.
+        const gone = !ln.styleId && ln.poId && String(ln.label).indexOf(ln.poId) >= 0;
+        const nm = gone ? (runName(ln.poId) || 'A product no longer in the line') : ln.label;
+        const what = [gone ? 'No longer in the line' : (ln.kind === 'run' ? 'Production run' : 'On an order'), ln.placement].filter(Boolean).join(' · ');
+        return '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(nm) + '</b>' + (what ? '<small>' + esc(what) + '</small>' : '') + '</span>'
           + '<span class="vn-rt"><b>' + esc(own(ln.qty, u).main) + '</b><small>' + esc(plural(ln.units, 'piece', 'pieces') + ' × ' + per + (ln.waste ? ' + ' + num(ln.waste) + '% waste' : '')) + '</small></span></div>';
       }).join('') + '</div>';
     } else h += '<div class="vn-src-note">No open run or order uses it with an amount per piece yet.</div>';
-    if (r.e.noUse.length) h += '<div class="vn-src-warn">No amount per piece on ' + esc(r.e.noUse.join(', ')) + ', so ' + (r.e.noUse.length === 1 ? 'it adds' : 'they add') + ' nothing above. Add it in the product\'s materials list.</div>';
+    const noUseNames = r.e.noUse.map(lbl => { const mm = /^(?:Production run|Run)\s+(PO-[A-Z0-9]+)$/.exec(String(lbl)); return mm ? (runName(mm[1]) || lbl) : lbl; }).filter((v, i, a) => a.indexOf(v) === i);
+    if (r.e.noUse.length) h += '<div class="vn-src-warn">No amount per piece on ' + esc(noUseNames.join(', ')) + ', so ' + (r.e.noUse.length === 1 ? 'it adds' : 'they add') + ' nothing above. Add it in the product\'s materials list.</div>';
     if (r.booked > 0) {
       const who = r.e.bookedLines.map(ln => ln.label + ' ' + ln.units + 'u').filter((v, i, a) => a.indexOf(v) === i).join(', ');
       h += '<div class="vn-sec">Not on a run yet</div><div class="vn-src-note">Plan production still has ' + esc(who) + ' to plan, which would need about ' + esc(own(r.booked, u).main) + ' more. It isn\'t in To order.</div>';
@@ -274,13 +279,38 @@
       h += '<div class="vn-sec">Fabric orders</div><div class="vn-list vn-src-acts">' + pos.map(po => '<button type="button" class="vn-row" data-po="' + esc(po.id) + '"><span class="vn-src-nm"><b>'
         + esc(num(parseFloat(po.qty) || 0) + ' ' + unitWord(po.unit || u)) + '</b><small>' + esc([po.vendor || '', po.total > 0 ? money(po.total) : '', po.id].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt' + (po.status === 'draft' ? ' vn-src-draft' : '') + '">' + esc(statusTxt(po.status)) + '</span><i class="vn-src-chev"></i></button>').join('') + '</div>';
     }
-    h += '<div class="vn-list vn-src-acts"><button type="button" class="vn-row" data-act="open">' + esc(!r.vendor && (r.noUnit || !(r.cost > 0)) ? 'Add ' + (r.noUnit && !(r.cost > 0) ? 'unit and price' : r.noUnit ? 'unit' : 'price') : 'Open material') + '<i class="vn-src-chev"></i></button></div>';
+    // Build 823: Edit is in the sheet's "…"; a row here only when something is missing.
+    if (!r.vendor && (r.noUnit || !(r.cost > 0))) h += '<div class="vn-list vn-src-acts"><button type="button" class="vn-row" data-act="open">' + esc('Add ' + (r.noUnit && !(r.cost > 0) ? 'unit and price' : r.noUnit ? 'unit' : 'price')) + '<i class="vn-src-chev"></i></button></div>';
     return h;
+  }
+  function runName(poId){
+    const po = ((window.STATE && STATE.pos) || []).find(p => p && p.id === poId); if (!po) return '';
+    let nm = String((((po.items || [])[0]) || {}).name || po.styleName || '').trim();
+    const mm = /^([A-Z]{2,}-[A-Z0-9-]+)\s+(.+)$/.exec(nm); if (mm) nm = mm[2];
+    return nm;
+  }
+  /* Build 823: a material nothing needs right now gets the same sheet, with
+     what is on file and Edit in "…". */
+  function plainMatHtml(m){
+    const l = leadOf(m), cost = parseFloat(m.costPerUnit) || 0, u = unitWord(m.unit || '');
+    const row = (k, v) => v ? '<div class="vn-row vn-src-fact"><span>' + esc(k) + '</span><span class="vn-rt"><b>' + esc(v) + '</b></span></div>' : '';
+    let h = '<div class="vn-src-sub">' + esc([m.type || '', m.supplier || 'No supplier'].filter(Boolean).join(' · ')) + '</div>';
+    h += '<div class="vn-list">' + row('Price', cost > 0 ? '$' + cost.toFixed(2) + (u ? ' / ' + u : '') : 'Not set') + row('Lead time', l ? leadTxt(l) : 'Not set')
+      + row('Width', m.width || '') + row('Minimum order', m.moq ? String(m.moq) : '') + row('Content', m.content || '') + '</div>';
+    h += '<div class="vn-src-note">No open run or order uses it right now.</div>';
+    return h;
+  }
+  function openMaterial(id){
+    const d = rows(); const r = d && d.rows.find(x => x.m.id === id);
+    if (r) { openFabric(id); return; }
+    const m = matById(id); if (!m) { call('openMatModal', id); return; }
+    VN.sheet(m.name || 'Material', plainMatHtml(m), { more: [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }] });
   }
   function openFabric(id){
     const d = rows(); const r = d && d.rows.find(x => x.m.id === id); if (!r) return;
     // Same handlers as the classic row's two buttons, and the classic PO.
     const opts = r.vendor ? {} : { action: { label: 'Order this material', run: () => { VN.closeSheet(); call('poOrderFabric', id); VN.schedule(); } } };
+    opts.more = [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }];
     const body = VN.sheet(r.m.name || 'Fabric', fabricHtml(r), opts);
     body.addEventListener('click', ev => {
       const p = ev.target.closest('[data-po]'); if (p) { const po = p.dataset.po; VN.closeSheet(); call('poOpenModal', po); return; }
@@ -304,6 +334,18 @@
   }
   function paintMaterials(){
     const grid = document.getElementById('mat-grid'); if (!grid) return;
+    if (!grid.__vnTap) {
+      grid.__vnTap = true;
+      grid.addEventListener('click', ev => {
+        const c = ev.target.closest('.mat-card'); if (!c || ev.target.closest('button, a, .mat-swatch[onclick], [onclick^="lbOpen"]')) return;
+        const id = (/openMatModal\('([^']+)'\)/.exec(c.getAttribute('onclick') || '') || [])[1]; if (!id) return;
+        ev.stopPropagation(); ev.preventDefault(); openMaterial(id);
+      }, true);
+    }
+    const types = {}; ((window.STATE && STATE.materials) || []).forEach(m => { if (m && m.type) types[m.type] = 1; });
+    const one = Object.keys(types).length <= 1;
+    const pg = grid.closest('.src-pane') || grid.parentElement;
+    if (pg && pg.classList.contains('vn-src-onetype') !== one) pg.classList.toggle('vn-src-onetype', one);
     const d = rows(); const by = {}; ((d && d.rows) || []).forEach(r => { by[r.m.id] = r; });
     $$('.mat-card', grid).forEach(c => {
       const id = (/openMatModal\('([^']+)'\)/.exec(c.getAttribute('onclick') || '') || [])[1]; if (!id) return;
@@ -313,13 +355,45 @@
         if (r.vendor) t = 'The factory buys it';
         else if (r.toOrder > 0) { t = 'To order ' + own(r.toOrder, r.unit).main; tone = 'short'; }
         else if (r.need > 0 && !r.e.noUse.length) { t = 'Covered for production'; tone = 'ok'; }
-        else if (r.e.noUse.length) { t = 'Needs an amount per piece'; tone = 'warn'; }
+        else if (r.e.noUse.length) { t = 'No amount per piece'; tone = 'warn'; }
       }
       tag(c, 'vn-src-mline', t, tone);
     });
   }
+  function vendorHtml(v, line){
+    const row = (k, val, raw) => val ? '<div class="vn-row vn-src-fact"><span>' + esc(k) + '</span><span class="vn-rt">' + (raw ? val : esc(val)) + '</span></div>' : '';
+    const region = typeof window.vendorRegion === 'function' ? window.vendorRegion(v) : '';
+    let h = '<div class="vn-src-sub">' + esc([v.type || '', [v.city, v.country].filter(Boolean).join(', '), region === 'Domestic' ? 'Domestic' : region ? 'Import' : ''].filter(Boolean).join(' · ')) + '</div>';
+    const em = String(v.email || '').trim(), okEm = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(em);
+    h += '<div class="vn-list">' + row('Contact', v.contact || '') + row('Email', okEm ? '<a href="mailto:' + esc(em) + '">' + esc(em) + '</a>' : esc(em), true)
+      + row('Lead time', v.lead ? v.lead + ' days' : '') + row('Minimum order', v.moq ? String(v.moq) : '') + '</div>';
+    if (line) h += '<div class="vn-src-note">' + line + '</div>';
+    if (v.notes) h += '<div class="vn-sec">Notes</div><div class="vn-src-note">' + esc(v.notes) + '</div>';
+    return h;
+  }
+  function openVendor(id){
+    const v = ((window.STATE && STATE.vendors) || []).find(x => x && x.id === id); if (!v) { call('openVendorModal', id); return; }
+    const card = $$('#vendor-grid .vendor-card').find(c => $('[onclick*="openVendorModal(\'' + id + '\')"]', c));
+    const vl = card && $(':scope > .vn-src-vline', card);
+    const arch = typeof window.vendorArchived === 'function' && window.vendorArchived(v);
+    const po = card && $('button.btn[onclick^="generatePO"]', card);
+    const more = [{ label: 'Edit supplier', run: () => { VN.closeSheet(); call('openVendorModal', id); } }];
+    more.push(arch ? { label: 'Restore', run: () => { VN.closeSheet(); call('vendorRestore', id); } } : { label: 'Archive', run: () => { VN.closeSheet(); call('vendorArchive', id); } });
+    const opts = { more };
+    if (po && !arch) opts.action = { label: 'Purchase order', run: () => { VN.closeSheet(); call('generatePO', id); } };
+    VN.sheet(v.name || 'Supplier', vendorHtml(v, vl ? vl.innerHTML : ''), opts);
+  }
   function paintSuppliers(){
     const grid = document.getElementById('vendor-grid'); if (!grid) return;
+    if (!grid.__vnTap) {
+      grid.__vnTap = true;
+      grid.addEventListener('click', ev => {
+        const c = ev.target.closest('.vendor-card'); if (!c) return;
+        const o = $('[onclick^="openVendorModal("]', c);
+        const id = o && (/openVendorModal\('([^']+)'\)/.exec(o.getAttribute('onclick') || '') || [])[1]; if (!id) return;
+        ev.stopPropagation(); ev.preventDefault(); openVendor(id);
+      }, true);
+    }
     const mats = ((window.STATE && STATE.materials) || []).filter(m => m && m.name);
     const d = rows(); const by = {}; ((d && d.rows) || []).forEach(r => { by[r.m.id] = r; });
     $$('.vendor-card', grid).forEach(c => {
@@ -327,6 +401,11 @@
       const id = o && (/openVendorModal\('([^']+)'\)/.exec(o.getAttribute('onclick') || '') || [])[1];
       const v = id && ((window.STATE && STATE.vendors) || []).find(x => x && x.id === id);
       if (!v) return;
+      const region = typeof window.vendorRegion === 'function' ? window.vendorRegion(v) : '';
+      const sub = [v.type || '', [v.city, v.country].filter(Boolean)[0] || '', region === 'Domestic' ? 'Domestic' : region ? 'Import' : ''].filter(Boolean).join(' · ');
+      let vs = $(':scope > .vn-src-vsub', c);
+      if (!vs) { vs = document.createElement('div'); vs.className = 'vn-src-vsub'; const nr = $(':scope > div:has(> .vendor-name)', c); if (nr) nr.insertAdjacentElement('afterend', vs); else c.insertBefore(vs, c.firstChild); }
+      if (vs.textContent !== sub) vs.textContent = sub;
       const nm = String(v.name || '').trim().toLowerCase();
       const mine = mats.filter(m => m.vendorId === v.id || (nm && String(m.supplier || '').trim().toLowerCase() === nm));
       const short = mine.filter(m => by[m.id] && by[m.id].toOrder > 0).length;
@@ -336,9 +415,7 @@
       if (!mine.length) { if (t) t.remove(); return; }
       const key = names + '|' + short;
       if (!t) { t = document.createElement('div'); t.className = 'vn-src-vline'; }
-      const edit = $('button[onclick^="openVendorModal("]', c), row = edit && edit.parentElement;
-      const at = row && row.parentElement === c ? row : null;
-      if (at ? t.nextElementSibling !== at : t.parentElement !== c) c.insertBefore(t, at);
+      if (t.previousElementSibling !== vs) vs.insertAdjacentElement('afterend', t);
       if (t.dataset.k !== key) { t.dataset.k = key; t.innerHTML = 'Supplies ' + esc(names) + (short ? ' <b>· ' + short + ' to order</b>' : ''); }
     });
   }
