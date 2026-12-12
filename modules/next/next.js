@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '861',
+    version: '862',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -319,10 +319,28 @@
     goods: '<path d="M4.6 8.2 12 4.4l7.4 3.8v7.6L12 19.6l-7.4-3.8Z"/><path d="M4.6 8.2 12 12l7.4-3.8"/><path d="M12 12v7.6"/>'
   };
   const SCREEN_SPACE = { cp: 'today', plm: 'product', sl: 'sales', pr: 'press', cmd: 'money', src: 'sourcing', mk: 'social', boards: 'boards', patterncad: 'patterncad', brainstorm: 'brainstorm', gd: 'goods' };
-  function tabModules(){
+  // Build 862: every module that may sit in the bar, in the usual order.
+  function tabEligible(){
     const on = (id) => { try { return typeof window.veniaModOn !== 'function' || window.veniaModOn(id); } catch(e){ return true; } };
     const hid = hidden();
-    return TAB_PREF.map(id => modList().find(m => m.id === id)).filter(m => m && m.space && on(m.id) && hid.indexOf(m.id) < 0).slice(0, 4);
+    return TAB_PREF.map(id => modList().find(m => m.id === id)).filter(m => m && m.space && on(m.id) && hid.indexOf(m.id) < 0);
+  }
+  // Build 862: the person's own pick and order (tabbar.js, VN.tabPick) when
+  // they have one; otherwise the usual four, as before.
+  function tabModules(){
+    const all = tabEligible();
+    let pick = null;
+    try { if (typeof VN.tabPick === 'function') pick = VN.tabPick(all); } catch(e){ pick = null; }
+    if (Array.isArray(pick)) return pick.map(id => all.find(m => m.id === id)).filter(Boolean).slice(0, 4);
+    return all.slice(0, 4);
+  }
+  // Build 862: one icon for a module, the same one its tab shows.
+  function tabIcon(m){
+    let ic = ''; try { ic = typeof window.veniaModIcon === 'function' ? String(window.veniaModIcon(m.id) || '') : ''; } catch(e){}
+    if (/^<svg/.test(ic)) return ic.replace(/^<svg/, '<svg class="ico" width="21" height="21"');
+    const b = document.querySelector('#mob-nav .mob-nav-item[data-space="' + m.space + '"] .mob-nav-icon');
+    if (b && b.innerHTML.trim()) return b.innerHTML;
+    return '<svg class="ico" width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">' + (TAB_ICON[m.space] || '<circle cx="12" cy="12" r="7"/>') + '</svg>';
   }
   function paintTabs(key){
     const nav = document.getElementById('mob-nav'); if (!nav) return;
@@ -332,9 +350,7 @@
       const b = document.createElement('button'); b.type = 'button'; b.className = 'mob-nav-item vn-tab-add'; b.dataset.space = m.space;
       b.setAttribute('onclick', m.go);
       // Build 852: the module's own icon (veniaModIcon, as on Today and in Settings) when there is one.
-      let ic = ''; try { ic = typeof window.veniaModIcon === 'function' ? String(window.veniaModIcon(m.id) || '') : ''; } catch(e){}
-      if (/^<svg/.test(ic)) ic = ic.replace(/^<svg/, '<svg class="ico" width="21" height="21"');
-      else ic = '<svg class="ico" width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">' + (TAB_ICON[m.space] || '<circle cx="12" cy="12" r="7"/>') + '</svg>';
+      const ic = tabIcon(m);
       b.innerHTML = '<span class="mob-nav-icon">' + ic + '</span><span class="mob-nav-label">' + esc(m.label) + '</span>';
       nav.appendChild(b);
     });
@@ -350,6 +366,9 @@
     $$('.mob-nav-item[data-space]', nav).forEach(b => { const a = b.dataset.space === sp; if (b.classList.contains('active') !== a) b.classList.toggle('active', a); });
   }
   VN.tabModules = tabModules;
+  VN.tabEligible = tabEligible;
+  VN.tabIcon = tabIcon;
+  VN.paintTabs = () => paintTabs(current());
 
   let lastKey = null, queued = false;
   function paint(){
@@ -473,11 +492,11 @@
   /* ── more module files (Build 758) ───────────────────────────────────────
      The loader in the app names only the first four files; the rest are
      listed here so a new module file never needs a change to the app itself. */
-  ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'tracker', 'socphotos', 'receipts', 'enigma', 'sizes', 'runpage', 'connections', 'rolls'].forEach(function(n){
+  ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'tracker', 'socphotos', 'receipts', 'enigma', 'sizes', 'runpage', 'connections', 'rolls', 'tabbar'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=861';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=862';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=861'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=862'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
