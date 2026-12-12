@@ -4456,11 +4456,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') !== '1') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=817';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=819';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=817'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=819'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4594,8 +4594,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=817">
-<script src="/modules/goods/goods.js?b=817" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=819">
+<script src="/modules/goods/goods.js?b=819" defer></script>
 </head>
 <body>
 <script>
@@ -4753,7 +4753,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '817';
+  const BUILD = '819';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -48039,7 +48039,7 @@ window.mkSocialInit = mkSocialInit;
 // saves ONCE, and leaves a labelled restore point. An operation that throws
 // leaves state untouched rather than half-applied.
 let MK_SOCIAL_UNDO = null;
-function mkSocialTx(label, keys, fn){
+function mkSocialTx(label, keys, fn, afterUndo){
   mkSocialInit();
   const before = {};
   keys.forEach(function(k){ before[k] = JSON.parse(JSON.stringify(STATE[k] === undefined ? null : STATE[k])); });
@@ -48049,7 +48049,7 @@ function mkSocialTx(label, keys, fn){
     keys.forEach(function(k){ STATE[k] = before[k]; });
     throw e;
   }
-  MK_SOCIAL_UNDO = { label: label, keys: keys, before: before, at: Date.now() };
+  MK_SOCIAL_UNDO = { label: label, keys: keys, before: before, at: Date.now(), after: typeof afterUndo === 'function' ? afterUndo : null };
   save();
   return out;
 }
@@ -48058,6 +48058,7 @@ window.mkSocialUndo = function(){
   const u = MK_SOCIAL_UNDO; if (!u) return false;
   MK_SOCIAL_UNDO = null;
   u.keys.forEach(function(k){ STATE[k] = u.before[k]; });
+  if (u.after) { try { u.after(); } catch(e){} }   // Build 819: e.g. remember a live post that isn't this plan
   save();
   try { logActivity('Undone: ' + u.label); } catch(e){}
   return true;
@@ -49201,7 +49202,7 @@ function socLiveTile(m){
 // (photos, captions) and adds when and where it went live, so the grid shows
 // it once, as the live post. Undo, or "Put it back in the plan", reverses it.
 function socNormCap(t){
-  return String(t || '').toLowerCase().replace(/https?:\/\/\S+/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+  return String(t || '').normalize('NFKD').toLowerCase().replace(/https?:\/\/\S+/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 }
 // Instagram's time is UTC; the day it went out is the founder's own day.
 function socLocalDay(at){
@@ -49291,11 +49292,49 @@ window.socMarkPostedMany = function(pairs){
   socToast(list.length === 1 ? 'Marked as posted' : list.length + ' posts marked as posted'); socRender();
   return list.length;
 };
+// Build 819: a sure pairing marks itself. Keeter, Dec 11: "This post shows
+// double. It should automatically figure this out". Only a pairing whose
+// caption matches (same type, within 3 days, no rival) is marked without a
+// tap; a pairing found by day alone still asks. Same record kept whole, one
+// change with one Undo, and Undo remembers that live post isn't this plan so
+// it is not marked again.
+window.socAutoMarkLabel = '';
+window.socAutoMarkPosted = function(){
+  const list = (window.socLiveMatches() || []).filter(function(x){
+    const p = x && x.sure && x.live && x.live.id && mkFindPost(x.post.id);
+    return p && p.status !== 'published' && p.status !== 'archived';
+  });
+  if (!list.length) return [];
+  const one = list.length === 1;
+  const label = one ? 'Marked ' + String(list[0].post.title || 'a post').slice(0, 40) + ' as posted, live on Instagram'
+                    : list.length + ' posts marked as posted, live on Instagram';
+  const pairs = list.map(function(x){ return { id: x.post.id, ig: String(x.live.id) }; });
+  try {
+    mkSocialTx(label, ['mkPosts'], function(){
+      list.forEach(function(x){
+        const p = mkFind('mkPosts', x.post.id); if (!p) return;
+        p.status = 'published'; p.publishedAt = x.live.at || new Date().toISOString();
+        p.publishedFrom = 'instagram'; p.autoMarked = true;
+        p.igMediaId = String(x.live.id); p.igPermalink = String(x.live.permalink || '');
+        mkPostTouch(p, false);
+      });
+      return list.length;
+    }, function(){
+      pairs.forEach(function(q){
+        const p = mkFind('mkPosts', q.id); if (!p) return;
+        p.notLive = (p.notLive || []).filter(function(v){ return v !== q.ig; }).concat([q.ig]);
+        mkPostTouch(p, false);
+      });
+    });
+  } catch (e) { return []; }
+  window.socAutoMarkLabel = label;
+  return list;
+};
 window.socUnmarkPosted = function(id){
   const p = mkFindPost(id); if (!p || p.status !== 'published') return false;
   try {
-    mkPostUpdate(id, { status: 'draft', publishedAt: undefined, publishedFrom: undefined, igMediaId: undefined, igPermalink: undefined,
-                       notLive: p.igMediaId ? [String(p.igMediaId)] : [] }, { reconciliation: true, human: true });
+    mkPostUpdate(id, { status: 'draft', publishedAt: undefined, publishedFrom: undefined, igMediaId: undefined, igPermalink: undefined, autoMarked: undefined,
+                       notLive: (p.notLive || []).concat(p.igMediaId ? [String(p.igMediaId)] : []) }, { reconciliation: true, human: true });
   } catch (e) { socFail(e); return false; }
   socToast('Back in the plan'); socRender();
   return true;
@@ -49770,8 +49809,68 @@ async function socDriveList(tok, folderId){
   } while (page);
   return out;
 }
+// Build 819: the photo list is kept on this device between visits and
+// updates. Keeter, Dec 11: "Photos shouldn't unsync during updates. It
+// should just check to see if anything changed and only update that". The
+// last list read (names, folders, Drive ids; no photos themselves) is shown
+// at once after a reload, then Drive is checked quietly in the background
+// and only files that are new or changed take a new picture. Kept in this
+// browser's own storage, never in the workspace data.
+const SOC_DRIVE_FRESH = 2 * 60 * 60 * 1000;   // Drive picture links last a few hours
+function socDriveIdb(mode, fn){
+  return new Promise(function(res, rej){
+    if (!window.indexedDB) return rej(new Error('no storage'));
+    const rq = indexedDB.open('venia-cache', 1);
+    rq.onupgradeneeded = function(){ try { rq.result.createObjectStore('kv'); } catch(e){} };
+    rq.onerror = function(){ rej(rq.error); };
+    rq.onsuccess = function(){
+      const db = rq.result;
+      try {
+        const tx = db.transaction('kv', mode), st = tx.objectStore('kv');
+        const r = fn(st);
+        tx.oncomplete = function(){ db.close(); res(r && 'result' in r ? r.result : undefined); };
+        tx.onerror = tx.onabort = function(){ db.close(); rej(tx.error); };
+      } catch (e) { db.close(); rej(e); }
+    };
+  });
+}
+var SOC_DRIVE_CACHE = null;
+var SOC_DRIVE_CACHE_P = socDriveIdb('readonly', function(st){ return st.get('soc-drive'); })
+  .then(function(v){ SOC_DRIVE_CACHE = (v && v.folderId && Array.isArray(v.files)) ? v : null; })
+  .catch(function(){ SOC_DRIVE_CACHE = null; });
+function socDriveCacheSave(d, folderId){
+  if (!d || !folderId || !d.files) return;
+  const v = { folderId: String(folderId), at: d.thumbsAt || Date.now(), files: d.files, folders: d.folders || [],
+              capped: !!d.capped, skipped: d.skipped || 0 };
+  SOC_DRIVE_CACHE = v;
+  socDriveIdb('readwrite', function(st){ st.put(v, 'soc-drive'); }).catch(function(){});
+}
+function socDriveFromCache(c){
+  const thumbs = {};
+  (c.files || []).forEach(function(x){ if (x && x.aid && x.thumb) thumbs[x.aid] = socDriveSize(String(x.thumb), 800); });
+  return { at: 0, thumbs: thumbs, files: c.files.slice(), folders: (c.folders || []).slice(), capped: c.capped, skipped: c.skipped,
+           reading: true, cached: true, thumbsAt: c.at || 0, error: '' };
+}
 function socDriveEnsure(){
-  if (socDriveFolder() && SOC_DRIVE === null) { SOC_DRIVE = { at: 0, thumbs: {}, files: [], folders: [], reading: true }; socDriveSync(true); }
+  const f = socDriveFolder();
+  if (f && SOC_DRIVE === null) {
+    const fid = String(f.id);
+    const fits = function(c){ return c && c.folderId === fid && c.files && c.files.length; };
+    if (fits(SOC_DRIVE_CACHE)) { SOC_DRIVE = socDriveFromCache(SOC_DRIVE_CACHE); socDriveSync(true); }
+    else {
+      SOC_DRIVE = { at: 0, thumbs: {}, files: [], folders: [], reading: true };
+      // The kept list may still be on its way from storage: show it when it lands.
+      SOC_DRIVE_CACHE_P.then(function(){
+        if (fits(SOC_DRIVE_CACHE) && SOC_DRIVE && !(SOC_DRIVE.files || []).length) {
+          const wasAt = SOC_DRIVE.at;
+          SOC_DRIVE = socDriveFromCache(SOC_DRIVE_CACHE); SOC_DRIVE.at = wasAt;
+          try { socRender(); } catch(e){}
+          socDriveDone();
+        }
+      });
+      socDriveSync(true);
+    }
+  }
   return SOC_DRIVE;
 }
 window.socDriveEnsure = socDriveEnsure;
@@ -49842,18 +49941,22 @@ window.socDriveSync = async function(quiet){
   // already has. A Google sign-in window opened without a tap is blocked
   // (on iPhone above all) and left Photos stuck, so only a tap on Sync asks.
   try { tok = await socDriveTok(!quiet); }
-  catch (e) { SOC_DRIVE = { at: Date.now(), thumbs: {}, files: [], folders: [], needSignIn: true,
+  catch (e) { const had = SOC_DRIVE && (SOC_DRIVE.files || []).length ? SOC_DRIVE : null;   // Build 819: keep what is shown
+              SOC_DRIVE = { at: Date.now(), thumbs: had ? had.thumbs : {}, files: had ? had.files : [], folders: had ? had.folders : [],
+                            capped: had ? had.capped : false, cached: had ? had.cached : false, thumbsAt: had ? had.thumbsAt : 0, needSignIn: true,
                             error: quiet ? 'Tap Sync to sign in to Google on this device.' : 'Sign in to Google first (Settings → Integrations).' };
               if (!quiet) socToast(SOC_DRIVE.error); socRender(); socDriveDone(); return null; }
   const prev = SOC_DRIVE && SOC_DRIVE.files && SOC_DRIVE.files.length ? SOC_DRIVE : null;
   const run = { at: Date.now(), thumbs: (prev && prev.thumbs) || {}, files: (prev && prev.files) || [],
-                folders: (prev && prev.folders) || [], reading: true, found: 0, error: '' };
+                folders: (prev && prev.folders) || [], capped: prev ? prev.capped : false, cached: !!(prev && prev.cached),
+                thumbsAt: prev ? (prev.thumbsAt || prev.at || 0) : 0, reading: true, found: 0, error: '' };
   SOC_DRIVE = run;
   if (!quiet) socRender();
   const files = [], folders = [], thumbs = {};
   let capped = false, skipped = 0;
   const queue = [{ id: String(f.id), path: [] }];
   const note = function(){
+    if (run.files.length) return;          // Build 819: a list is showing; check quietly
     const el = document.getElementById('soc-drive-n');
     if (el) el.textContent = 'Reading… ' + files.length + ' photo' + (files.length === 1 ? '' : 's');
   };
@@ -49894,13 +49997,33 @@ window.socDriveSync = async function(quiet){
       await Promise.all(batch.map(visit));
     }
   } catch (e) {
-    SOC_DRIVE = { at: Date.now(), thumbs: run.thumbs, files: run.files, folders: run.folders, error: String(e.message || e) };
+    SOC_DRIVE = { at: Date.now(), thumbs: run.thumbs, files: run.files, folders: run.folders, capped: run.capped, cached: run.cached,
+                  thumbsAt: run.thumbsAt, error: String(e.message || e) };
     if (!quiet) socToast(SOC_DRIVE.error);
     socRender(); socDriveDone(); return null;
   }
   files.sort(function(a, b){ return a.path === b.path ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.path.localeCompare(b.path, undefined, { numeric: true }); });
   folders.sort(function(a, b){ return a.path.localeCompare(b.path, undefined, { numeric: true }); });
-  SOC_DRIVE = { at: Date.now(), thumbs: thumbs, files: files, folders: folders, capped: capped, skipped: skipped, error: '' };
+  // Build 819: only what changed takes a new picture. A file with the same
+  // id, date and place keeps the picture already shown while its link is
+  // still good, so nothing on screen reloads for no reason.
+  const now = Date.now(), fresh = run.files.length && (now - (run.thumbsAt || 0)) < SOC_DRIVE_FRESH;
+  const sigOf = function(x){ return x.id + '|' + x.modified + '|' + x.path + '|' + x.name; };
+  const old = {};
+  run.files.forEach(function(x){ old[x.aid] = x; });
+  let changed = files.length !== run.files.length || folders.length !== (run.folders || []).length;
+  files.forEach(function(x, i){
+    const o = old[x.aid];
+    if (!o || sigOf(o) !== sigOf(x)) { changed = true; return; }
+    if (fresh && run.thumbs[x.aid]) { thumbs[x.aid] = run.thumbs[x.aid]; files[i] = o; }
+    if (run.files[i] !== o) changed = true;
+  });
+  const keep = fresh && !changed;
+  SOC_DRIVE = keep
+    ? { at: now, thumbs: run.thumbs, files: run.files, folders: run.folders, capped: capped, skipped: skipped, error: '', thumbsAt: run.thumbsAt }
+    : { at: now, thumbs: thumbs, files: files, folders: folders, capped: capped, skipped: skipped, error: '', thumbsAt: fresh ? run.thumbsAt : now };
+  if (!fresh) SOC_DRIVE.thumbsAt = now;
+  socDriveCacheSave(SOC_DRIVE, f.id);
   if (!quiet) socToast(files.length
     ? files.length + ' photo' + (files.length === 1 ? '' : 's') + ' in ' + (folders.length + 1) + ' folder' + (folders.length ? 's' : '')
       + (capped ? ' (stopped at the limit)' : '')
@@ -49954,7 +50077,8 @@ function socDriveRow(){
       + '<button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="socDriveConnect()">Link a folder</button></div>';
   }
   const n = (d.files || []).length, nf = (d.folders || []).length + 1;
-  const count = d.reading ? 'Reading… ' + n + ' photo' + (n === 1 ? '' : 's')
+  const count = d.reading && !n ? 'Reading… 0 photos'
+    : d.reading ? n + ' photo' + (n === 1 ? '' : 's') + ', checking'
     : n + ' photo' + (n === 1 ? '' : 's') + (nf > 1 ? ' in ' + nf + ' folders' : '') + (d.capped ? ', stopped at the limit' : '');
   return '<div class="soc-ig">'
     + '<span class="soc-plan-f"><b>' + esc(f.name) + '</b></span>'

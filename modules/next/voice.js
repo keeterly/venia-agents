@@ -175,8 +175,8 @@
     return { text: 'Nothing is out', sub: 'When a stylist or editor asks for samples, add them here with the date they come back.', label: '+ Send samples', run: () => openPrCart() };
   }
   function nextPanel(n, cls){
-    return '<div class="vn-pr-next' + (cls ? ' ' + cls : '') + (n.late ? ' late' : '') + '"><div class="vn-pr-next-t"><span>' + (n.run ? 'Next step' : 'Where it stands') + '</span><b>' + esc(n.text) + '</b>' + (n.sub ? '<small>' + esc(n.sub) + '</small>' : '') + '</div>'
-      + (n.run ? '<button type="button" class="vn-pr-next-b" data-act="next">' + esc(n.label) + '</button>' : '') + '</div>';
+    return '<div class="vn-pr-next' + (cls ? ' ' + cls : '') + (n.late ? ' late' : '') + '"><div class="vn-pr-next-t"><span>' + esc(n.head || (n.run ? 'Next step' : 'Where it stands')) + '</span><b>' + esc(n.text) + '</b>' + (n.sub ? '<small>' + esc(n.sub) + '</small>' : '') + '</div>'
+      + (n.run ? '<button type="button" class="vn-pr-next-b' + (n.quiet ? ' vn-pr-next-q' : '') + '" data-act="next">' + esc(n.label) + '</button>' : '') + '</div>';
   }
   const anyPress = () => safe(() => (STATE.prPitches || []).length + (STATE.prCoverage || []).length + (STATE.prEditors || []).length, 0) > 0;
   /* An empty workspace: what Press is for, in three steps. */
@@ -614,7 +614,30 @@
      type and day in the classic socLiveMatches), for the campaign in view. */
   const liveMatches = (pl) => { const ids = new Set(pl.planned.map(x => x.p.id)); return safe(() => socLiveMatches(), []).filter(m => ids.has(m.post.id)); };
   const liveOf = (id) => safe(() => socLiveMatches(), []).find(m => m.post.id === id) || null;
+  /* Build 819: a sure pairing (caption, type and day all fit) is marked
+     posted by itself, once each time the live feed is read; the panel says
+     so with Undo while that change is still the last one. A pairing found by
+     day alone still asks below. */
+  let autoAt = 0, autoDone = null;
+  function autoMark(){
+    const at = safe(() => (SOC_LIVE && !SOC_LIVE.error && SOC_LIVE.at) || 0, 0);
+    if (!at || at === autoAt || !has('socAutoMarkPosted')) return false;
+    autoAt = at;
+    const done = safe(() => socAutoMarkPosted(), []) || [];
+    if (!done.length) return false;
+    autoDone = { label: safe(() => window.socAutoMarkLabel, ''), list: done };
+    if (has('socRender')) setTimeout(() => safe(() => socRender()), 0);
+    return true;
+  }
+  function autoPanel(){
+    if (!autoDone || safe(() => mkSocialUndoAvailable(), '') !== autoDone.label) return null;
+    const l = autoDone.list, m = l[0];
+    return { head: 'Marked as posted', quiet: true, label: 'Undo', run: () => socUndo(),
+      text: l.length === 1 ? postName(m.post) + ' is live on Instagram' : plural(l.length, 'planned post') + ' are live on Instagram',
+      sub: (l.length === 1 ? 'Posted ' + socDay(socLocalDay(m.live.at)) + '. ' : '') + 'Photos and captions are kept, and the grid shows ' + (l.length === 1 ? 'it' : 'each') + ' once.' };
+  }
   function nextPost(pl){
+    const auto = autoPanel(); if (auto) return auto;
     const went = liveMatches(pl);
     if (went.length === 1) { const m = went[0];
       return { text: postName(m.post) + ' is live on Instagram', sub: 'Posted ' + socDay(socLocalDay(m.live.at)) + '. Mark it posted so it shows once.', label: 'Mark posted', run: () => socMarkPostedMany(went) }; }
@@ -908,18 +931,29 @@
   };
   const KIND_WORD = { reel: 'Reel', video: 'Video', carousel: 'Carousel', single: 'Photo' };
   const igLink = (u) => /^https:\/\/(www\.)?instagram\.com\//.test(String(u || '')) ? String(u) : '';
+  // Build 819: a live post that came from a plan opens that plan (photos,
+  // captions, Open on Instagram) instead of jumping straight to Instagram.
+  const planOfLive = (id) => safe(() => (STATE.mkPosts || []).find(p => p && p.status === 'published' && String(p.igMediaId || '') === String(id)), null);
   function liveTile(m, first){
     const when = String(m.at || '').slice(0, 10);
+    const plan = m.id ? planOfLive(m.id) : null;
     const label = [KIND_WORD[m.kind] || 'Post', when ? socShort(when) : '', String(m.caption || '').replace(/\s+/g, ' ').slice(0, 90)].filter(Boolean).join(' · ');
     const href = igLink(m.permalink);
     const tag = href ? 'a' : 'span';
     return '<' + tag + ' class="vn-mk-lt' + (first ? ' vn-mk-lt0' : '') + '"' + (href ? ' href="' + esc(href) + '" target="_blank" rel="noopener noreferrer"' : '')
+      + (plan ? ' data-vn-plan="' + esc(plan.id) + '"' : '')
       + ' title="' + esc(label) + '" aria-label="' + esc(label) + '">'
       + (m.mediaUrl ? '<img src="' + esc(m.mediaUrl) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' : '<span class="vn-mk-lt-t">' + esc(String(m.caption || 'Posted').slice(0, 48)) + '</span>')
       + (IG_ICON[m.kind] ? '<span class="vn-mk-lt-i">' + IG_ICON[m.kind] + '</span>' : '')
       + (first ? '<span class="vn-mk-lt-p">Posted</span>' : '')
       + '</' + tag + '>';
   }
+  document.addEventListener('click', ev => {
+    if (!document.documentElement.classList.contains('vn-on')) return;
+    const t = ev.target.closest && ev.target.closest('.vn-mk-lt[data-vn-plan]');
+    if (!t || !has('socOpenPost') || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+    ev.preventDefault(); socOpenPost(t.getAttribute('data-vn-plan'));
+  });
   const dropAll = (list) => list.forEach(n => n.parentNode && n.parentNode.removeChild(n));
   function socGrid(sc){
     const g = $('#soc-grid', sc); if (!g) return;
@@ -937,7 +971,7 @@
     if (Array.isArray(live)) {
       const shown = live.filter(m => m && m.onGrid !== false && !(m.kind === 'reel' && m.sharedToFeed === false));
       const hid = live.length - shown.length;
-      const sig = shown.map(m => m.id + '|' + String(m.mediaUrl || '').length + '|' + m.kind).join(',');
+      const sig = shown.map(m => m.id + '|' + String(m.mediaUrl || '').length + '|' + m.kind + '|' + ((planOfLive(m.id) || {}).id || '')).join(',');
       const mine = $$(':scope > .vn-mk-lt', g);
       if (g.__vnLiveSig !== sig || mine.length !== shown.length) {
         dropAll(mine);
@@ -1087,9 +1121,11 @@
       }
     }
     if (s !== 'social') return;
+    autoMark();
     const pl = socPane(sc, v);
     if (pl && v === 'feed') socTiles(sc, pl);
     if (v === 'feed') { socGrid(sc); socBarWords(sc); }
+    setCls(sc, 'vn-mk-autoundo', v === 'feed' && !!autoPanel());   // Build 819: Undo said once, in the panel
     if (pl && v === 'calendar') socAgenda(sc, pl);
     socWords(sc, v);
     socSheets();
