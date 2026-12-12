@@ -4761,7 +4761,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '850';   // Build 849 (Boards and Brainstorm split) merged after 850 went live
+  const BUILD = '851';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -73960,6 +73960,9 @@ window.veniaModulesRender = async function(){
     }).filter(Boolean);
     if (!added.length) return;
     // Unshift in reverse so the first block typed ends up on top of the inbox.
+    // Build 851: what you jot down lands in Inbox to sort (a goal you typed
+    // with its tasks is already sorted). Only new items get the flag.
+    added.forEach(function(it){ if (!isGroup(it)) it.inbox = true; });
     added.slice().reverse().forEach(function(it){ items().unshift(it); });
     save();
     TAB = 'inbox';
@@ -73993,6 +73996,7 @@ window.veniaModulesRender = async function(){
       var body = title && text ? (title + '\n' + text) : (text || title);
       if (!body) return null;
       it = { id: uid(), t: body, d: new Date().toISOString(), done: false };
+      if (kind === 'note') it.inbox = true;   // Build 851: a note waits in Inbox; a task is already sorted
     }
     if (due) it.due = due;
     if (spec.img) it.img = spec.img;   // a photo can ride along (agent snap→note)
@@ -74246,6 +74250,30 @@ window.veniaModulesRender = async function(){
     });
     save(); render();
     try { showToast(on ? 'Shared with the team' : 'Only you can see it now', 'success'); } catch (e) {}
+  };
+  // Build 851: Inbox. An idea you jot down waits there (inbox: true) until
+  // you keep it as a task, add it to a goal or make it a goal.
+  window.dumpSetInbox = function(id, on){
+    var it = items().find(function(i){ return i && i.id === id; }); if (!it || isGroup(it)) return;
+    if (on) it.inbox = true; else delete it.inbox;
+    it.updatedAt = new Date().toISOString();
+    save(); render();
+    try { if (!on) showToast('Kept as a task', 'success'); } catch (e) {}
+  };
+  // Build 851: a loose task becomes one of a goal's tasks. Its words, date,
+  // photo, Enigma work and who it's for go with it; Undo puts it back.
+  window.dumpTaskToGoal = function(id, gid){
+    var idx = items().findIndex(function(i){ return i && i.id === id; }); if (idx < 0) return;
+    var it = items()[idx], g = items().find(function(x){ return x && x.id === gid && isGroup(x); });
+    if (!g || isGroup(it)) return;
+    var c = { id: it.id, t: it.t || '', done: !!it.done };
+    ['due', 'img', 'work', 'to', 'by'].forEach(function(k){ if (it[k] != null && it[k] !== '') c[k] = it[k]; });
+    items().splice(idx, 1);
+    g.children.push(c);
+    if (!c.done) { g.done = false; g.doneAt = null; }
+    g.updatedAt = new Date().toISOString();
+    save(); render();
+    pushUndo({ kind: 'moved', item: it, index: idx, gid: gid, label: 'Added to “' + String(g.t || 'the goal').slice(0, 30) + '”' });
   };
   // Build 849: a goal can link to a board ({ id, title }); the board shows
   // which goal it is for. Nothing is copied either way. null unlinks.
@@ -74574,6 +74602,13 @@ window.veniaModulesRender = async function(){
     var b = document.getElementById('dump-undo'); if (b) b.remove();
     if (!u) return;
     if (u.kind === 'item'){ items().splice(Math.min(u.index, items().length), 0, u.item); }
+    else if (u.kind === 'moved'){
+      // Build 851: a task added to a goal goes back to where it was.
+      var mg = items().find(function(x){ return x.id === u.gid && isGroup(x); });
+      if (mg) mg.children = mg.children.filter(function(c){ return c.id !== u.item.id; });
+      if (mg) { mg.updatedAt = new Date().toISOString(); syncGroupDone(mg); }
+      items().splice(Math.min(u.index, items().length), 0, u.item);
+    }
     else if (u.kind === 'step'){
       var g = items().find(function(x){ return x.id === u.gid && isGroup(x); });
       if (g) g.children.splice(Math.min(u.index, g.children.length), 0, u.step);

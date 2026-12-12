@@ -1,4 +1,12 @@
 /* VENIA OS, next design (Build 782): Brainstorm, refined.
+   Build 851 ("Brainstorm, rethought"): Brainstorm tracks what you're
+   working toward; Today runs the day. Three kinds of thing: an idea (in
+   Inbox until sorted), a task and a goal. A home list (Next up, Inbox,
+   Goals, This week, then Other tasks, Later and Done) replaces the classic
+   list on screen; a goal opens as one sheet (one pane on a wide screen)
+   with its next task and one Mark done. Plan and Canvas leave Brainstorm:
+   Plan my day starts on Today, a goal links to a board. The classic list
+   stays in the page for typing, adding tasks and reordering.
    Brainstorm is the classic #dump-sheet (dumpOpen); spaces.css gives it the
    frame's title, segmented control and column. This file adds, only under
    html.vn-on and only to that sheet:
@@ -55,15 +63,17 @@
     const td = todayStr();
     const snoozed = (i) => !!(i.snooze && !i.done && i.snooze > td);
     const open = all.filter(i => !i.done && !snoozed(i));
-    const goals = open.filter(isGroup), tasks = open.filter(i => !isGroup(i));
+    // Build 851: an idea waiting in Inbox is not a task yet.
+    const goals = open.filter(isGroup), inbox = open.filter(i => !isGroup(i) && i.inbox), tasks = open.filter(i => !isGroup(i) && !i.inbox);
     let fromToday = 0;
     try { fromToday = (STATE.todayTasks || []).filter(t => t && !t.done && !t.deleted && String(t.text || '').trim()).length; } catch(e){}
     let sd = 0, st = 0;
     goals.forEach(g => { st += g.children.length; sd += g.children.filter(c => c && c.done).length; });
     const dated = open.filter(i => daysUntil(i.due) != null);
     return {
-      all, open, goals, tasks, fromToday,
+      all, open, goals, tasks, inbox, fromToday,
       later: all.filter(snoozed).length, done: all.filter(i => i.done).length,
+      laterList: all.filter(snoozed), doneList: all.filter(i => i.done),
       late: dated.filter(i => daysUntil(i.due) < 0).length,
       week: dated.filter(i => { const d = daysUntil(i.due); return d >= 0 && d <= 7; }).length,
       stepsDone: sd, steps: st
@@ -86,7 +96,7 @@
           text: i.t || 'A task', sub: 'Task · ' + dueWords(i.due), label: 'Mark done' });
       }
     };
-    D.open.filter(i => daysUntil(i.due) != null).sort((a, b) => daysUntil(a.due) - daysUntil(b.due)).forEach(add);
+    D.open.filter(i => !i.inbox && daysUntil(i.due) != null).sort((a, b) => daysUntil(a.due) - daysUntil(b.due)).forEach(add);
     D.goals.filter(g => daysUntil(g.due) == null).forEach(add);
     return out;
   }
@@ -132,11 +142,11 @@
   const TEAM_EMPTY = '<div class="vn-bs-next"><div class="vn-bs-next-t"><span>Team</span><b>Nothing is shared with the team yet</b>'
     + '<small>Open a goal or a task and choose Share with the team in its … menu. Everything else stays yours.</small></div></div>';
   const START = '<div class="vn-bs-start"><b>Start with what’s on your mind</b>'
-    + '<p>Brainstorm keeps your ideas, the goals you set for the season and the tasks that get you there.</p>'
+    + '<p>Brainstorm keeps what you’re working toward: your goals, the tasks that get you there, and the ideas you haven’t sorted yet.</p>'
     + '<ol class="vn-bs-first">'
-    + '<li><b>Jot down an idea</b><span>One line is a task. A heading with a few lines that start with a dash becomes a goal with steps.</span></li>'
-    + '<li><b>Set a goal</b><span>Give it a date and tick off its steps as you go. Its next step shows on Today.</span></li>'
-    + '<li><b>Plan your day</b><span>Enigma turns your goals and tasks into a plan for today or the week.</span></li>'
+    + '<li><b>Jot down an idea</b><span>It waits in Inbox until you keep it as a task, add it to a goal or make it a goal.</span></li>'
+    + '<li><b>Set a goal</b><span>Give it a date and the tasks that get you there.</span></li>'
+    + '<li><b>Tick it off</b><span>Each goal shows its next task, here and on Today.</span></li>'
     + '</ol><div class="vn-bs-start-b">'
     + '<button type="button" class="vn-pri" data-act="add">Add an idea</button>'
     + '</div></div>';
@@ -149,30 +159,28 @@
     if (a === 'goal') { call('dumpNewGoal'); return; }
     if (a === 'step') {
       const s = nextList(data())[stepI]; if (!s) return;
-      if (s.goal) goalSheet(s.id); else call('dumpToggle', s.id);
+      if (s.goal) openGoal(s.id); else call('dumpToggle', s.id);
     }
   }
 
   /* ── the title row: "+ Add idea" and "…" ──────────────────────────────── */
+  /* Build 851: Plan and Canvas leave Brainstorm (Plan my day is on Today;
+     a goal links to a board instead). The menu keeps adding, the home
+     list's own sections and the settings. */
   function menuItems(){
     const D = data(), items = [];
-    const plan = (v) => () => { call('dumpPlanView', v); call('dumpTab', 'plan'); };
     items.push({ head: 'Add' });
-    items.push({ label: 'An idea or a task', run: () => call('dumpComposeOpen') });
-    items.push({ label: 'A goal with steps', run: () => { call('dumpTab', 'inbox'); call('dumpNewGoal'); } });
-    items.push({ head: 'Plan' });
-    items.push({ label: 'Plan my day', run: plan('today') });
-    items.push({ label: 'Plan my week', run: plan('week') });
-    items.push({ label: 'Priorities from Enigma', run: plan('priorities') });
-    items.push({ head: 'See' });
-    if (fn('dumpBoardsHere') && window.dumpBoardsHere()) items.push({ label: 'Goals as a board', run: () => call('dumpMapsInBoards') });
-    else items.push({ label: 'Canvas', run: () => call('dumpTab', 'map') });
-    if (D.later) items.push({ label: 'Later (' + D.later + ')', run: () => { call('dumpTab', 'inbox'); call('dumpLaterToggle'); } });
-    if (D.done) items.push({ label: 'Done (' + D.done + ')', run: () => { call('dumpTab', 'inbox'); call('dumpDoneToggle'); } });
-    if (D.goals.length > 1) items.push({ label: reorderOn() ? 'Done reordering' : 'Reorder goals', run: () => { const sh = sheet(); if (sh) sh.classList.toggle('vn-bs-reorder'); } });
+    items.push({ label: 'An idea', run: () => call('dumpComposeOpen') });
+    items.push({ label: 'A goal', run: () => { call('dumpTab', 'inbox'); call('dumpNewGoal'); } });
+    const see = [];
+    if (D.inbox.length) see.push({ label: 'Inbox (' + D.inbox.length + ')', run: inboxSheet });
+    if (D.later) see.push({ label: 'Later (' + D.later + ')', run: () => { homeOpen.later = true; lastHome = ''; paint(); } });
+    if (D.done) see.push({ label: 'Done (' + D.done + ')', run: () => { homeOpen.done = true; lastHome = ''; paint(); } });
+    if (D.goals.length > 1) see.push({ label: reorderOn() ? 'Done reordering' : 'Reorder goals', run: () => { const sh = sheet(); if (sh) sh.classList.toggle('vn-bs-reorder'); paint(); } });
+    if (see.length) { items.push({ head: 'See' }); see.forEach(x => items.push(x)); }
     items.push('-');
     items.push({ label: 'Brainstorm settings', run: () => call('dumpSettingsOpen') });
-    items.push({ label: 'Draft with Enigma', run: () => VN.askEnigma('') });
+    items.push({ label: 'Ask Enigma', run: () => VN.askEnigma('') });
     items.push({ label: 'Back to the classic design', run: VN.classic });
     return items;
   }
@@ -183,7 +191,7 @@
     if (!gear.classList.contains('vn-bs-off')) gear.classList.add('vn-bs-off');
     if (!$(':scope > .vn-bs-add', box)) {
       const add = document.createElement('button'); add.type = 'button'; add.className = 'vn-pri vn-bs-add';
-      add.innerHTML = '<span aria-hidden="true">+</span> Add<span class="vn-bs-add-w"> idea</span>';
+      add.innerHTML = '<span aria-hidden="true">+</span> Add';
       add.setAttribute('aria-label', 'Add an idea');
       add.addEventListener('click', ev => { ev.stopPropagation(); call('dumpComposeOpen'); });
       box.insertBefore(add, box.firstChild);
@@ -198,12 +206,12 @@
 
   /* ── plain words on the classic rows (leaf text only, only when it differs) ── */
   const WORDS = [
-    ['＋ step', 'Add step'], ['✦ Update', 'Update with Enigma'], ['⇱ Nest', 'Move into a goal'],
+    ['＋ step', 'Add task'], ['✦ Update', 'Update with Enigma'], ['⇱ Nest', 'Move into a goal'],
     ['📷 Photo', 'Add photo'], ['📷 Remove photo', 'Remove photo'], ['⧉ Duplicate', 'Duplicate'],
     ['▦ In Boards →', 'Open in Boards'], ['◍ Mind map →', 'Mind map'], ['＋ New goal', '+ New goal'],
     ['✦ Goal', 'Make it a goal'], ['↦ Tomorrow', 'Later: tomorrow'], ['↦ Next week', 'Later: next week'], ['✕ Delete', 'Delete'],
     ['↺ Now', 'Bring back'], ['▦ Maps in Boards', 'Goals as a board'], ['▦ Canvas', 'Canvas'], ['◔ Plan my day', 'Plan my day'],
-    ['Also on Today', 'Also shown on Today'], ['No steps yet — expand to add', 'No steps yet. Open it to add one.'],
+    ['Also on Today', 'Also shown on Today'], ['No steps yet — expand to add', 'No tasks yet. Open it to add one.'],
     ['Nothing loose — capture above.', 'No loose tasks. Add one above.'],
     ['✦ Re-organize with Enigma', 'Sort again with Enigma'], ['✦ Organize with Enigma', 'Sort with Enigma'],
     ['Capture a note — Enigma turns it into a plan', 'Jot down ideas, set goals and plan your week'],
@@ -231,7 +239,7 @@
     // The writing space: plain words in its hint (attribute only).
     const inp = $('#dump-input', s);
     if (inp && !$('#dump-scroll', s)) {
-      const ph = 'Write an idea, a task or a plan.\n\nOne line becomes a task. A heading with lines that start with a dash becomes a goal with steps.\nAdd saves it as written. Adjust lets Enigma update what you already have.';
+      const ph = 'Write an idea, or a few.\n\nEach idea waits in Inbox to be sorted. A heading with lines that start with a dash becomes a goal with its tasks.\nAdd saves it as written. Adjust lets Enigma update what you already have.';
       if (inp.getAttribute('placeholder') !== ph) inp.setAttribute('placeholder', ph);
     }
     // Plan: Today · Week · Priorities is one segmented control.
@@ -316,7 +324,7 @@
     if (me() && list.indexOf(me()) < 0) list.unshift(me());
     const rows = list.map(e => '<button type="button" class="vn-row vn-bs-who' + (t.to === e ? ' on' : '') + '" data-to="' + esc(e) + '"><span>' + esc(e === me() ? 'You' : nameOf(e)) + '</span><small>' + esc(e) + '</small></button>').join('')
       + '<button type="button" class="vn-row vn-bs-who' + (!t.to ? ' on' : '') + '" data-to=""><span>Nobody yet</span></button>';
-    const body = VN.sheet(cid ? 'Who is this step for?' : 'Who is this for?',
+    const body = VN.sheet(cid ? 'Who is this task for?' : 'Who is this for?',
       '<p class="vn-bs-p">“' + esc(String(t.t || '').slice(0, 80)) + '”</p><div class="vn-list">' + rows + '</div>'
       + (people ? '' : '<p class="vn-bs-p">Loading the team…</p>'));
     body.addEventListener('click', ev => {
@@ -388,7 +396,7 @@
           const b = ev.target.closest('[data-scope]'); if (!b) return;
           scope = b.getAttribute('data-scope') === 'team' ? 'team' : 'mine';
           try { localStorage.setItem('venia-bs-scope', scope); } catch(e){}
-          lastTop = ''; paint();
+          lastTop = ''; lastHome = ''; paint();
         });
         sc.insertBefore(bar, sc.firstChild);
       }
@@ -441,12 +449,12 @@
     const sw = btn.closest('.dump-swipe'); if (!sw) return;
     const gid = sw.getAttribute('data-gid'), id = sw.getAttribute('data-id');
     const g = goalOf(gid), st = g && (g.children || []).find(c => c && c.id === id);
-    const items = [{ label: 'Edit step', run: () => call('dumpChildStartEdit', gid, id) }];
+    const items = [{ label: 'Edit task', run: () => call('dumpChildStartEdit', gid, id) }];
     if (st && !st.done && !st.work) items.push({ label: 'Have Enigma do it', run: () => call('dumpDelegate', 'step', id, gid) });
-    if (g && (g.children || []).length > 1) items.push({ label: 'Nest under another step', run: () => call('dumpChildNestPick', gid, id) });
-    if (g && g.team && st) items.push({ label: st.to ? 'For ' + nameOf(st.to) + ': change' : 'Who is this step for?', run: () => assignSheet(gid, id) });
+    if (g && (g.children || []).length > 1) items.push({ label: 'Indent under another task', run: () => call('dumpChildNestPick', gid, id) });
+    if (g && g.team && st) items.push({ label: st.to ? 'For ' + nameOf(st.to) + ': change' : 'Who is this task for?', run: () => assignSheet(gid, id) });
     items.push('-');
-    items.push({ label: 'Delete step', danger: true, run: () => call('dumpDeleteChild', gid, id) });
+    items.push({ label: 'Delete task', danger: true, run: () => call('dumpDeleteChild', gid, id) });
     VN.menu(btn, items);
   }
   function askDeleteGoal(id){
@@ -503,15 +511,24 @@
      the goal in place, the classic way, for typing, reordering and nesting.
      Each tool is the classic handler, run only on a tap. */
   const reorderOn = () => { const sh = sheet(); return !!(sh && sh.classList.contains('vn-bs-reorder')); };
+  const shortDate = (s) => { try { return new Date(s + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); } catch(e){ return s; } };
   function goalWords(g){
     const kids = (g.children || []).filter(Boolean), dn = kids.filter(c => c.done).length;
-    return [kids.length ? dn + ' of ' + kids.length + ' done' : 'No steps yet', g.done ? 'finished' : dueWords(g.due)].filter(Boolean).join(' · ');
+    return [kids.length ? dn + ' of ' + kids.length + ' done' : 'No tasks yet', g.done ? 'finished' : dueWords(g.due)].filter(Boolean).join(' · ');
   }
+  /* Build 851: typing, adding and reordering happen in the classic list,
+     which the home list steps aside for. "Edit tasks" keeps it until you
+     tap Done; an edit opened from a sheet returns home when it ends. */
+  let inPlace = false, untilEdit = false, sawEdit = false, untilAt = 0;
+  // If no editor shows up (nothing to type), go back home after a moment.
+  function startUntil(){ untilEdit = true; sawEdit = false; untilAt = Date.now(); setTimeout(() => { try { paint(); } catch(e){} }, 1700); }
   function openInPlace(id, then){
     const g = goalOf(id); if (!g) return;
     try { VN.closeSheet(); } catch(e){}
+    if (then) startUntil(); else inPlace = true;
     const closed = g.collapsed === undefined ? true : !!g.collapsed;
     if (closed) { window.__dumpSquelch = 0; call('dumpGroupCollapse', id); }
+    paint();
     setTimeout(() => {
       if (then) then();
       const el = document.querySelector('#dump-sheet .dump-row[data-id="' + id + '"]');
@@ -520,19 +537,17 @@
   }
   function goalMenuItems(id){
     const g = goalOf(id); if (!g) return [];
-    const n = (g.children || []).length, close = () => { try { VN.closeSheet(); } catch(e){} };
+    const close = () => { try { VN.closeSheet(); } catch(e){} };
     const items = [
-      { label: 'Add a step', run: () => openInPlace(id, () => call('dumpAddChild', id)) },
-      { label: 'Edit steps', run: () => openInPlace(id) },
-      { label: 'Rename', run: () => { close(); call('dumpStartEdit', id); } },
+      { label: 'Add a task', run: () => openInPlace(id, () => call('dumpAddChild', id)) },
+      { label: 'Edit or reorder tasks', run: () => openInPlace(id) },
+      { label: 'Rename', run: () => openInPlace(id, () => call('dumpStartEdit', id)) },
+      { label: 'Set the date', run: () => { close(); dateSheet(id); } },
       { label: 'Update with Enigma', run: () => { close(); call('dumpInfoModal', id); } },
-      { label: 'Move into a goal', run: () => { close(); call('dumpNestPick', id); } },
       { label: g.img ? 'Remove photo' : 'Add photo', run: () => { close(); call(g.img ? 'dumpClearPhoto' : 'dumpAttachPhoto', id); } },
       { label: 'Duplicate', run: () => { close(); call('dumpDuplicateGoal', id); } }
     ];
-    if (n >= 2) items.push(fn('dumpBoardsHere') && window.dumpBoardsHere()
-      ? { label: 'Open in Boards', run: () => { close(); call('dumpMapsInBoards'); } }
-      : { label: 'Mind map', run: () => { close(); call('dumpTab', 'map'); } });
+    if (!g.done) items.push({ label: 'Later: next week', run: () => { close(); call('dumpSnooze', id, '1w'); } });
     items.push('-');
     shareItems(id).forEach(x => items.push(x));
     boardItems(id).forEach(x => items.push(x));
@@ -541,55 +556,87 @@
     items.push({ label: 'Delete goal', danger: true, run: () => { close(); askDeleteGoal(id); } });
     return items;
   }
-  function goalBody(id){
+  /* A date for a goal: a plain date field (dumpDueSet, the classic setter). */
+  function dateSheet(id){
+    const g = goalOf(id); if (!g) return;
+    const body = VN.sheet('Date for this goal', '<p class="vn-bs-p">“' + esc(String(g.t || '').slice(0, 80)) + '”</p>'
+      + '<input type="date" class="vn-bs-date" value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(String(g.due || '')) ? g.due : '') + '" aria-label="Date">', {
+      action: { label: 'Save', run: () => { const v = (body.querySelector('.vn-bs-date') || {}).value || ''; VN.closeSheet(); call('dumpDueSet', id, v); } },
+      more: g.due ? [{ label: 'Clear the date', run: () => { VN.closeSheet(); call('dumpDueSet', id, ''); } }] : null
+    });
+  }
+  /* ── Build 851: one goal, the same on a phone sheet and the desktop pane.
+     Its date, whose it is and how far along; the next task with one black
+     "Mark done"; every task flat (open first, done after), each with its
+     own "…"; and what it links to. Each tap is the classic handler. */
+  function goalHtml(id, pane){
     const g = goalOf(id); if (!g) return '<p class="vn-bs-p">This goal is gone.</p>';
     const kids = (g.children || []).filter(Boolean);
-    const has = new Set(kids.map(c => c.id));
-    const top = kids.filter(c => !c.parentId || !has.has(c.parentId));
-    const under = pid => kids.filter(c => c.parentId === pid);
-    const first = list => list.filter(c => !c.done).concat(list.filter(c => c.done));
-    const row = (c, d) => '<button type="button" class="vn-row vn-bs-gstep' + (c.done ? ' done' : '') + '" data-c="' + esc(c.id) + '" style="padding-left:' + (14 + d * 22) + 'px" aria-pressed="' + !!c.done + '">'
-      + '<span class="vn-bs-tick" aria-hidden="true">' + (c.done ? '✓' : '') + '</span><span class="vn-bs-gt">' + esc(c.t || 'Untitled step') + '</span>'
-      + (g.team && c.to ? '<span class="vn-bs-chip">For ' + esc(nameOf(c.to)) + '</span>' : '') + '</button>';
-    const rows = [];
-    first(top).forEach(c => { rows.push(row(c, 0)); first(under(c.id)).forEach(k => { rows.push(row(k, 1)); first(under(k.id)).forEach(k2 => rows.push(row(k2, 2))); }); });
-    const late = daysUntil(g.due) != null && daysUntil(g.due) < 0 && !g.done;
-    return '<p class="vn-bs-gsub' + (late ? ' late' : '') + '">' + esc(goalWords(g) + (g.team ? ' · shared with the team' + (g.to ? ', for ' + nameOf(g.to) : '') : '')) + '</p>'
-      + (g.board && boardsOn() ? '<button type="button" class="vn-row vn-bs-gboard" data-ga="board"><span>Board</span><span class="vn-bs-gt">' + esc(g.board.title || 'Board') + ' ›</span></button>' : '')
-      + (rows.length ? '<div class="vn-list vn-bs-gsteps">' + rows.join('') + '</div>' : '<p class="vn-bs-p">No steps yet.</p>')
-      + '<button type="button" class="vn-btn vn-bs-gadd" data-ga="add">+ Add a step</button>';
+    const open = kids.filter(c => !c.done), dn = kids.length - open.length;
+    const du = daysUntil(g.due), late = du != null && du < 0 && !g.done;
+    const whose = g.team ? (g.to ? 'Team · for ' + nameOf(g.to) : 'Team') : 'Mine';
+    const when = g.done ? 'Finished' : g.due ? 'Due ' + shortDate(g.due) + (late ? ' · ' + dueWords(g.due) : '') : 'No date';
+    const pct = kids.length ? Math.round(dn / kids.length * 100) : 0;
+    let h = '';
+    if (pane) h += '<div class="vn-bs-phead"><h2 class="vn-bs-ptitle">' + esc(g.t || 'Goal') + '</h2>'
+      + '<button type="button" class="vn-dots" data-gdots="1" aria-label="Goal options" aria-haspopup="menu">…</button></div>';
+    h += '<p class="vn-bs-gsub' + (late ? ' late' : '') + '">' + esc([when, whose, kids.length ? dn + ' of ' + kids.length + ' done' : 'No tasks yet'].join(' · ')) + '</p>'
+      + '<i class="vn-bs-bar vn-bs-gbar' + (late ? ' late' : '') + '" aria-hidden="true"><i style="width:' + pct + '%"></i></i>';
+    const nx = open[0];
+    if (nx) h += '<div class="vn-bs-gnext"><div><span>Next</span><b>' + esc(nx.t || 'Untitled task') + '</b>'
+      + (g.team && nx.to ? '<small>For ' + esc(nameOf(nx.to)) + '</small>' : '') + '</div>'
+      + '<button type="button" class="vn-pri" data-ktick="' + esc(nx.id) + '">Mark done</button></div>';
+    else if (kids.length && !g.done) h += '<div class="vn-bs-gnext"><div><span>Every task is done</span><b>Finish the goal?</b></div><button type="button" class="vn-pri" data-gfinish="1">Mark goal done</button></div>';
+    else if (!kids.length) h += '<div class="vn-bs-gnext"><div><span>No tasks yet</span><b>What’s the first thing to do?</b></div><button type="button" class="vn-pri" data-gadd="1">Add a task</button></div>';
+    h += '<h3 class="vn-bs-h">Tasks</h3>';
+    const row = (c) => '<div class="vn-bs-krow' + (c.done ? ' done' : '') + '">'
+      + '<button type="button" class="vn-bs-tk' + (c.done ? ' on' : '') + '" data-ktick="' + esc(c.id) + '" aria-pressed="' + !!c.done + '" aria-label="' + (c.done ? 'Not done' : 'Mark done') + '"></button>'
+      + '<span class="vn-bs-kt">' + esc(c.t || 'Untitled task') + (g.team && c.to ? '<small>For ' + esc(nameOf(c.to)) + '</small>' : '') + (c.work ? '<small>Enigma has finished work on this</small>' : '') + '</span>'
+      + '<button type="button" class="vn-bs-kdots" data-kdots="' + esc(c.id) + '" aria-label="Task options" aria-haspopup="menu">…</button></div>';
+    h += kids.length ? '<div class="vn-bs-klist">' + open.concat(kids.filter(c => c.done)).map(row).join('') + '</div>' : '';
+    h += '<button type="button" class="vn-bs-kadd" data-gadd="1">+ Add a task</button>';
+    if (g.board && boardsOn()) h += '<h3 class="vn-bs-h">Linked</h3><div class="vn-list"><button type="button" class="vn-row vn-bs-link" data-gboard="1"><span>Boards</span><b>' + esc(g.board.title || 'Board') + '</b><i aria-hidden="true">›</i></button></div>';
+    return h;
+  }
+  function kMenu(btn, gid, cid){
+    const g = goalOf(gid), st = g && (g.children || []).find(c => c && c.id === cid); if (!st) return;
+    const close = () => { try { VN.closeSheet(); } catch(e){} };
+    const items = [{ label: 'Edit task', run: () => openInPlace(gid, () => call('dumpChildStartEdit', gid, cid)) }];
+    if (st.work) items.push({ label: 'See Enigma’s work', run: () => { close(); call('dumpWorkView', 'step', cid, gid); } });
+    else if (!st.done) items.push({ label: 'Have Enigma do it', run: () => { close(); call('dumpDelegate', 'step', cid, gid); } });
+    if (g.team) items.push({ label: st.to ? 'For ' + nameOf(st.to) + ': change' : 'Who is this task for?', run: () => assignSheet(gid, cid) });
+    items.push('-');
+    items.push({ label: 'Delete task', danger: true, run: () => { call('dumpDeleteChild', gid, cid); redrawGoal(gid); } });
+    VN.menu(btn, items);
+  }
+  /* Ticks change the row in place; the sheet or pane redraws from STATE. */
+  let goalOpenId = null;
+  function redrawGoal(id){
+    const b = document.querySelector('.vn-sheet-body.vn-bs-gbody');
+    if (b && goalOpenId === id) { if (goalOf(id)) b.innerHTML = goalHtml(id, false); else { try { VN.closeSheet(); } catch(e){} } }
+    lastHome = ''; paint();
+  }
+  function goalClick(ev, id){
+    const t = ev.target; if (!t || !t.closest) return false;
+    const k = t.closest('[data-ktick]');
+    if (k) { call('dumpToggleChild', id, k.getAttribute('data-ktick')); redrawGoal(id); return true; }
+    const kd = t.closest('[data-kdots]');
+    if (kd) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return true; } kMenu(kd, id, kd.getAttribute('data-kdots')); return true; }
+    if (t.closest('[data-gfinish]')) { call('dumpToggle', id); redrawGoal(id); return true; }
+    if (t.closest('[data-gadd]')) { openInPlace(id, () => call('dumpAddChild', id)); return true; }
+    const gd = t.closest('[data-gdots]');
+    if (gd) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return true; } VN.menu(gd, goalMenuItems(id)); return true; }
+    if (t.closest('[data-gboard]')) { const g = goalOf(id); if (g && g.board) { try { VN.closeSheet(); } catch(e){} try { call('dumpClose'); } catch(e){} call('veniaOpenBoards', g.board.id); } return true; }
+    return false;
   }
   // A board's "For goal" opens the goal here (the shell's boards:open-goal).
   window.vnBsOpenGoal = function(id){ if (on() && goalOf(id)) goalSheet(id); };
   function goalSheet(id){
     const g = goalOf(id); if (!g) return;
-    const body = VN.sheet(String(g.t || 'Goal'), goalBody(id));
-    const w = body.closest('.vn-sheet');
-    const act = w && w.querySelector('.vn-sheet-act');
-    if (act) {
-      const d = document.createElement('button'); d.type = 'button'; d.className = 'vn-dots vn-bs-gdots'; d.setAttribute('aria-label', 'Goal options'); d.setAttribute('aria-haspopup', 'menu'); d.textContent = '…';
-      d.addEventListener('click', ev => { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(d, goalMenuItems(id)); });
-      act.appendChild(d);
-    }
-    body.addEventListener('click', ev => {
-      const st = ev.target.closest('[data-c]');
-      // The row changes where it is: no redraw, no reorder while the sheet
-      // is open (done steps go to the bottom the next time it opens).
-      if (st) {
-        call('dumpToggleChild', id, st.dataset.c);
-        const g = goalOf(id); if (!g) return;
-        const c = (g.children || []).find(x => x && x.id === st.dataset.c);
-        const d = !!(c && c.done);
-        st.classList.toggle('done', d); st.setAttribute('aria-pressed', String(d));
-        const tk = st.querySelector('.vn-bs-tick'); if (tk) tk.textContent = d ? '✓' : '';
-        const sub = body.querySelector('.vn-bs-gsub');
-        if (sub) { sub.textContent = goalWords(g); sub.classList.toggle('late', daysUntil(g.due) != null && daysUntil(g.due) < 0 && !g.done); }
-        return;
-      }
-      const a = ev.target.closest('[data-ga]');
-      if (a && a.dataset.ga === 'add') openInPlace(id, () => call('dumpAddChild', id));
-      if (a && a.dataset.ga === 'board') { const g = goalOf(id); if (g && g.board) { try { VN.closeSheet(); } catch(e){} try { call('dumpClose'); } catch(e){} call('veniaOpenBoards', g.board.id); } }
-    });
+    goalOpenId = id;
+    const body = VN.sheet(String(g.t || 'Goal'), goalHtml(id, false), { more: goalMenuItems(id), onClose: () => { goalOpenId = null; } });
+    body.classList.add('vn-bs-gbody');
+    body.addEventListener('click', ev => { goalClick(ev, id); });
   }
   /* Rows: a closed goal is its name and count, then its next step and date;
      the separate bar, the chevron and the drag handle stay out of the way
@@ -637,18 +684,26 @@
      Each step is the classic handler (dumpToggle, dumpStartEdit,
      dumpDelegate, dumpWorkView, dumpExpandItem, dumpAttachPhoto,
      dumpClearPhoto, dumpSnooze, dumpDelete), run only on a tap. */
+  /* Build 851: an idea in Inbox opens the same sheet, with "Keep as a task"
+     as its one button; every task can be added to a goal. */
   function taskSheet(id){
     const it = goalOf(id); if (!it || isGroup(it)) return;
     const close = () => { try { VN.closeSheet(); } catch(e){} };
     const run = (n, ...a) => () => { close(); call(n, ...a); };
     const due = it.done ? '' : dueWords(it.due);
     let body = '<p class="vn-bs-tfull">' + esc(String(it.t || '')) + '</p>';
+    if (it.inbox && !it.done) body += '<p class="vn-bs-tsub">In Inbox. Keep it as a task, add it to a goal or make it a goal.</p>';
     if (due) body += '<p class="vn-bs-tsub' + (daysUntil(it.due) < 0 ? ' late' : '') + '">' + esc(due) + '</p>';
     if (it.work) body += '<p class="vn-bs-tsub">Enigma has finished work on this.</p>';
-    const more = [{ label: 'Edit', run: run('dumpStartEdit', id) }];
+    const more = [];
+    if (it.inbox && !it.done) more.push({ label: 'Mark done', run: run('dumpToggle', id) });
+    more.push({ label: 'Edit', run: () => { close(); startUntil(); paint(); call('dumpStartEdit', id); } });
+    if (!it.done) {
+      more.push({ label: 'Add to a goal', run: () => goalPick(id) });
+      more.push({ label: 'Make it a goal', run: run('dumpExpandItem', id) });
+    }
     if (it.work) more.push({ label: 'See Enigma’s work', run: run('dumpWorkView', 'task', id, '') });
     else if (!it.done) more.push({ label: 'Have Enigma do it', run: run('dumpDelegate', 'task', id, '') });
-    if (!it.done) more.push({ label: 'Make it a goal', run: run('dumpExpandItem', id) });
     more.push({ label: it.img ? 'Remove photo' : 'Add photo', run: run(it.img ? 'dumpClearPhoto' : 'dumpAttachPhoto', id) });
     shareItems(id).forEach(x => more.push(x));
     if (!it.done) {
@@ -659,8 +714,31 @@
     more.push('-');
     more.push({ label: 'Delete', danger: true, run: run('dumpDelete', id) });
     const title = String(it.t || 'Task').split('\n')[0];
-    VN.sheet(title.length > 40 ? title.slice(0, 38) + '…' : title, body, {
-      action: { label: it.done ? 'Bring back' : 'Mark done', run: run('dumpToggle', id) }, more });
+    const action = it.inbox && !it.done ? { label: 'Keep as a task', run: run('dumpSetInbox', id, false) }
+      : { label: it.done ? 'Bring back' : 'Mark done', run: run('dumpToggle', id) };
+    VN.sheet(title.length > 40 ? title.slice(0, 38) + '…' : title, body, { action, more });
+  }
+  /* Add a loose task (or an idea) to one of your open goals. */
+  function goalPick(id){
+    const it = goalOf(id); if (!it) return;
+    const goals = data().goals;
+    const rows = goals.map(g => '<button type="button" class="vn-row vn-bs-who" data-gid="' + esc(g.id) + '"><span>' + esc(g.t || 'Goal') + '</span><small>' + esc(goalWords(g)) + '</small></button>').join('');
+    const body = VN.sheet('Add to a goal', '<p class="vn-bs-p">“' + esc(String(it.t || '').split('\n')[0].slice(0, 80)) + '”</p>'
+      + (rows ? '<div class="vn-list">' + rows + '</div>' : '<p class="vn-bs-p">No open goals yet. Make one from the + Add button, or make this one a goal.</p>'));
+    body.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-gid]'); if (!b) return;
+      try { VN.closeSheet(); } catch(e){}
+      call('dumpTaskToGoal', id, b.getAttribute('data-gid'));
+    });
+  }
+  /* Inbox: the ideas waiting to be sorted. Tap one to sort it. */
+  function inboxSheet(){
+    const list = data().inbox;
+    if (!list.length) { try { VN.closeSheet(); } catch(e){} return; }
+    const rows = list.map(i => '<button type="button" class="vn-row vn-bs-who" data-iid="' + esc(i.id) + '"><span>' + esc(String(i.t || '').split('\n')[0].slice(0, 90)) + '</span>'
+      + (String(i.t || '').indexOf('\n') > 0 ? '<small>' + esc(String(i.t).split('\n').slice(1).join(' ').slice(0, 90)) + '</small>' : '') + '</button>').join('');
+    const body = VN.sheet('Inbox', '<p class="vn-bs-p">' + list.length + (list.length === 1 ? ' idea' : ' ideas') + ' to sort. Tap one to keep it as a task, add it to a goal or make it a goal.</p><div class="vn-list">' + rows + '</div>');
+    body.addEventListener('click', ev => { const b = ev.target.closest('[data-iid]'); if (b) taskSheet(b.getAttribute('data-iid')); });
   }
   document.addEventListener('click', ev => {
     if (!on() || reorderOn()) return;
@@ -780,10 +858,123 @@
   }
   function wrapTicks(){ steady('dumpToggle', 'task'); steady('dumpToggleChild', 'step'); }
 
+  /* ── Build 851: the home list ─────────────────────────────────────────────
+     One list, top to bottom: Next up; Inbox (only when ideas wait); Goals,
+     dated ones soonest first; This week (loose tasks due within seven days
+     or late); then one row each for tasks with no date, Later and Done.
+     On a wide screen the goal you tap opens on the right instead of in a
+     sheet. The classic list stays in the page, hidden, and comes back for
+     typing, adding tasks and reordering (Edit or reorder tasks, Done to
+     return). Reads only: every tap is a classic handler. */
+  let homeOpen = { nodate: false, later: false, done: false }, homeSel = null, lastHome = '', homeTop = 0, planOK = false, bouncing = false;
+  const wide = () => { const s = sheet(); return !!s && s.clientWidth >= 900; };
+  function openGoal(id){
+    if (wide() && $('.vn-bs-home', sheet() || document)) { homeSel = id; lastHome = ''; paint(); return; }
+    goalSheet(id);
+  }
+  const firstLine = (t) => String(t || '').split('\n')[0];
+  function goalRow(g){
+    const kids = (g.children || []).filter(Boolean), dn = kids.filter(c => c.done).length;
+    const du = daysUntil(g.due), late = du != null && du < 0;
+    const sub = [g.due ? (late ? dueWords(g.due) : 'due ' + shortDate(g.due)) : 'no date yet', kids.length ? dn + ' of ' + kids.length + ' done' : 'no tasks yet'].join(' · ');
+    const chips = [];
+    if (g.team) chips.push(g.to ? 'Team · for ' + nameOf(g.to) : 'Team');
+    if (g.board && boardsOn()) chips.push('Board');
+    return '<button type="button" class="vn-bs-grow' + (homeSel === g.id && wide() ? ' sel' : '') + '" data-goal="' + esc(g.id) + '">'
+      + '<b>' + esc(g.t || 'Goal') + '</b><small class="' + (late ? 'late' : '') + '">' + esc(sub) + '</small>'
+      + '<i class="vn-bs-bar' + (late ? ' late' : '') + '" aria-hidden="true"><i style="width:' + (kids.length ? Math.round(dn / kids.length * 100) : 0) + '%"></i></i>'
+      + (chips.length ? '<span class="vn-bs-chips">' + chips.map(c => '<span class="vn-bs-chip">' + esc(c) + '</span>').join('') + '</span>' : '') + '</button>';
+  }
+  function taskRow(i, opts){
+    opts = opts || {};
+    const du = daysUntil(i.due), late = du != null && du < 0 && !i.done;
+    const bits = [];
+    if (opts.wake) bits.push('until ' + shortDate(String(i.snooze).slice(0, 10)));
+    else if (!i.done && i.due) bits.push(dueWords(i.due));
+    if (i.team) bits.push(i.to ? 'for ' + nameOf(i.to) : 'team');
+    if (i.work) bits.push('Enigma’s work ready');
+    const tick = isGroup(i) || opts.wake ? '' : '<button type="button" class="vn-bs-tk' + (i.done ? ' on' : '') + '" data-tick="' + esc(i.id) + '" aria-pressed="' + !!i.done + '" aria-label="' + (i.done ? 'Not done' : 'Mark done') + '"></button>';
+    return '<div class="vn-bs-trow' + (i.done ? ' done' : '') + '">' + tick
+      + '<button type="button" class="vn-bs-tt" data-task="' + esc(i.id) + '"><span>' + esc(firstLine(i.t) || (isGroup(i) ? 'Goal' : 'Task')) + '</span>'
+      + (bits.length ? '<small class="' + (late ? 'late' : '') + '">' + esc((isGroup(i) ? 'Goal · ' : '') + bits.join(' · ')) + '</small>' : (isGroup(i) ? '<small>Goal</small>' : '')) + '</button>'
+      + (opts.wake ? '<button type="button" class="vn-bs-wake" data-wake="' + esc(i.id) + '">Bring back</button>' : '') + '</div>';
+  }
+  function moreRow(key, label, n){
+    return '<button type="button" class="vn-bs-more" data-more="' + key + '" aria-expanded="' + !!homeOpen[key] + '"><span>' + esc(label) + '</span><small>' + n + '</small><i aria-hidden="true">' + (homeOpen[key] ? '⌃' : '⌄') + '</i></button>';
+  }
+  function homeHtml(D){
+    if (scope === 'team' && !D.all.length) return TEAM_EMPTY;
+    if (!D.all.length && !D.fromToday) return START;
+    const byDue = (a, b) => { const x = daysUntil(a.due), y = daysUntil(b.due); return (x == null ? 1e6 : x) - (y == null ? 1e6 : y); };
+    const goals = D.goals.filter(g => daysUntil(g.due) != null).sort(byDue).concat(D.goals.filter(g => daysUntil(g.due) == null));
+    const week = D.tasks.filter(i => { const d = daysUntil(i.due); return d != null && d <= 7; }).sort(byDue);
+    const nodate = D.tasks.filter(i => { const d = daysUntil(i.due); return d == null || d > 7; });
+    const two = wide();
+    if (two && (!homeSel || !goals.some(g => g.id === homeSel))) {
+      const nx = nextList(D).find(x => x.goal);
+      homeSel = nx ? nx.id : (goals[0] ? goals[0].id : null);
+    }
+    let L = topHtml(D);
+    if (D.inbox.length) L += '<button type="button" class="vn-bs-inbox" data-inbox="1"><b>Inbox</b><span>' + D.inbox.length + (D.inbox.length === 1 ? ' idea' : ' ideas') + ' to sort</span><i aria-hidden="true">›</i></button>';
+    if (goals.length) L += '<h3 class="vn-bs-h">Goals</h3><div class="vn-bs-glist">' + goals.map(goalRow).join('') + '</div>';
+    if (week.length) L += '<h3 class="vn-bs-h">This week</h3><div class="vn-bs-tlist">' + week.map(i => taskRow(i)).join('') + '</div>';
+    const rest = [];
+    if (nodate.length) rest.push(moreRow('nodate', week.length ? 'Other tasks' : 'Tasks', nodate.length) + (homeOpen.nodate ? '<div class="vn-bs-tlist">' + nodate.map(i => taskRow(i)).join('') + '</div>' : ''));
+    if (D.laterList.length) rest.push(moreRow('later', 'Later', D.laterList.length) + (homeOpen.later ? '<div class="vn-bs-tlist">' + D.laterList.map(i => taskRow(i, { wake: true })).join('') + '</div>' : ''));
+    if (D.doneList.length) {
+      const dl = D.doneList.slice().sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || ''))).slice(0, 40);
+      rest.push(moreRow('done', 'Done', D.doneList.length) + (homeOpen.done ? '<div class="vn-bs-tlist">' + dl.map(i => taskRow(i)).join('') + '</div>' : ''));
+    }
+    if (rest.length) L += '<div class="vn-bs-rest">' + rest.join('') + '</div>';
+    if (!two) return L;
+    const R = homeSel ? '<div class="vn-bs-pane" data-pane="' + esc(homeSel) + '">' + goalHtml(homeSel, true) + '</div>'
+      : '<div class="vn-bs-pane vn-bs-pane-empty"><p class="vn-bs-p">Pick a goal to see its tasks here.</p></div>';
+    return '<div class="vn-bs-two"><div class="vn-bs-lcol">' + L + '</div>' + R + '</div>';
+  }
+  function onHomeClick(ev){
+    const t = ev.target; if (!t || !t.closest) return;
+    const pane = t.closest('.vn-bs-pane[data-pane]');
+    if (pane) { goalClick(ev, pane.getAttribute('data-pane')); return; }
+    if (t.closest('.vn-bs-next button[data-act], .vn-bs-start button[data-act]')) { onTopClick(ev); return; }
+    const gr = t.closest('[data-goal]'); if (gr) { openGoal(gr.getAttribute('data-goal')); return; }
+    const tk = t.closest('[data-tick]'); if (tk) { call('dumpToggle', tk.getAttribute('data-tick')); return; }
+    const wk = t.closest('[data-wake]'); if (wk) { call('dumpWake', wk.getAttribute('data-wake')); return; }
+    const tt = t.closest('[data-task]');
+    if (tt) { const it = goalOf(tt.getAttribute('data-task')); if (it) { if (isGroup(it)) openGoal(it.id); else taskSheet(it.id); } return; }
+    if (t.closest('[data-inbox]')) { inboxSheet(); return; }
+    const mo = t.closest('[data-more]');
+    if (mo) { const k = mo.getAttribute('data-more'); homeOpen[k] = !homeOpen[k]; lastHome = ''; paint(); }
+  }
+  function paintHome(s, sc, D){
+    let home = $(':scope > .vn-bs-home', sc);
+    if (!home) {
+      home = document.createElement('div'); home.className = 'vn-bs-home';
+      home.addEventListener('click', onHomeClick);
+      const bar = $(':scope > .vn-bs-scope', sc);
+      if (bar) bar.after(home); else sc.insertBefore(home, sc.firstChild);
+      lastHome = '';
+    }
+    if (!sc.__vnBsScroll) { sc.__vnBsScroll = 1; sc.addEventListener('scroll', () => { if (s.classList.contains('vn-bs-homeon')) homeTop = sc.scrollTop; }, { passive: true }); }
+    const h = homeHtml(D);
+    const fresh = h !== lastHome || !home.firstChild;
+    if (fresh) { home.innerHTML = h; lastHome = h; }
+    if (Math.abs(sc.scrollTop - homeTop) > 1) { sc.style.scrollBehavior = 'auto'; sc.scrollTop = homeTop; sc.style.scrollBehavior = ''; }
+  }
+  /* Plan my day now starts on Today (Build 851): it opens Brainstorm's day
+     planner, the one way into the Plan tab. Goals takes you back. */
+  window.vnBsPlanDay = function(){
+    planOK = true;
+    call('dumpOpen'); call('dumpPlanView', 'today'); call('dumpTab', 'plan');
+  };
+
   function paint(){
     const s = sheet();
     if (!s || !on() || s.hasAttribute('data-solo')) return;
     const t = tab();
+    // Canvas is gone and Plan opens only from Today: anything else lands on the home list.
+    if ((t === 'map' || (t === 'plan' && !planOK)) && !bouncing) { bouncing = true; try { call('dumpTab', 'inbox'); } finally { bouncing = false; } return; }
+    if (t === 'goals') planOK = false;
+    if (s.classList.contains('vn-bs-plan') !== (t === 'plan')) s.classList.toggle('vn-bs-plan', t === 'plan');
     if (s.dataset.vnBs !== t) s.dataset.vnBs = t;
     if (t === 'write') { paintWords(s); return; }
     paintHead(s);
@@ -791,7 +982,7 @@
     const sc = $('#dump-scroll', s); if (!sc) return;
     let top = $(':scope > .vn-bs-top', sc);
     if (t === 'plan') paintPlanHint(sc);
-    if (t !== 'goals') { if (top) top.remove(); return; }
+    if (t !== 'goals') { if (top) top.remove(); if (s.classList.contains('vn-bs-homeon')) s.classList.remove('vn-bs-homeon'); return; }
     paintTaskDates(s);
     paintGoalTools(s);
     paintGoalRows(s);
@@ -803,16 +994,27 @@
     const teamEmpty = scope === 'team' && !D.all.length;
     const empty = !teamEmpty && !D.all.length && !D.fromToday;
     if (s.classList.contains('vn-bs-empty') !== empty) s.classList.toggle('vn-bs-empty', empty);
-    const h = teamEmpty ? TEAM_EMPTY : empty ? START : topHtml(D);
-    if (!h) { if (top) top.remove(); return; }
-    if (!top) {
-      top = document.createElement('div'); top.className = 'vn-bs-top';
-      top.addEventListener('click', onTopClick);
-      const bar = $(':scope > .vn-bs-scope', sc);
-      if (bar) bar.after(top); else sc.insertBefore(top, sc.firstChild);
-      lastTop = '';
-    }
-    if (h !== lastTop || !top.firstChild) { top.innerHTML = h; lastTop = h; }
+    // Home list, or the classic list while you type, add tasks or reorder.
+    const editing = !!$('#dump-edit-input, #dump-child-edit, #dump-scroll .dump-row textarea', s);
+    if (untilEdit) { if (editing) sawEdit = true; else if (sawEdit || Date.now() - untilAt > 1500) { untilEdit = false; sawEdit = false; } }
+    const classic = inPlace || untilEdit || editing || reorderOn();
+    if (s.classList.contains('vn-bs-homeon') === classic) s.classList.toggle('vn-bs-homeon', !classic);
+    const cap = $$('div[onclick^="dumpComposeOpen"]', s).find(x => !x.closest('#dump-scroll'));
+    const capBox = cap && cap.parentElement && cap.parentElement.parentElement;
+    if (capBox && capBox !== s && capBox.classList.contains('vn-bs-off') === classic) capBox.classList.toggle('vn-bs-off', !classic);
+    let ipb = $(':scope > .vn-bs-inplace', sc);
+    if (classic && (inPlace || reorderOn())) {
+      if (!ipb) {
+        ipb = document.createElement('div'); ipb.className = 'vn-bs-inplace';
+        ipb.innerHTML = '<span>' + (reorderOn() ? 'Drag goals by their handles' : 'Type, add or reorder tasks here') + '</span><button type="button" class="vn-pri">Done</button>';
+        ipb.querySelector('button').addEventListener('click', () => { inPlace = false; const sh = sheet(); if (sh) sh.classList.remove('vn-bs-reorder'); paint(); });
+        sc.insertBefore(ipb, sc.firstChild);
+      }
+    } else if (ipb) ipb.remove();
+    if (!classic) { if (top) top.remove(); paintHome(s, sc, D); return; }
+    const home = $(':scope > .vn-bs-home', sc); if (home) home.remove();
+    lastHome = '';
+    if (top) top.remove();
   }
 
   /* One observer on the sheet's own children: the classic render() sets
