@@ -244,16 +244,34 @@
     if (!list.length) { toast('Add a photo first'); return; }
     const v = (typeof socVariant === 'function' ? socVariant(p) : null) || {};
     const caption = String(v.caption || '').trim();
+    // Build 814: each photo's own caption, when Multiple captions is on.
+    const pcs = capsOf(p);
+    const all = pcs.on && list.length > 1 ? list.map((a, k) => ({ a, k, t: String(pcs.map[a.id] || '').trim() })) : [];
+    const per = all.some(x => x.t) ? all : [];
     const files = [], missed = [];
     let done = false;
     const body = document.createElement('div'); body.className = 'vn-sp-rp';
     body.innerHTML = '<p class="vn-sp-rpst">Getting ' + plural(list.length, 'photo') + ' ready…</p>'
       + '<div class="vn-sp-rps">' + list.map((a, k) => '<div class="vn-sp-rpt"><img src="' + esc(pic(a)) + '" alt="" referrerpolicy="no-referrer"><span>' + (k + 1) + '</span></div>').join('') + '</div>'
       + '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>Caption</b>' + (caption ? '<button type="button" class="vn-sp-link" data-rp="copy">Copy</button>' : '') + '</div>'
-      + '<p class="vn-sp-rpct">' + (caption ? esc(caption) : 'No caption on this post yet.') + '</p></div>';
+      + '<p class="vn-sp-rpct">' + (caption ? esc(caption) : 'No caption on this post yet.') + '</p></div>'
+      + (per.length ? '<div class="vn-sp-rpc vn-sp-rpm"><div class="vn-sp-rpch"><b>Multiple captions</b></div>'
+          + '<p class="vn-sp-rpmh">In Instagram, turn on Multiple captions and paste each one under its photo.</p>'
+          + per.map(x => '<div class="vn-sp-rpmr"><div class="vn-sp-cth"><img src="' + esc(pic(x.a)) + '" alt="" referrerpolicy="no-referrer"><span class="vn-sp-n">' + (x.k + 1) + '</span></div>'
+              + '<p>' + (x.t ? esc(x.t) : '<span class="vn-sp-rpmno">No caption</span>') + '</p>'
+              + (x.t ? '<button type="button" class="vn-sp-link" data-rp="copy1" data-k="' + x.k + '">Copy</button>' : '') + '</div>').join('')
+          + '</div>' : '');
     const st = $('.vn-sp-rpst', body);
     const copy = () => { if (!caption) return Promise.resolve(false); try { return navigator.clipboard.writeText(caption).then(() => true, () => false); } catch(e){ return Promise.resolve(false); } };
-    body.addEventListener('click', ev => { if (ev.target.closest('[data-rp="copy"]')) copy().then(ok => toast(ok ? 'Caption copied' : 'Couldn’t copy. Select the caption and copy it.')); });
+    body.addEventListener('click', ev => {
+      if (ev.target.closest('[data-rp="copy"]')) copy().then(ok => toast(ok ? 'Caption copied' : 'Couldn’t copy. Select the caption and copy it.'));
+      const one = ev.target.closest('[data-rp="copy1"]');
+      if (one) {
+        const x = per[+one.dataset.k]; if (!x || !x.t) return;
+        let pr; try { pr = navigator.clipboard.writeText(x.t).then(() => true, () => false); } catch(e){ pr = Promise.resolve(false); }
+        pr.then(ok => { toast(ok ? 'Caption for photo ' + (x.k + 1) + ' copied' : 'Couldn’t copy. Select the caption and copy it.'); if (ok) { one.textContent = 'Copied'; one.classList.add('vn-sp-done'); } });
+      }
+    });
     const go = () => {
       if (!done || !files.length) { toast('Still getting the photos ready'); return; }
       // Both start inside the tap, which is what iPhone needs for each.
@@ -298,7 +316,8 @@
   /* ── preview: the post as it will swipe ─────────────────────────────── */
   function preview(id, start){
     const p = post(id); if (!p) return;
-    const shots = (p.assetIds || []).map(asset).filter(Boolean).map(pic).filter(Boolean);
+    const shown = (p.assetIds || []).map(asset).filter(a => a && pic(a));
+    const shots = shown.map(pic);
     if (!shots.length) { toast('Add a photo first'); return; }
     let at = Math.max(0, Math.min(shots.length - 1, start || 0));
     const w = document.createElement('div');
@@ -316,12 +335,16 @@
       + '</div>';
     const v = (typeof socVariant === 'function' ? socVariant(p) : null) || {};
     $('.vn-sp-pvcap', w).textContent = String(v.caption || '').slice(0, 400);
+    const pcs = capsOf(p);
     const track = $('.vn-sp-pvtrack', w);
     const show = (n, anim) => {
       at = Math.max(0, Math.min(shots.length - 1, n));
       track.style.transition = anim === false ? 'none' : '';
       track.style.transform = 'translateX(' + (-100 * at) + '%)';
       $('.vn-sp-pvn', w).textContent = shots.length > 1 ? (at + 1) + ' of ' + shots.length : '';
+      // Build 814: with Multiple captions on, each photo shows its own.
+      const own = pcs.on && shots.length > 1 ? String(pcs.map[(shown[at] || {}).id] || '').trim() : '';
+      $('.vn-sp-pvcap', w).textContent = (own || String(v.caption || '')).slice(0, 400);
       $$('.vn-sp-pvdots i', w).forEach((d, k) => d.classList.toggle('on', k === at));
       const l = $('.vn-sp-pvl', w), r = $('.vn-sp-pvr', w);
       if (l) l.hidden = at === 0; if (r) r.hidden = at === shots.length - 1;
@@ -417,6 +440,66 @@
   function dragCancel(){ dragClean(); drag = null; }
   document.addEventListener('touchmove', ev => { if (drag && (drag.armed || drag.on)) ev.preventDefault(); }, { passive: false });
 
+
+  /* ── Build 814: a caption for each photo ──────────────────────────────
+     Keeter, Dec 11: "What about multiple captions like this" (Instagram's
+     Multiple captions, one per photo in a carousel), then "Build it". The
+     switch and the captions sit under the post's caption and save with it.
+     Captions are kept by photo, so reordering keeps each with its photo, and
+     turning the switch off hides them without deleting them. */
+  function capsOf(p){
+    const v = (typeof socVariant === 'function' ? socVariant(p) : null) || {};
+    return { on: !!v.multiCaptions, map: Object.assign({}, v.photoCaptions || {}) };
+  }
+  function capsHTML(p, d){
+    const live = p.status === 'published';
+    const ids = (p.assetIds || []).filter(a => asset(a));
+    return '<label class="vn-sp-csw"><span><b>Multiple captions</b><small>A caption for each photo</small></span>'
+      + '<input type="checkbox" role="switch" data-cap="on"' + (d.on ? ' checked' : '') + (live ? ' disabled' : '') + '><i aria-hidden="true"></i></label>'
+      + (d.on ? '<div class="vn-sp-clist">' + ids.map((a, k) => '<div class="vn-sp-crow">'
+          + '<div class="vn-sp-cth"><img src="' + esc(pic(asset(a))) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vn-sp-n">' + (k + 1) + '</span></div>'
+          + '<textarea rows="2" data-cap-aid="' + esc(a) + '" placeholder="Caption for photo ' + (k + 1) + '"' + (live ? ' disabled' : '') + '>' + esc(d.map[a] || '') + '</textarea></div>').join('') + '</div>' : '');
+  }
+  function capsRead(box){
+    if (!box || !box.__d) return;
+    const sw = $('[data-cap="on"]', box); if (sw) box.__d.on = !!sw.checked;
+    $$('[data-cap-aid]', box).forEach(t => { box.__d.map[t.dataset.capAid] = t.value; });
+  }
+  function capsPaint(m, p){
+    const body = $('.modal-body', m); if (!body) return;
+    let box = $('.vn-sp-caps', body);
+    const ids = p ? (p.assetIds || []).filter(a => asset(a)) : [];
+    const cap = $('#soc-p-cap', body), field = cap && cap.parentElement;
+    if (!p || ids.length < 2 || !field) { if (box) box.remove(); return; }
+    if (!box || box.dataset.id !== p.id) {
+      if (box) box.remove();
+      box = document.createElement('div'); box.className = 'vn-sp-caps'; box.dataset.id = p.id;
+      box.__d = capsOf(p);
+      box.addEventListener('input', () => capsRead(box));
+      box.addEventListener('change', ev => {
+        if (!ev.target.matches('[data-cap="on"]')) return;
+        capsRead(box); box.__sig = ''; capsPaint(m, post(box.dataset.id));
+        if (box.__d.on) { const t = $('[data-cap-aid]', box); if (t && !touchy()) t.focus(); }
+      });
+    }
+    if (field.nextElementSibling !== box) field.insertAdjacentElement('afterend', box);
+    const sig = JSON.stringify([ids, box.__d.on, p.status, ratio()]);
+    if (box.__sig === sig) return;
+    capsRead(box);
+    box.__sig = sig; box.innerHTML = capsHTML(p, box.__d);
+  }
+  // Read by the classic Save, so the captions save with the rest of the post.
+  window.socSaveExtra = function(id){
+    if (!on()) return {};
+    const box = document.querySelector('#soc-post-modal .vn-sp-caps');
+    if (!box || box.dataset.id !== id || !box.__d) return {};
+    capsRead(box);
+    const p = post(id); if (!p) return {};
+    const map = capsOf(p).map;                      // photos no longer in the post keep theirs
+    Object.keys(box.__d.map).forEach(a => { const t = String(box.__d.map[a] || '').trim(); if (t) map[a] = t.slice(0, 2200); else delete map[a]; });
+    return { multiCaptions: !!box.__d.on, photoCaptions: map };
+  };
+
   /* ── the strip on the post's sheet ──────────────────────────────────── */
   function postIdOf(m){
     const b = $('.modal-body', m); if (!b) return '';
@@ -455,6 +538,7 @@
     const img = $(':scope > img', body);
     const repl = $$('button', body).find(b => /^socReplaceOpen\(/.test(b.getAttribute('onclick') || ''));
     if (!p) {
+      capsPaint(m, null);
       if (sec) sec.remove();
       if (img) img.classList.remove('vn-sp-off'); if (repl) repl.classList.remove('vn-sp-off');
       return;
@@ -469,6 +553,7 @@
     const nx = $(':scope > .vn-mk-sheetnext', body);
     const want = nx ? nx.nextElementSibling : body.firstElementChild;
     if (sec !== want) { if (nx) nx.insertAdjacentElement('afterend', sec); else body.insertBefore(sec, body.firstChild); }
+    capsPaint(m, p);
     if (sec.__sig === sig && sec.dataset.id === p.id) return;
     sec.dataset.id = p.id; sec.__sig = sig; sec.innerHTML = html(p);
   }
