@@ -21,7 +21,7 @@
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   function pic(a){
     if (!a) return '';
-    try { if (typeof SOC_DRIVE !== 'undefined' && SOC_DRIVE && SOC_DRIVE.thumbs && SOC_DRIVE.thumbs[a.id]) return SOC_DRIVE.thumbs[a.id]; } catch(e){}
+    try { if (typeof window.socDrivePic === 'function') { const u = window.socDrivePic(a); if (u) return u; } } catch(e){}
     return a.thumbUrl || a.sourceUrl || '';
   }
   function ratio(){

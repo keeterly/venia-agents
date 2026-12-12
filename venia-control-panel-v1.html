@@ -4456,11 +4456,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') !== '1') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=812';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=813';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=812'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=813'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4594,8 +4594,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=812">
-<script src="/modules/goods/goods.js?b=812" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=813">
+<script src="/modules/goods/goods.js?b=813" defer></script>
 </head>
 <body>
 <script>
@@ -4753,7 +4753,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '812';
+  const BUILD = '813';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -48539,7 +48539,7 @@ function socWhen(p){
 function socThumb(p){
   const a = mkFind('mkAssets', (p.assetIds || [])[0]);
   if (a) {
-    const live = SOC_DRIVE && SOC_DRIVE.thumbs && SOC_DRIVE.thumbs[a.id];
+    const live = socDrivePic(a);
     if (live) return live;
     if (a.sourceUrl || a.thumbUrl) return a.thumbUrl || a.sourceUrl;
   }
@@ -48851,7 +48851,7 @@ function socAssetsView(f){
   html += assets.length
     ? '<div class="soc-ass">' + assets.slice(0, 96).map(function(a){
         const uses = (STATE.mkPosts || []).filter(function(p){ return (p.assetIds || []).indexOf(a.id) >= 0; }).length;
-        const pic = (SOC_DRIVE && SOC_DRIVE.thumbs && SOC_DRIVE.thumbs[a.id]) || a.thumbUrl || a.sourceUrl;
+        const pic = socDrivePic(a) || a.thumbUrl || a.sourceUrl;
         return '<button class="soc-ass-t" onclick="socAssetInfo(\'' + esc(a.id) + '\')" title="' + esc(a.filename || '') + '">'
           + (pic ? '<img src="' + esc(pic) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">'
                  : '<span class="soc-tile-txt">' + esc(a.filename || 'Asset') + '</span>')
@@ -49660,6 +49660,63 @@ function socDriveEnsure(){
 }
 window.socDriveEnsure = socDriveEnsure;
 function socDriveDone(){ try { window.dispatchEvent(new CustomEvent('soc-drive')); } catch(e){} }
+// Build 813: a Drive photo that is in a post gets its picture by its own id.
+// Before, a Drive photo only had a picture once the linked folder had been
+// read in this visit (the Photos tab or Replace), so after a reload the grid
+// said "No photo" on posts that still had their photos. Asking Drive for
+// just these files does not depend on the folder walk, its limits, or which
+// folder is linked now. Read-only, quiet (no sign-in window), each file once.
+var SOC_DRIVE_PICS = (function(){
+  try {
+    const o = JSON.parse(localStorage.getItem('venia_soc_drive_pics') || '{}'), now = Date.now(), out = {};
+    Object.keys(o).forEach(function(k){ if (o[k] && o[k][0] && now - (o[k][1] || 0) < 45 * 60 * 1000) out[k] = o[k]; });
+    return out;
+  } catch(e){ return {}; }
+})();
+var SOC_PIC_ASK = {};          // aid -> 1 waiting, 2 asking, 3 no picture / not signed in
+var socPicTimer = 0;
+function socDrivePic(a){
+  if (!a) return '';
+  if (SOC_DRIVE && SOC_DRIVE.thumbs && SOC_DRIVE.thumbs[a.id]) return SOC_DRIVE.thumbs[a.id];
+  if (a.source !== 'drive' || !a.driveId) return '';
+  const c = SOC_DRIVE_PICS[a.id];
+  if (c && c[0]) return c[0];
+  if (!SOC_PIC_ASK[a.id]) { SOC_PIC_ASK[a.id] = 1; clearTimeout(socPicTimer); socPicTimer = setTimeout(socDrivePicsLoad, 40); }
+  return '';
+}
+window.socDrivePic = socDrivePic;
+async function socDrivePicsLoad(){
+  const want = Object.keys(SOC_PIC_ASK).filter(function(k){ return SOC_PIC_ASK[k] === 1; });
+  if (!want.length) return;
+  want.forEach(function(k){ SOC_PIC_ASK[k] = 2; });
+  let tok;
+  try { tok = await socDriveTok(false); }
+  catch (e) { want.forEach(function(k){ SOC_PIC_ASK[k] = 3; }); return; }   // tried again after a Sync
+  let got = 0;
+  const queue = want.slice();
+  async function one(){
+    while (queue.length) {
+      const aid = queue.shift(), a = mkFind('mkAssets', aid);
+      if (!a || !a.driveId) { SOC_PIC_ASK[aid] = 3; continue; }
+      try {
+        const j = await socDriveGet(tok, 'files/' + encodeURIComponent(a.driveId), { fields: 'thumbnailLink', supportsAllDrives: 'true' });
+        if (j.thumbnailLink) { SOC_DRIVE_PICS[aid] = [socDriveSize(String(j.thumbnailLink), 800), Date.now()]; got++; delete SOC_PIC_ASK[aid]; }
+        else SOC_PIC_ASK[aid] = 3;
+      } catch (e) { SOC_PIC_ASK[aid] = 3; }
+    }
+  }
+  await Promise.all([one(), one(), one(), one()]);
+  if (!got) return;
+  try { localStorage.setItem('venia_soc_drive_pics', JSON.stringify(SOC_DRIVE_PICS)); } catch(e){}
+  try { socRender(); } catch(e){}
+  socDriveDone();
+}
+// After a Sync (which may have signed this device in), try the ones that failed.
+window.addEventListener('soc-drive', function(){
+  let again = false;
+  Object.keys(SOC_PIC_ASK).forEach(function(k){ if (SOC_PIC_ASK[k] === 3) { delete SOC_PIC_ASK[k]; again = true; } });
+  if (again && SOC_DRIVE && !SOC_DRIVE.needSignIn) { try { socRender(); } catch(e){} }
+});
 window.socDriveSync = async function(quiet){
   const f = socDriveFolder();
   if (!f) return null;
@@ -50359,7 +50416,7 @@ window.socReplaceOpen = function(id){
     +   '<b style="color:var(--ink)">' + esc(p.title || 'Untitled post') + '</b></div>'
     + (assets.length
         ? '<div class="soc-ass">' + assets.slice(0, 600).map(function(a){
-            const pic = (SOC_DRIVE && SOC_DRIVE.thumbs && SOC_DRIVE.thumbs[a.id]) || a.thumbUrl || a.sourceUrl;
+            const pic = socDrivePic(a) || a.thumbUrl || a.sourceUrl;
             return '<button class="soc-ass-t" onclick="socReplacePick(\'' + esc(pid) + '\',\'' + esc(a.id) + '\')"'
               + ' title="' + esc(a.filename || '') + '">'
               + (pic ? '<img src="' + esc(pic) + '" alt="" loading="lazy" referrerpolicy="no-referrer">'
