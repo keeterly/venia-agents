@@ -139,11 +139,9 @@
     const bar = '<span class="vn-br-bar" aria-hidden="true"><i style="width:' + Math.round(done / all.length * 100) + '%"></i></span>';
     if (!n) return '<div class="vn-br-next"><div class="vn-br-next-t"><span>Where it stands</span><b>Your brand kit is complete</b>'
       + '<small>All ' + all.length + ' parts are in. Change any of them in Identity or Voice.</small>' + bar + '</div></div>';
-    const rest = left.slice(1).map(x => x.name), more = rest.length > 3 ? rest.slice(0, 3).join(', ') + ' and ' + (rest.length - 3) + ' more' : rest.join(', ');
-    const sub = done === 0 ? 'Your brand kit keeps what everyone needs in one place: colours, fonts, logo and how you sound. ' + n.sub : n.sub;
+    // Build 826 (design rules): the step and one line; the tiles below show what is missing.
     return '<div class="vn-br-next"><div class="vn-br-next-t"><span>' + (done === 0 ? 'Start your brand kit' : 'Next step · ' + done + ' of ' + all.length + ' done') + '</span>'
-      + '<b>' + esc(n.text) + '</b><small>' + esc(sub) + '</small>' + bar
-      + (more ? '<small class="vn-br-left">Still missing: ' + esc(more) + '</small>' : '') + '</div>'
+      + '<b>' + esc(n.text) + '</b><small>' + esc(n.sub) + '</small></div>'
       + '<button type="button" class="vn-br-next-b" data-go="next">' + esc(n.label) + '</button></div>';
   }
   function tile(key, title, body, foot, empty){
@@ -163,19 +161,17 @@
     const vfoot = ap || av ? ap + ' to use · ' + av + ' to avoid' : 'No words to use or avoid yet';
     const dtext = (db && val(db.text)) || val(p.oneliner);
     const desc = dtext ? '<span class="vn-br-para">' + esc(clip(dtext, 160)) + '</span>' : none();
-    const latest = ds.slice().sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))[0];
     const lib = ds.length ? '<span class="vn-br-big">' + esc(plural(ds.length, 'document')) + '</span>' : none('Nothing saved yet');
-    const press = !!$('#cp-screen-pr') && typeof window.cpGoto === 'function';
     return nextHTML(all)
       + '<div class="vn-br-tiles">'
-      + tile('colours', 'Colours', sw, cs.length ? '' : 'Add them in Identity', !cs.length)
-      + tile('fonts', 'Fonts', fonts, fb && val(fb.text) ? 'From your Fonts blurb' : 'Kept in a blurb called Fonts', !(fb && val(fb.text)))
-      + tile('logo', 'Logo', logo, lb && val(lb.text) ? 'Where the files are' : 'Where the files are, in a blurb called Logo', !(lb && val(lb.text)))
-      + tile('voice', 'Voice', voice, vfoot, !val(p.voice))
-      + tile('desc', 'Description', desc, db && val(db.text) ? 'From ' + clip(db.title, 32) : (dtext ? 'Your one-line description' : 'The paragraph editors paste'), !dtext)
-      + tile('lib', 'Library', lib, latest ? 'Latest: ' + clip(latest.title || 'Untitled', 40) : 'Guidelines, briefs and notes', !ds.length)
-      + '</div>'
-      + (press ? '<div class="vn-br-foot">The press kit in Press uses your description and product photos. <button type="button" data-go="press">Open Press</button></div>' : '');
+      + tile('colours', 'Colours', sw, '', !cs.length)
+      + tile('fonts', 'Fonts', fonts, '', !(fb && val(fb.text)))
+      + tile('logo', 'Logo', logo, '', !(lb && val(lb.text)))
+      + tile('voice', 'Voice', voice, ap || av ? vfoot : '', !val(p.voice))
+      + tile('desc', 'Description', desc, '', !dtext)
+      + tile('lib', 'Library', lib, '', !ds.length)
+      + '</div>';
+    // Build 826: no foot note about the press kit; Press says it where it is used.
   }
   function kit(c){
     let k = $(':scope > .vn-br-kit', c);
@@ -286,11 +282,27 @@
   function identity(c){
     Object.keys(LABEL).forEach(id => { const i = document.getElementById(id); const l = i && i.previousElementSibling; if (l && l.classList.contains('ag-pref-label')) setTxt(l, LABEL[id]); });
     $$('.ag-pref-card-title', c).forEach(t => { const w = CARD[txt(t)]; if (w) setTxt(t, w); });
+    // Build 826: Save and Cancel only once something changed.
+    const save = classicBtn(c, 'brSavePrefs'), row = save && save.parentElement;
+    if (row && !row.classList.contains('vn-br-saverow')) {
+      row.classList.add('vn-br-saverow');
+      const form = row.parentElement;
+      const mark = () => { if (!row.classList.contains('vn-br-dirty')) { setCls(row, 'vn-br-dirty', true); VN.schedule(); } };
+      if (form && !form.__vnDirty) { form.__vnDirty = true; form.addEventListener('input', mark); form.addEventListener('change', mark); }
+      // Once saved, the title's Save goes until the next change.
+      save.addEventListener('click', () => setTimeout(() => { setCls(row, 'vn-br-dirty', false); VN.schedule(); }, 0));
+    }
+    const ptr = classicBtn(c, "agNavGo('br','tone')"), pl = ptr && ptr.parentElement;
+    if (pl && !pl.classList.contains('vn-br-off')) pl.classList.add('vn-br-off');
   }
 
   /* ── Library: a way in when it is empty, one heading ─────────────────── */
   function library(c){
+    const nDocs = docs().length;
+    setCls(c, 'vn-br-fewdocs', nDocs < 6);
     let top = $(':scope > .vn-br-libtop', c);
+    // Build 826: with documents saved, the list is the page; drafting is in "…".
+    if (nDocs) { if (top) top.remove(); return; }
     if (!top) {
       top = document.createElement('div'); top.className = 'vn-br-libtop';
       top.innerHTML = '<span class="vn-br-libt"></span><button type="button" class="vn-br-pill">Draft with Enigma</button>';
@@ -341,7 +353,8 @@
       '-',
       { head: 'Ask the assistant' },
       { label: 'Check copy for tone', go: () => prompt('Tone Review') },
-      { label: 'Update the guidelines', go: () => prompt('Guidelines Update') }
+      { label: 'Update the guidelines', go: () => prompt('Guidelines Update') },
+      { label: 'Draft brand guidelines', go: () => VN.askEnigma('Draft our brand guidelines (colours, fonts, logo use and voice) and save them to the Brand library.') }
     ],
     home(){ setTimeout(() => { if (section() !== 'overview') VN.clickNav('br', "'overview'"); VN.schedule(); }, 120); },
     primary: (act, btns) => {
@@ -351,6 +364,12 @@
         return ownPrimary(act, 'vn-br-edit', 'Edit', t);
       }
       ownPrimary(act, 'vn-br-edit', '', null);
+      // Build 826: Identity's Save sits in the title once something changed.
+      if (section() === 'br-prefs') {
+        const c = content(SC()), sv = c && classicBtn(c, 'brSavePrefs'), dirty = !!(sv && sv.parentElement && sv.parentElement.classList.contains('vn-br-dirty'));
+        return ownPrimary(act, 'vn-br-save', 'Save', dirty ? sv : null);
+      }
+      ownPrimary(act, 'vn-br-save', '', null);
       return null;
     },
     after: (sc) => { if (sc) brAfter(sc); }
