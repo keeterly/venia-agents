@@ -100,7 +100,7 @@ function Home({ fresh = false }) {
     const stale = () => mine !== loadSeq.current;
     try {
       let list = await store.listBoards({ trash });
-      // Build 848: Boards is its own module. Nothing is copied in from
+      // Build 849: Boards is its own module. Nothing is copied in from
       // Brainstorm any more; the boards made from it before stay as ordinary
       // boards, with everything on them. A goal links to a board instead.
       if (stale()) return;

@@ -1,4 +1,4 @@
--- Build 848: Boards is its own module (Keeter, Dec 12: "Boards is its own
+-- Build 849: Boards is its own module (Keeter, Dec 12: "Boards is its own
 -- module. Brainstorm is its own module"). Run at merge.
 --
 -- ADDITIVE ONLY. Nobody's access changes on the day:
@@ -6,20 +6,20 @@
 --      (copied rows; the Brainstorm rows stay).
 --   2. VENIA gets a 'boards' brand switch, on, like Brainstorm's.
 --   3. Boards' access check reads the 'boards' grant instead of Brainstorm's.
--- Backup first: venia_members__backup_20261212_before_848.
+-- Backup first: venia_members__backup_20261212_before_849.
 
-create table if not exists public.venia_members__backup_20261212_before_848 as
+create table if not exists public.venia_members__backup_20261212_before_849 as
   select * from public.venia_members;
-alter table public.venia_members__backup_20261212_before_848 enable row level security;
+alter table public.venia_members__backup_20261212_before_849 enable row level security;
 
 insert into public.venia_members (email, module, role, created_by, tenant_id)
-select m.email, 'boards', m.role, 'build-848-copy-of-brainstorm', m.tenant_id
+select m.email, 'boards', m.role, 'build-849-copy-of-brainstorm', m.tenant_id
   from public.venia_members m
  where m.module = 'brainstorm'
 on conflict (email, module) do nothing;
 
 insert into public.venia_entitlements (tenant_id, module, status, plan, source, updated_by)
-select e.tenant_id, 'boards', e.status, e.plan, e.source, 'build-848'
+select e.tenant_id, 'boards', e.status, e.plan, e.source, 'build-849'
   from public.venia_entitlements e
  where e.module = 'brainstorm'
 on conflict (tenant_id, module) do nothing;

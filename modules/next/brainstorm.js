@@ -293,7 +293,7 @@
   function loadPeople(){
     if (people || peopleAsk) return peopleAsk;
     const cl = window.__sbClient; if (!cl) return null;
-    // Build 848: Brainstorm's own list (it borrowed Boards' until Boards became its own module).
+    // Build 849: Brainstorm's own list (it borrowed Boards' until Boards became its own module).
     peopleAsk = Promise.resolve(cl.rpc('venia_brainstorm_people')).then(r => (r && r.error) ? cl.rpc('venia_boards_people') : r).then(r => {
       people = ((r && r.data) || []).map(x => String((x && x.email) || x || '').toLowerCase()).filter(Boolean);
       people = Array.from(new Set(people)).sort();
@@ -326,7 +326,7 @@
     });
     if (!people) { const p = loadPeople(); if (p) p.then(() => { if (body.isConnected) { try { VN.closeSheet(); } catch(e){} assignSheet(id, cid); } }); }
   }
-  /* Build 848: a goal links to a board instead of being copied onto one.
+  /* Build 849: a goal links to a board instead of being copied onto one.
      The link is { id, title } on the goal (dumpSetBoard); the board shows
      which goal it's for. Only boards you can see are offered. */
   const boardsOn = () => { try { return typeof window.veniaBoardsOn !== 'function' || !!window.veniaBoardsOn(); } catch(e){ return true; } };

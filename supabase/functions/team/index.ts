@@ -52,7 +52,7 @@ const FOUNDERS = ["keeter@veniacollection.com", "christine@veniacollection.com"]
 // 'pattern-cad' (Dr4ft, Build 684) is an app module with no venia_module_data
 // row; its grant is read by venia_module_role(m := 'pattern-cad') in the
 // pattern-cad function and by veniaPatternCadOn() in the app.
-// 'boards' (Build 848) is its own app module too: venia_boards_can reads
+// 'boards' (Build 849) is its own app module too: venia_boards_can reads
 // venia_module_role('boards'), and veniaBoardsOn() in the app.
 const MODULES = ["home", "product", "growth", "sales", "money", "brainstorm", "boards", "pattern-cad", "settings"];
 // 'legacy' is deliberately absent: it holds a pre-module store spanning sales,

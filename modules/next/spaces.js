@@ -465,7 +465,7 @@
     settings: 'Connect your accounts, invite your team and look after your data'
   };
   // What rides on what: the screen opens only when its parent module is on.
-  const MOD_RIDES = { sourcing: 'product' };   // Build 848: Boards is its own module
+  const MOD_RIDES = { sourcing: 'product' };   // Build 849: Boards is its own module
   let techOpen = false, lastMods = '';
   const modsOn = (id) => { try { return typeof window.veniaModOn === 'function' ? !!window.veniaModOn(id) : true; } catch(e){ return true; } };
   const modIcon = (id) => { try { return window.veniaModIcon ? window.veniaModIcon(id) : ''; } catch(e){ return ''; } };

@@ -120,7 +120,7 @@ const isWebUrl = (t) => /^https?:\/\/\S+$/i.test(t);
 export default function Board({ boardId, commentId, find }) {
   const [initial, setInitial] = useState(null);
   const [meta, setMeta] = useState(null);
-  // Build 848: the Brainstorm goal this board is for, if a goal you can see
+  // Build 849: the Brainstorm goal this board is for, if a goal you can see
   // links to it. Read only; nothing is copied from Brainstorm.
   const [goal, setGoal] = useState(null);
   useEffect(() => {

@@ -112,7 +112,7 @@ export const store = {
       this.mode = 'cloud'; this.reason = '';
       if (FOUNDERS.includes(this.email)) this.role = 'owner';
       else {
-        // Build 848: Boards has its own grant now (module 'boards').
+        // Build 849: Boards has its own grant now (module 'boards').
         const r = await sb.from('venia_members').select('role').eq('email', this.email).eq('module', 'boards').maybeSingle();
         this.role = (r.data && r.data.role) || 'viewer';
       }
