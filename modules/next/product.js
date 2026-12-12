@@ -383,8 +383,83 @@
     $$('#dash-quick-actions > div:not(.qa-nav) > div > div:nth-child(2)').forEach(el => {
       if (el.children.length) return;
       const t = (el.textContent || '').trim();
+      // Build 850: the two "missing" rows open the products one at a time.
+      const kind = /missing BOM$|no materials list$/.test(el.title || t) ? 'bom' : /missing label content|fibre content or origin/.test(el.title || t) ? 'label' : '';
+      const row = kind && el.closest('[onclick]');
+      if (row && !row.__vn850) {
+        row.__vn850 = kind;
+        row.addEventListener('click', ev => { if (!H.classList.contains('vn-on')) return; ev.stopImmediatePropagation(); ev.preventDefault(); walkSheet(row.__vn850); }, true);
+      }
       for (const [re, fn] of ATTN) { const m = re.exec(t); if (m) { setTxt(el, fn(+m[1])); if (el.title !== t) el.title = t; return; } }
     });
+  }
+
+  /* ── Build 850: missing details, one product at a time ──────────────────
+     Keeter, Dec 11: "Don't mass change this. If should be done one by one".
+     So nothing here writes. A list of the products missing a materials list
+     (or fibre and origin for the care label) opens each product's own page
+     on the right tab; a bar on that page says how many are left and Next
+     opens the next one. Whatever you type is saved by the page itself. */
+  const WALK = {
+    bom: { title: 'No materials list', short: 'Materials list', tab: 'materials',
+      sub: 'Each opens on its Materials tab. Add its list, then Next.',
+      list: () => (ST().styles || []).filter(x => x && x.status !== 'archived' && x.status !== 'concept' && !hasBom(x)) },
+    label: { title: 'Fibre or origin missing', short: 'Care label', tab: 'techpack',
+      sub: 'Each opens on its Spec sheet. Add fibre content and origin, then Next.',
+      list: () => (ST().styles || []).filter(x => x && ['production', 'active', 'sale'].includes(x.status)
+        && (!x.fiberContent || !(typeof window.styleCooOwn === 'function' ? window.styleCooOwn(x) : (x.coo || x.origin)))) }
+  };
+  let walk = null;
+  const walkName = x => String(x.name || 'Untitled') + (x.styleId ? ' ' + x.styleId : '');
+  function walkSheet(kind){
+    const k = WALK[kind]; if (!k) return;
+    const list = k.list();
+    const el = document.createElement('div'); el.className = 'vn-walk-list';
+    el.innerHTML = '<p class="vn-walk-sub">' + esc(list.length ? k.sub : 'Nothing left to fill in.') + '</p><div class="vn-list">'
+      + list.map(x => '<button type="button" class="vn-row" data-id="' + esc(x.id) + '"><span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>'
+        + esc([x.styleId, x.season, STAGE_L[x.status] || x.status].filter(Boolean).join(' · ')) + '</small></span><i aria-hidden="true">›</i></button>').join('') + '</div>';
+    el.addEventListener('click', ev => { const r = ev.target.closest('[data-id]'); if (r) { VN.closeSheet(); walkOpen(kind, r.dataset.id); } });
+    VN.sheet(list.length + ' · ' + k.title, el);
+  }
+  function walkOpen(kind, id){
+    walk = { kind, moving: true };
+    call('openDp', id);
+    setTimeout(() => { if (walk) walk.moving = false; }, 400);
+  }
+  function walkNext(){
+    if (!walk) return;
+    const k = WALK[walk.kind], list = k.list(), cur = dp.sid || ST().currentStyleId;
+    const ids = list.map(x => x.id), i = ids.indexOf(cur);
+    const next = list.filter(x => x.id !== cur)[i >= 0 ? i : 0] || list.find(x => x.id !== cur);
+    if (!next) { walkBar(); return; }
+    walkOpen(walk.kind, next.id);
+  }
+  function walkEnd(){ walk = null; const b = $('#dpanel > .vn-walk'); if (b) b.remove(); }
+  function walkBar(){
+    const p = P(); if (!p) return;
+    let bar = $(':scope > .vn-walk', p);
+    if (!walk || !p.classList.contains('open')) { if (bar) bar.remove(); return; }
+    const k = WALK[walk.kind], list = k.list(), cur = dp.sid || ST().currentStyleId;
+    const still = list.some(x => x.id === cur), left = list.filter(x => x.id !== cur).length;
+    // Opening Materials starts the list from the product's own fabric (the
+    // page does that itself); it isn't done until a line has an amount.
+    const rows = walk.kind === 'bom' ? (((ST().bom || {})[cur]) || []) : null;
+    const noQty = rows && rows.length && !rows.some(r => +(r && r.qty) > 0);
+    const txt = still ? (left ? left + ' more after this one' : 'The last one')
+      : noQty ? 'Add how much of each it takes' + (left ? ' · ' + left + ' left' : '')
+      : (left ? 'This one is done · ' + left + ' left' : 'All done');
+    const key = walk.kind + '|' + txt + '|' + left;
+    if (!bar) { bar = document.createElement('div'); bar.className = 'vn-walk'; }
+    // Under the tab bar (ensureTabs keeps the tabs right after the head).
+    const after = $(':scope > .vn-dptabs', p) || $(':scope > .dpanel-head', p);
+    if (after && after.nextElementSibling !== bar) after.insertAdjacentElement('afterend', bar);
+    if (bar.dataset.key === key) return;
+    bar.dataset.key = key;
+    bar.innerHTML = '<span><b>' + esc(k.short) + '</b><small>' + esc(txt) + '</small></span>'
+      + '<button type="button" class="vn-walk-done">Done</button>'
+      + (left ? '<button type="button" class="vn-walk-next">Next ›</button>' : '');
+    $('.vn-walk-done', bar).addEventListener('click', walkEnd);
+    const n = $('.vn-walk-next', bar); if (n) n.addEventListener('click', walkNext);
   }
 
   /* ── No products yet (Build 761) ─────────────────────────────────────────
@@ -787,6 +862,7 @@
     else if (tab === 'materials') showBom(s, top);
     else if (tab === 'fit') showPom(s, pane, paneOwn);
     else if (tab === 'cost') showCost(s, pane, paneOwn);
+    try { walkBar(); } catch(e){}
   }
 
   function selectFor(id, sid){
@@ -1111,6 +1187,7 @@
     const sid = ST().currentStyleId || null;
     if (!isOpen) {
       if (dp.open) { dp.open = false; giveBackAll(); }
+      if (walk && !walk.moving) walkEnd();
       return;
     }
     tagBody();
@@ -1118,7 +1195,7 @@
     panelMenu();
     if (!dp.open || sid !== dp.sid) {
       // A fresh open (or another style opened over this one) starts on Overview.
-      dp.open = true; dp.sid = sid; dp.tab = 'overview';
+      dp.open = true; dp.sid = sid; dp.tab = walk ? WALK[walk.kind].tab : 'overview';
       renderTab();
       return;
     }
@@ -1126,6 +1203,7 @@
     // Same style redrawn (an edit, a price, a sync): refresh the overview.
     if (dp.tab === 'overview') placeSummary(styleById(sid));
     else if (dp.tab === 'fit') fitExtras(styleById(sid));
+    try { walkBar(); } catch(e){}
   }
 
   /* Closing the panel hands the lent containers back at once, before any page
