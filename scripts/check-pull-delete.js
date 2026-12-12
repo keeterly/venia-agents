@@ -1,4 +1,4 @@
-// Build 845: a deleted press pull must stay deleted when another device only
+// Build 846: a deleted press pull must stay deleted when another device only
 // re-checked its Stripe link (Landon Barker came back three times on Dec 12).
 // Run: node scripts/check-pull-delete.js venia-control-panel-v1.html
 const fs = require('fs'), vm = require('vm');
