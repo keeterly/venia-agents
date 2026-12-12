@@ -537,12 +537,66 @@
     const n = $$('.pr-sug-row', box).length;
     VN.sheet(plural(n, 'story idea'), box);
   }
+  /* Build 865: Contacts was empty though the sample pulls name the people
+     VENIA lends to. The names on pulls that aren't contacts yet are listed
+     under it; Add opens the New contact form filled in with that name, the
+     outlet and (when the pull names one person) its email. Nothing is
+     saved until Save is tapped there. */
+  function pullNames(){
+    const norm = s => String(s || '').trim().toLowerCase();
+    const have = new Set(safe(() => (STATE.prEditors || []).map(e => norm(e.name)), []));
+    const seen = new Set(), out = [];
+    safe(() => STATE.prPulls || [], []).forEach(p => {
+      if (!p || p.status === 'deleted') return;
+      let names = String(p.contact || '').split(/\s*[\/,;]\s*/).map(s => s.trim()).filter(Boolean);
+      if (!names.length && p.client && !/^@/.test(String(p.client).trim())) names = [String(p.client).trim()];
+      const outlet = String(p.publication || p.client || '').trim();
+      names.forEach(n => {
+        if (has('isInternal') && safe(() => isInternal(n), false)) return;
+        const k = norm(n); if (!k || have.has(k) || seen.has(k)) return;
+        seen.add(k);
+        out.push({ name: n, outlet: outlet && norm(outlet) !== k ? outlet : '', email: names.length === 1 ? String(p.email || '').trim() : '', ig: '' });
+      });
+    });
+    return out;
+  }
+  function pullNamesPane(c, named){
+    const all = $$('.vn-pr-named', c);
+    all.slice(1).forEach(x => x.remove());
+    let pane = all[0] || null;
+    if (!named.length || !has('prOpenEditorModal')) { if (pane) pane.remove(); return; }
+    const anchor = $('#pr-editors-list', c);
+    if (!pane) {
+      pane = document.createElement('div'); pane.className = 'vn-pr-named';
+      pane.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-i]'); if (!b) return;
+        const x = (pane.__named || [])[+b.dataset.i]; if (!x) return;
+        prOpenEditorModal(null);
+        setTimeout(() => {
+          const put = (id, v) => { const el = document.getElementById(id); if (el && v && !el.value) el.value = v; };
+          put('pr-editor-name', x.name); put('pr-editor-publication', x.outlet); put('pr-editor-email', x.email);
+        }, 0);
+      });
+    }
+    if (anchor && pane.previousElementSibling !== anchor) anchor.insertAdjacentElement('afterend', pane);
+    else if (!anchor && pane.parentElement !== c) c.appendChild(pane);
+    pane.__named = named;
+    const html = '<div class="vn-pr-namedh">Named on your sample pulls</div><div class="vn-list">'
+      + named.map((x, i) => '<div class="vn-row vn-pr-namedr"><span class="vn-pr-main">' + esc(x.name)
+        + (x.outlet ? '<small>' + esc(x.outlet) + '</small>' : '') + '</span>'
+        + '<button type="button" class="vn-pr-add" data-i="' + i + '">Add</button></div>').join('') + '</div>';
+    if (pane.__h !== html) { pane.__h = html; pane.innerHTML = html; }
+  }
   function contactsTidy(sc){
     const c = content(sc); if (!c) return;
     const none = !safe(() => (STATE.prEditors || []).length, 0) && !safe(() => prWatchlist().length, 0);
     setCls(c, 'vn-pr-nocontacts', none);
     const em = $('#pr-editors-list > div', c);
-    if (none && em && !em.children.length) setTxt(em, 'No contacts yet. Add the editors and stylists you work with.');
+    const named = pullNames();
+    if (none && em && !em.children.length) setTxt(em, named.length
+      ? 'No contacts yet. The people below are named on your sample pulls. Add the ones you want to keep.'
+      : 'No contacts yet. Add the editors and stylists you work with.');
+    pullNamesPane(c, named);
     $$('.pr-ed-bar .ag-pill', c).forEach(b => {
       if (b.children.length) return;
       const m = /^(.+?) \((\d+)\)$/.exec(b.textContent.trim()); if (!m) return;
@@ -579,6 +633,18 @@
       }, true);
     }
     $$('.ag-stat-l', c).forEach(l => { if (l.children.length) return; const w = l.textContent.replace(/\b(Coverage|Reach|Value|Links)\b/g, m => m.toLowerCase()); if (w !== l.textContent) l.textContent = w; });
+    // Build 865: the duplicates note is a rounded panel like the rest, in plain
+    // words. Merge duplicates stays Keeter's to press.
+    const mb = $('button[onclick^="prCovMergeDuplicates"]', c), dup = mb && mb.parentElement;
+    if (dup) {
+      setCls(dup, 'vn-pr-dup', true);
+      const sp = $(':scope > span', dup);
+      if (sp) [...sp.childNodes].forEach(n => {
+        if (n.nodeType !== 3) return;
+        const w = n.data.replace(/\s+—\s+the totals above count (it|them) more than once\./, (m, w1) => '. The total above counts ' + (w1 === 'it' ? 'each copy' : 'every copy') + '.');
+        if (w !== n.data) n.data = w;
+      });
+    }
   }
   function prAfter(sc){
     watch('pr');
