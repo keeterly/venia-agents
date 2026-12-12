@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '847',
+    version: '848',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -303,6 +303,50 @@
     });
   }
 
+  /* ── Build 848: the phone tab bar follows the modules ───────────────────
+     Today, then four modules that are switched on (veniaModOn, the one
+     switch check the top bar and tiles use) and not hidden from this
+     person's menus. The usual four come first, so VENIA's bar is unchanged;
+     when one is off, the next module takes its place. A module with no tab
+     yet gets one drawn from VENIA_MODS. Classic design untouched. */
+  const TAB_PREF = ['sales', 'product', 'press', 'money', 'sourcing', 'social', 'boards', 'brainstorm', 'dr4ft', 'goods'];
+  const TAB_ICON = {
+    sourcing: '<circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.6"/><path d="M12 4.6v4.8"/>',
+    social: '<rect x="4.6" y="4.6" width="6" height="6" rx="1"/><rect x="13.4" y="4.6" width="6" height="6" rx="1"/><rect x="4.6" y="13.4" width="6" height="6" rx="1"/><rect x="13.4" y="13.4" width="6" height="6" rx="1"/>',
+    boards: '<rect x="4.4" y="5.4" width="9" height="7.2" rx="1"/><rect x="10.6" y="11.4" width="9" height="7.2" rx="1"/>',
+    brainstorm: '<path d="M9.4 17.4h5.2"/><path d="M10.2 20h3.6"/><path d="M12 4.4a5.4 5.4 0 0 0-3.2 9.75c.5.37.8.95.8 1.57v.08h4.8v-.08c0-.62.3-1.2.8-1.57A5.4 5.4 0 0 0 12 4.4Z"/>',
+    patterncad: '<path d="M5 19 15.6 8.4"/><path d="M15.6 4l4.4 4.4-2.2 2.2-4.4-4.4Z"/><path d="M5 19l1-3.4 2.4 2.4Z"/>',
+    goods: '<path d="M4.6 8.2 12 4.4l7.4 3.8v7.6L12 19.6l-7.4-3.8Z"/><path d="M4.6 8.2 12 12l7.4-3.8"/><path d="M12 12v7.6"/>'
+  };
+  const SCREEN_SPACE = { cp: 'today', plm: 'product', sl: 'sales', pr: 'press', cmd: 'money', src: 'sourcing', mk: 'social', boards: 'boards', patterncad: 'patterncad', brainstorm: 'brainstorm', gd: 'goods' };
+  function tabModules(){
+    const on = (id) => { try { return typeof window.veniaModOn !== 'function' || window.veniaModOn(id); } catch(e){ return true; } };
+    const hid = hidden();
+    return TAB_PREF.map(id => modList().find(m => m.id === id)).filter(m => m && m.space && on(m.id) && hid.indexOf(m.id) < 0).slice(0, 4);
+  }
+  function paintTabs(key){
+    const nav = document.getElementById('mob-nav'); if (!nav) return;
+    const picks = tabModules(), want = picks.map(m => m.space);
+    picks.forEach(m => {
+      if ($('.mob-nav-item[data-space="' + m.space + '"]', nav)) return;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'mob-nav-item vn-tab-add'; b.dataset.space = m.space;
+      b.setAttribute('onclick', m.go);
+      b.innerHTML = '<span class="mob-nav-icon"><svg class="ico" width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">' + (TAB_ICON[m.space] || '<circle cx="12" cy="12" r="7"/>') + '</svg></span><span class="mob-nav-label">' + esc(m.label) + '</span>';
+      nav.appendChild(b);
+    });
+    $$('.mob-nav-item[data-space]', nav).forEach(b => {
+      const sp = b.dataset.space, i = want.indexOf(sp), off = sp !== 'today' && i < 0;
+      if (b.classList.contains('vn-tab-off') !== off) b.classList.toggle('vn-tab-off', off);
+      const ord = sp === 'today' ? '0' : String(i + 1);
+      if (!off && b.style.order !== ord) b.style.order = ord;
+    });
+    // Light the tab of the screen you're on; Sourcing lights Product when it has no tab.
+    let sp = SCREEN_SPACE[key] || null;
+    if (sp === 'sourcing' && want.indexOf('sourcing') < 0) sp = 'product';
+    $$('.mob-nav-item[data-space]', nav).forEach(b => { const a = b.dataset.space === sp; if (b.classList.contains('active') !== a) b.classList.toggle('active', a); });
+  }
+  VN.tabModules = tabModules;
+
   let lastKey = null, queued = false;
   function paint(){
     queued = false;
@@ -311,6 +355,7 @@
     $$('.vn-active').forEach(e => { if (e !== scNow) e.classList.remove('vn-active'); });
     if (H.dataset.vnScreen !== key) H.dataset.vnScreen = key;
     try { applyHidden(); } catch(e){ console.warn('[VN] hide', e); }
+    try { paintTabs(key); } catch(e){ console.warn('[VN] tabs', e); }
     try { paintMake(); } catch(e){ console.warn('[VN] make', e); }
     if (key !== lastKey) {
       const was = lastKey; lastKey = key;
@@ -426,9 +471,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'tracker', 'socphotos', 'receipts', 'enigma', 'sizes', 'runpage'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=847';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=848';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=847'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=848'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
