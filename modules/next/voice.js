@@ -1165,7 +1165,47 @@
     if (v === 'create') {
       const c = content(sc);
       if (c) $$('.ag-sec-title, .ag-sec-head > button, .ag-wf-title', c).forEach(el => reword(el, CREATE_WORD));
+      if (c) socCreateTidy(c);
     }
+    if (v === 'assets') socPhotosTidy(sc);
+  }
+  /* Build 863: Campaigns has one black button (+ New post, at the top);
+     "+ New campaign" is a quiet one. "Add to the plan" said the same as
+     + New post and Photos' Import, so it goes; the Enigma tiles keep their
+     words without the small labels. The empty line says what a campaign is. */
+  const CAMP_EMPTY = 'No campaigns yet. A campaign gathers posts around one story, like a launch or a season.';
+  function socCreateTidy(c){
+    const nb = $$('.ag-sec-head > button', c).find(b => /socCampaignOpen\(null\)/.test(b.getAttribute('onclick') || ''));
+    setCls(nb, 'vn-mk-quiet', true);
+    const em = $$('.soc-empty', c).find(e => /the reason a sequence exists/.test(e.textContent));
+    if (em && em.textContent !== CAMP_EMPTY) em.textContent = CAMP_EMPTY;
+    $$('.ag-sec-head', c).forEach(h => {
+      const t = txt($('.ag-sec-title', h));
+      if (!/^Add to the (plan|sequence)$/i.test(t)) return;
+      setCls(h, 'vn-mk-off', true);
+      const w = h.nextElementSibling;
+      if (w && w.classList.contains('ag-workflows')) setCls(w, 'vn-mk-off', true);
+    });
+  }
+  /* Build 863: Photos' Drive line had the folder, its state, Sync and Unlink
+     on one line, so on a phone the state was cut short and Unlink ran off the
+     edge. The folder and Sync share the first line, the state reads whole
+     under them, and Unlink is in "…". "assets" reads "photos"; "0 open
+     requests" is left out. */
+  function socPhotosTidy(sc){
+    const row = $$('.soc-ig', sc).find(r => $('button[onclick^="socDriveSync"]', r));
+    setCls(row, 'vn-mk-drv', !!row);
+    const plan = $('.soc-plan', sc);
+    if (!plan) return;
+    $$(':scope > .soc-plan-f', plan).forEach(s => {
+      const b = $('b', s), tn = b && b.nextSibling;
+      if (!b || !tn || tn.nodeType !== 3) return;
+      const n = parseInt(b.textContent, 10) || 0;
+      if (/^\s*(assets?|photos?)$/.test(tn.data)) {
+        const w = n === 1 ? ' photo' : ' photos';
+        if (tn.data !== w) tn.data = w;
+      } else if (/^\s*open requests?$/.test(tn.data)) setCls(s, 'vn-mk-off', n === 0);
+    });
   }
   /* ── the post's sheet opens with what it still needs ───────────────── */
   function socSheets(){
@@ -1290,6 +1330,8 @@
       { label: 'Plan a launch', nav: 'mkShowLaunch' },
       { label: 'Write a pitch or email', nav: 'mkShowWriter', when: () => !!$('#cp-screen-mk .ag-nav-item[onclick*="mkShowWriter"]') },
       { label: 'Social settings', nav: "'mk-prefs'" },
+      // Build 863: Unlink moved here from the Photos line (it still asks first).
+      { label: 'Unlink the Drive folder', when: () => socIs('assets')() && has('socDriveForget') && !!$('#cp-screen-mk .soc-ig button[onclick^="socDriveForget"]'), go: () => socDriveForget() },
       // Build 806: the tile shape switch lives here, not above the grid.
       { head: 'Tile shape', when: () => socIs('feed')() && has('socSetRatio') },
       ...['1:1', '4:5', '3:4'].map(r => ({ label: r === '1:1' ? 'Square (1:1)' : r === '4:5' ? 'Portrait (4:5)' : 'Tall (3:4)',
