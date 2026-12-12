@@ -171,7 +171,7 @@
       const ords = m ? openOrders(m.id) : [];
       const want = ords.find(p => p.id === ctx.poId) || ords[0] || null;
       g('po').innerHTML = ords.map(p => '<option value="' + esc(p.id) + '"' + (want && p.id === want.id ? ' selected' : '') + '>'
-        + esc([(p.vendor || 'Order') + ', ' + num(p.qty) + ' ' + (p.unit || unitOf(m)), p.rolls ? (p.rollsIn || 0) + ' of ' + p.rolls + ' rolls in' : '', p.status === 'draft' ? 'not placed yet' : ''].filter(Boolean).join(' · ')) + '</option>').join('')
+        + esc([(p.vendor || 'Order') + ', ' + num(p.qty) + ' ' + (p.unit || unitOf(m)), p.rolls ? (p.rollsIn || 0) + ' of ' + p.rolls + ' rolls in' : (p.cut ? 'cut to length' : ''), p.status === 'draft' ? 'not placed yet' : ''].filter(Boolean).join(' · ')) + '</option>').join('')
         + '<option value=""' + (want ? '' : ' selected') + '>Not on an order</option>';
       $('.vn-rl-ord', el).hidden = isNew || !m;
       // colour, when the fabric comes in colours

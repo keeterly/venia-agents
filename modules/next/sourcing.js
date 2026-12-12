@@ -392,7 +392,7 @@
     const u = unitWord(m.unit || 'yd');
     const rs = (m.rolls || []).slice().sort((a, b) => ((parseFloat(b.left) > 0.05) - (parseFloat(a.left) > 0.05)) || String(b.at || '').localeCompare(String(a.at || '')));
     const date = d => { try { return veniaDate(d); } catch(e){ return d || ''; } };
-    const row = x => '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(x.rollNo ? 'Roll ' + x.rollNo : 'Roll, no number') + '</b><small>'
+    const row = x => '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(x.rollNo ? 'Roll ' + x.rollNo : (x.cut ? 'Cut length' : 'Roll, no number')) + '</b><small>'
       + esc([date(x.at), x.lot ? 'lot ' + x.lot : '', x.quality || '', x.colour || '', x.poId ? 'on the ' + ((((window.STATE && STATE.pos) || []).find(p => p && p.id === x.poId) || {}).vendor || 'fabric') + ' order' : ''].filter(Boolean).join(' · ')) + '</small>'
       + (x.photoUrl ? '<small><a href="' + esc(x.photoUrl) + '" target="_blank" rel="noopener">Tag photo</a></small>' : '') + '</span>'
       + '<span class="vn-rt"><b>' + esc(num(x.left) + ' of ' + num(x.qty) + ' ' + u) + '</b><small>left</small></span></div>';
