@@ -453,10 +453,16 @@
     // The buyer sheet is one element whose body is rebuilt on every open.
     if (m.id === 'sl-acct-modal' && !m.__vnObs) { m.__vnObs = true; new MutationObserver(() => decorate(m)).observe(m, { childList: true }); }
   }
-  new MutationObserver(list => {
+  /* Build 829: this file can run before the page's <body> exists (the
+     loader in the app's <head> starts it, and a fast, cached copy can arrive
+     first). Watching document.body then threw, the file stopped before
+     VN.module('sl'), and Sales kept the classic header and tabs. Wait for
+     the body. */
+  const watchSheets = () => new MutationObserver(list => {
     if (!H.classList.contains('vn-on')) return;
     for (const r of list) for (const n of r.addedNodes) if (n.id && SHEETS[n.id]) decorate(n);
   }).observe(document.body, { childList: true });
+  if (document.body) watchSheets(); else document.addEventListener('DOMContentLoaded', watchSheets);
 
   /* ── the pane that stands in for the classic content ─────────────────── */
   function pane(sc){
