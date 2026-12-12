@@ -143,7 +143,6 @@
     + '<li><b>Plan your day</b><span>Enigma turns your goals and tasks into a plan for today or the week.</span></li>'
     + '</ol><div class="vn-bs-start-b">'
     + '<button type="button" class="vn-pri" data-act="add">Add an idea</button>'
-    + '<button type="button" class="vn-bs-ghost" data-act="goal">New goal</button>'
     + '</div></div>';
 
   function onTopClick(ev){
@@ -154,7 +153,7 @@
     if (a === 'goal') { call('dumpNewGoal'); return; }
     if (a === 'step') {
       const s = nextList(data())[stepI]; if (!s) return;
-      if (s.goal) call('dumpAgendaGo', s.id); else call('dumpToggle', s.id);
+      if (s.goal) goalSheet(s.id); else call('dumpToggle', s.id);
     }
   }
 
@@ -174,6 +173,7 @@
     else items.push({ label: 'Canvas', run: () => call('dumpTab', 'map') });
     if (D.later) items.push({ label: 'Later (' + D.later + ')', run: () => { call('dumpTab', 'inbox'); call('dumpLaterToggle'); } });
     if (D.done) items.push({ label: 'Done (' + D.done + ')', run: () => { call('dumpTab', 'inbox'); call('dumpDoneToggle'); } });
+    if (D.goals.length > 1) items.push({ label: reorderOn() ? 'Done reordering' : 'Reorder goals', run: () => { const sh = sheet(); if (sh) sh.classList.toggle('vn-bs-reorder'); } });
     items.push('-');
     items.push({ label: 'Brainstorm settings', run: () => call('dumpSettingsOpen') });
     items.push({ label: 'Draft with Enigma', run: () => VN.askEnigma('') });
@@ -357,6 +357,121 @@
     else if (!thin && hint) hint.remove();
   }
 
+  /* ── Build 802 (design rules): a goal opens as one sheet ──────────────────
+     Tapping a closed goal opens its steps in a sheet: tick them there (the
+     classic dumpToggleChild), with "Add a step" and one "…" holding the
+     goal's other tools (rename, update with Enigma, move into a goal, photo,
+     duplicate, Boards or mind map, mark done, delete). "Edit steps" opens
+     the goal in place, the classic way, for typing, reordering and nesting.
+     Each tool is the classic handler, run only on a tap. */
+  const reorderOn = () => { const sh = sheet(); return !!(sh && sh.classList.contains('vn-bs-reorder')); };
+  function goalWords(g){
+    const kids = (g.children || []).filter(Boolean), dn = kids.filter(c => c.done).length;
+    return [kids.length ? dn + ' of ' + kids.length + ' done' : 'No steps yet', g.done ? 'finished' : dueWords(g.due)].filter(Boolean).join(' · ');
+  }
+  function openInPlace(id, then){
+    const g = goalOf(id); if (!g) return;
+    try { VN.closeSheet(); } catch(e){}
+    const closed = g.collapsed === undefined ? true : !!g.collapsed;
+    if (closed) { window.__dumpSquelch = 0; call('dumpGroupCollapse', id); }
+    setTimeout(() => {
+      if (then) then();
+      const el = document.querySelector('#dump-sheet .dump-row[data-id="' + id + '"]');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  }
+  function goalMenuItems(id){
+    const g = goalOf(id); if (!g) return [];
+    const n = (g.children || []).length, close = () => { try { VN.closeSheet(); } catch(e){} };
+    const items = [
+      { label: 'Add a step', run: () => openInPlace(id, () => call('dumpAddChild', id)) },
+      { label: 'Edit steps', run: () => openInPlace(id) },
+      { label: 'Rename', run: () => { close(); call('dumpStartEdit', id); } },
+      { label: 'Update with Enigma', run: () => { close(); call('dumpInfoModal', id); } },
+      { label: 'Move into a goal', run: () => { close(); call('dumpNestPick', id); } },
+      { label: g.img ? 'Remove photo' : 'Add photo', run: () => { close(); call(g.img ? 'dumpClearPhoto' : 'dumpAttachPhoto', id); } },
+      { label: 'Duplicate', run: () => { close(); call('dumpDuplicateGoal', id); } }
+    ];
+    if (n >= 2) items.push(fn('dumpBoardsHere') && window.dumpBoardsHere()
+      ? { label: 'Open in Boards', run: () => { close(); call('dumpMapsInBoards'); } }
+      : { label: 'Mind map', run: () => { close(); call('dumpTab', 'map'); } });
+    items.push('-');
+    items.push({ label: g.done ? 'Reopen goal' : 'Mark goal done', run: () => { close(); call('dumpToggle', id); } });
+    items.push({ label: 'Delete goal', danger: true, run: () => { close(); askDeleteGoal(id); } });
+    return items;
+  }
+  function goalBody(id){
+    const g = goalOf(id); if (!g) return '<p class="vn-bs-p">This goal is gone.</p>';
+    const kids = (g.children || []).filter(Boolean);
+    const has = new Set(kids.map(c => c.id));
+    const top = kids.filter(c => !c.parentId || !has.has(c.parentId));
+    const under = pid => kids.filter(c => c.parentId === pid);
+    const first = list => list.filter(c => !c.done).concat(list.filter(c => c.done));
+    const row = (c, d) => '<button type="button" class="vn-row vn-bs-gstep' + (c.done ? ' done' : '') + '" data-c="' + esc(c.id) + '" style="padding-left:' + (14 + d * 22) + 'px" aria-pressed="' + !!c.done + '">'
+      + '<span class="vn-bs-tick" aria-hidden="true">' + (c.done ? '✓' : '') + '</span><span class="vn-bs-gt">' + esc(c.t || 'Untitled step') + '</span></button>';
+    const rows = [];
+    first(top).forEach(c => { rows.push(row(c, 0)); first(under(c.id)).forEach(k => { rows.push(row(k, 1)); first(under(k.id)).forEach(k2 => rows.push(row(k2, 2))); }); });
+    const late = daysUntil(g.due) != null && daysUntil(g.due) < 0 && !g.done;
+    return '<p class="vn-bs-gsub' + (late ? ' late' : '') + '">' + esc(goalWords(g)) + '</p>'
+      + (rows.length ? '<div class="vn-list vn-bs-gsteps">' + rows.join('') + '</div>' : '<p class="vn-bs-p">No steps yet.</p>')
+      + '<button type="button" class="vn-btn vn-bs-gadd" data-ga="add">+ Add a step</button>';
+  }
+  function goalSheet(id){
+    const g = goalOf(id); if (!g) return;
+    const body = VN.sheet(String(g.t || 'Goal'), goalBody(id));
+    const w = body.closest('.vn-sheet');
+    const act = w && w.querySelector('.vn-sheet-act');
+    if (act) {
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'vn-dots vn-bs-gdots'; d.setAttribute('aria-label', 'Goal options'); d.setAttribute('aria-haspopup', 'menu'); d.textContent = '…';
+      d.addEventListener('click', ev => { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(d, goalMenuItems(id)); });
+      act.appendChild(d);
+    }
+    body.addEventListener('click', ev => {
+      const st = ev.target.closest('[data-c]');
+      if (st) { call('dumpToggleChild', id, st.dataset.c); if (goalOf(id)) body.innerHTML = goalBody(id); return; }
+      const a = ev.target.closest('[data-ga]');
+      if (a && a.dataset.ga === 'add') openInPlace(id, () => call('dumpAddChild', id));
+    });
+  }
+  /* Rows: a closed goal is its name and count, then its next step and date;
+     the separate bar, the chevron and the drag handle stay out of the way
+     (Reorder goals, in "…", brings the handles back). An open goal's row of
+     nine words becomes "+ step" and one "…". */
+  function paintGoalRows(s){
+    $$('#dump-scroll div[onclick^="dumpGroupCollapse("]', s).forEach(h => {
+      if (h.__vnBs) return; h.__vnBs = 1;
+      h.classList.add('vn-bs-ghead');
+      const kids = Array.from(h.children);
+      const chev = kids.find(x => x.tagName === 'SPAN' && /^[▸▾]$/.test((x.textContent || '').trim()));
+      if (chev) chev.classList.add('vn-bs-chev');
+      const peek = h.previousElementSibling;
+      if (peek && /height:\s*2px/.test(peek.getAttribute('style') || '')) peek.classList.add('vn-bs-peekbar');
+    });
+    $$('#dump-scroll button[onclick^="dumpAddChild("]', s).forEach(add => {
+      const foot = add.parentElement; if (!foot || foot.__vnBs) return; foot.__vnBs = 1;
+      foot.classList.add('vn-bs-gfoot');
+      const id = (/dumpAddChild\('([^']+)'\)/.exec(add.getAttribute('onclick') || '') || [])[1];
+      Array.from(foot.children).forEach(c => { if (c !== add) c.classList.add('vn-bs-foff'); });
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'vn-bs-fdots'; d.setAttribute('aria-label', 'Goal options'); d.textContent = '…';
+      d.addEventListener('click', ev => { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(d, goalMenuItems(id).filter(x => x === '-' || !/^(Add a step|Edit steps)$/.test(x.label))); });
+      foot.appendChild(d);
+    });
+    $$('#dump-scroll button[onclick="dumpNewGoal()"]', s).forEach(b => { if (!b.classList.contains('vn-bs-off')) b.classList.add('vn-bs-off'); });
+  }
+  // A tap on a closed goal opens its sheet; an open goal closes as before.
+  document.addEventListener('click', ev => {
+    if (!on()) return;
+    const t = ev.target; if (!t || !t.closest) return;
+    const h = t.closest('#dump-sheet div[onclick^="dumpGroupCollapse("]'); if (!h) return;
+    if (t.closest('button, .dump-grip, [onclick*="dumpDuePick"]')) return;
+    const id = (/dumpGroupCollapse\('([^']+)'\)/.exec(h.getAttribute('onclick') || '') || [])[1];
+    const g = id && goalOf(id); if (!g) return;
+    const closed = g.collapsed === undefined ? true : !!g.collapsed;
+    if (!closed || reorderOn()) return;
+    ev.preventDefault(); ev.stopImmediatePropagation(); ev.stopPropagation();
+    goalSheet(id);
+  }, true);
+
   /* ── paint after each redraw ──────────────────────────────────────────── */
   let lastTop = '';
   function paint(){
@@ -373,6 +488,7 @@
     if (t !== 'goals') { if (top) top.remove(); return; }
     paintTaskDates(s);
     paintGoalTools(s);
+    paintGoalRows(s);
     const D = data();
     const empty = !D.all.length && !D.fromToday;
     if (s.classList.contains('vn-bs-empty') !== empty) s.classList.toggle('vn-bs-empty', empty);
