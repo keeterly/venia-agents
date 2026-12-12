@@ -51,7 +51,7 @@
   }
   const isGroup = (i) => i && Array.isArray(i.children);
   function data(){
-    const all = (window.STATE && Array.isArray(STATE.dump)) ? STATE.dump.filter(Boolean) : [];
+    const all = (window.STATE && Array.isArray(STATE.dump)) ? STATE.dump.filter(Boolean).filter(inScope) : [];
     const td = todayStr();
     const snoozed = (i) => !!(i.snooze && !i.done && i.snooze > td);
     const open = all.filter(i => !i.done && !snoozed(i));
@@ -129,6 +129,8 @@
     // are gone; each goal row already says how late it is.
     return h;
   }
+  const TEAM_EMPTY = '<div class="vn-bs-next"><div class="vn-bs-next-t"><span>Team</span><b>Nothing is shared with the team yet</b>'
+    + '<small>Open a goal or a task and choose Share with the team in its … menu. Everything else stays yours.</small></div></div>';
   const START = '<div class="vn-bs-start"><b>Start with what’s on your mind</b>'
     + '<p>Brainstorm keeps your ideas, the goals you set for the season and the tasks that get you there.</p>'
     + '<ol class="vn-bs-first">'
@@ -271,6 +273,103 @@
      Each runs the classic handler (dumpToggle, dumpDelete, dumpChildStartEdit,
      dumpDelegate, dumpChildNestPick, dumpDeleteChild), only on a tap. */
   const goalOf = (id) => ((window.STATE && STATE.dump) || []).find(i => i && i.id === id) || null;
+
+  /* ── Build 840: yours and the team's ──────────────────────────────────────
+     Mine shows what is yours plus what the team shared that you shared or
+     that is for you; Team shows everything shared with the team. The choice
+     is per device. Who a team goal, step or task is for is picked from the
+     people who have Brainstorm. Each change is the classic handler
+     (dumpSetTeam, dumpAssign), run only on a tap. */
+  let scope = 'mine';
+  try { scope = localStorage.getItem('venia-bs-scope') === 'team' ? 'team' : 'mine'; } catch(e){}
+  const me = () => (fn('dumpMe') ? String(window.dumpMe() || '') : '');
+  const forMe = (i) => { const m = me(); return !!m && (i.to === m || (i.children || []).some(c => c && c.to === m)); };
+  function inScope(i){
+    if (!i) return false;
+    if (scope === 'team') return !!i.team;
+    return !i.team || i.by === me() || forMe(i);
+  }
+  let people = null, peopleAsk = null;
+  function loadPeople(){
+    if (people || peopleAsk) return peopleAsk;
+    const cl = window.__sbClient; if (!cl) return null;
+    peopleAsk = Promise.resolve(cl.rpc('venia_boards_people')).then(r => {
+      people = ((r && r.data) || []).map(x => String((x && x.email) || x || '').toLowerCase()).filter(Boolean);
+      people = Array.from(new Set(people)).sort();
+      try { paint(); } catch(e){}
+      return people;
+    }).catch(() => { peopleAsk = null; return null; });
+    return peopleAsk;
+  }
+  function nameOf(email){
+    const e = String(email || '').toLowerCase(); if (!e) return '';
+    if (e === me()) return 'you';
+    const w = e.split('@')[0].split(/[._-]+/)[0] || e;
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  }
+  const teamOn = () => ((people && people.length > 1) || ((window.STATE && STATE.dump) || []).some(i => i && i.team));
+  function assignSheet(id, cid){
+    const g = goalOf(id); if (!g) return;
+    const t = cid ? (g.children || []).find(c => c && c.id === cid) : g; if (!t) return;
+    const list = (people || []).slice();
+    if (me() && list.indexOf(me()) < 0) list.unshift(me());
+    const rows = list.map(e => '<button type="button" class="vn-row vn-bs-who' + (t.to === e ? ' on' : '') + '" data-to="' + esc(e) + '"><span>' + esc(e === me() ? 'You' : nameOf(e)) + '</span><small>' + esc(e) + '</small></button>').join('')
+      + '<button type="button" class="vn-row vn-bs-who' + (!t.to ? ' on' : '') + '" data-to=""><span>Nobody yet</span></button>';
+    const body = VN.sheet(cid ? 'Who is this step for?' : 'Who is this for?',
+      '<p class="vn-bs-p">“' + esc(String(t.t || '').slice(0, 80)) + '”</p><div class="vn-list">' + rows + '</div>'
+      + (people ? '' : '<p class="vn-bs-p">Loading the team…</p>'));
+    body.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-to]'); if (!b) return;
+      try { VN.closeSheet(); } catch(e){}
+      call('dumpAssign', id, cid || '', b.getAttribute('data-to'));
+    });
+    if (!people) { const p = loadPeople(); if (p) p.then(() => { if (body.isConnected) { try { VN.closeSheet(); } catch(e){} assignSheet(id, cid); } }); }
+  }
+  function shareItems(id){
+    const g = goalOf(id); if (!g) return [];
+    const close = () => { try { VN.closeSheet(); } catch(e){} };
+    const out = [];
+    if (!g.team) out.push({ label: 'Share with the team', run: () => { close(); call('dumpSetTeam', id, true); } });
+    else {
+      out.push({ label: g.to ? 'For ' + nameOf(g.to) + ': change' : 'Who is it for?', run: () => { close(); assignSheet(id, ''); } });
+      if (fn('dumpCanUnshare') && window.dumpCanUnshare(id)) out.push({ label: 'Make private', run: () => { close(); call('dumpSetTeam', id, false); } });
+    }
+    return out;
+  }
+  function paintScope(s, sc){
+    const show = teamOn();
+    let bar = $(':scope > .vn-bs-scope', sc);
+    if (!show) { if (bar) bar.remove(); if (scope !== 'mine') scope = 'mine'; }
+    else {
+      if (!bar) {
+        bar = document.createElement('div'); bar.className = 'vn-bs-seg vn-bs-scope'; bar.setAttribute('role', 'tablist');
+        bar.innerHTML = '<button type="button" data-scope="mine" role="tab">Mine</button><button type="button" data-scope="team" role="tab">Team</button>';
+        bar.addEventListener('click', ev => {
+          const b = ev.target.closest('[data-scope]'); if (!b) return;
+          scope = b.getAttribute('data-scope') === 'team' ? 'team' : 'mine';
+          try { localStorage.setItem('venia-bs-scope', scope); } catch(e){}
+          lastTop = ''; paint();
+        });
+        sc.insertBefore(bar, sc.firstChild);
+      }
+      $$('[data-scope]', bar).forEach(b => { const o = b.getAttribute('data-scope') === scope; if (b.classList.contains('on') !== o) { b.classList.toggle('on', o); b.setAttribute('aria-selected', String(o)); } });
+    }
+    $$('.dump-row[data-id]', sc).forEach(r => {
+      const i = goalOf(r.getAttribute('data-id'));
+      const out = !!(i && !inScope(i));
+      if (r.classList.contains('vn-bs-out') !== out) r.classList.toggle('vn-bs-out', out);
+      if (!i) return;
+      const words = !i.team ? '' : scope === 'team' ? (i.to ? 'For ' + nameOf(i.to) : '') : (i.to ? 'Team · for ' + nameOf(i.to) : 'Team');
+      let chip = $('.vn-bs-chip', r);
+      if (!words) { if (chip) chip.remove(); return; }
+      if (!chip) {
+        const host = $('div[onclick^="dumpGroupCollapse("]', r) || $('.dump-swipe-fg > div[onclick^="dumpStartEdit("]', r);
+        if (!host) return;
+        chip = document.createElement('span'); chip.className = 'vn-bs-chip'; host.appendChild(chip);
+      }
+      if (chip.textContent !== words) chip.textContent = words;
+    });
+  }
   function paintGoalTools(s){
     $$('#dump-scroll button[title="Delete goal"]', s).forEach(b => {
       const id = (/dumpDelete\('([^']+)'\)/.exec(b.getAttribute('onclick') || '') || [])[1];
@@ -305,6 +404,7 @@
     const items = [{ label: 'Edit step', run: () => call('dumpChildStartEdit', gid, id) }];
     if (st && !st.done && !st.work) items.push({ label: 'Have Enigma do it', run: () => call('dumpDelegate', 'step', id, gid) });
     if (g && (g.children || []).length > 1) items.push({ label: 'Nest under another step', run: () => call('dumpChildNestPick', gid, id) });
+    if (g && g.team && st) items.push({ label: st.to ? 'For ' + nameOf(st.to) + ': change' : 'Who is this step for?', run: () => assignSheet(gid, id) });
     items.push('-');
     items.push({ label: 'Delete step', danger: true, run: () => call('dumpDeleteChild', gid, id) });
     VN.menu(btn, items);
@@ -394,6 +494,8 @@
       ? { label: 'Open in Boards', run: () => { close(); call('dumpMapsInBoards'); } }
       : { label: 'Mind map', run: () => { close(); call('dumpTab', 'map'); } });
     items.push('-');
+    shareItems(id).forEach(x => items.push(x));
+    items.push('-');
     items.push({ label: g.done ? 'Reopen goal' : 'Mark goal done', run: () => { close(); call('dumpToggle', id); } });
     items.push({ label: 'Delete goal', danger: true, run: () => { close(); askDeleteGoal(id); } });
     return items;
@@ -406,11 +508,12 @@
     const under = pid => kids.filter(c => c.parentId === pid);
     const first = list => list.filter(c => !c.done).concat(list.filter(c => c.done));
     const row = (c, d) => '<button type="button" class="vn-row vn-bs-gstep' + (c.done ? ' done' : '') + '" data-c="' + esc(c.id) + '" style="padding-left:' + (14 + d * 22) + 'px" aria-pressed="' + !!c.done + '">'
-      + '<span class="vn-bs-tick" aria-hidden="true">' + (c.done ? '✓' : '') + '</span><span class="vn-bs-gt">' + esc(c.t || 'Untitled step') + '</span></button>';
+      + '<span class="vn-bs-tick" aria-hidden="true">' + (c.done ? '✓' : '') + '</span><span class="vn-bs-gt">' + esc(c.t || 'Untitled step') + '</span>'
+      + (g.team && c.to ? '<span class="vn-bs-chip">For ' + esc(nameOf(c.to)) + '</span>' : '') + '</button>';
     const rows = [];
     first(top).forEach(c => { rows.push(row(c, 0)); first(under(c.id)).forEach(k => { rows.push(row(k, 1)); first(under(k.id)).forEach(k2 => rows.push(row(k2, 2))); }); });
     const late = daysUntil(g.due) != null && daysUntil(g.due) < 0 && !g.done;
-    return '<p class="vn-bs-gsub' + (late ? ' late' : '') + '">' + esc(goalWords(g)) + '</p>'
+    return '<p class="vn-bs-gsub' + (late ? ' late' : '') + '">' + esc(goalWords(g) + (g.team ? ' · shared with the team' + (g.to ? ', for ' + nameOf(g.to) : '') : '')) + '</p>'
       + (rows.length ? '<div class="vn-list vn-bs-gsteps">' + rows.join('') + '</div>' : '<p class="vn-bs-p">No steps yet.</p>')
       + '<button type="button" class="vn-btn vn-bs-gadd" data-ga="add">+ Add a step</button>';
   }
@@ -502,6 +605,7 @@
     else if (!it.done) more.push({ label: 'Have Enigma do it', run: run('dumpDelegate', 'task', id, '') });
     if (!it.done) more.push({ label: 'Make it a goal', run: run('dumpExpandItem', id) });
     more.push({ label: it.img ? 'Remove photo' : 'Add photo', run: run(it.img ? 'dumpClearPhoto' : 'dumpAttachPhoto', id) });
+    shareItems(id).forEach(x => more.push(x));
     if (!it.done) {
       more.push('-');
       more.push({ label: 'Later: tomorrow', run: run('dumpSnooze', id, '1d') });
@@ -647,16 +751,21 @@
     paintGoalTools(s);
     paintGoalRows(s);
     paintTaskRows(s);
+    loadPeople();
+    paintScope(s, sc);
     applyHolds(sc);
     const D = data();
-    const empty = !D.all.length && !D.fromToday;
+    const teamEmpty = scope === 'team' && !D.all.length;
+    const empty = !teamEmpty && !D.all.length && !D.fromToday;
     if (s.classList.contains('vn-bs-empty') !== empty) s.classList.toggle('vn-bs-empty', empty);
-    const h = empty ? START : topHtml(D);
+    const h = teamEmpty ? TEAM_EMPTY : empty ? START : topHtml(D);
     if (!h) { if (top) top.remove(); return; }
     if (!top) {
       top = document.createElement('div'); top.className = 'vn-bs-top';
       top.addEventListener('click', onTopClick);
-      sc.insertBefore(top, sc.firstChild); lastTop = '';
+      const bar = $(':scope > .vn-bs-scope', sc);
+      if (bar) bar.after(top); else sc.insertBefore(top, sc.firstChild);
+      lastTop = '';
     }
     if (h !== lastTop || !top.firstChild) { top.innerHTML = h; lastTop = h; }
   }
