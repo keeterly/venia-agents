@@ -117,17 +117,25 @@ export async function syncFromBrainstorm(boards) {
   let trashed = null;
   for (const id of [GOALS_ID, GROUPS_ID]) {
     try {
-      const { title, plan } = planFor(id, data);
       const there = boards.find(b => b.id === id);
+      // Build 844: your own goals and notes only go on a board that is yours
+      // and that nobody else can see. A board shared with anyone gets the
+      // team's part only.
+      const own = !!(there && String(there.owner || there.created_by || '').toLowerCase() === store.email
+        && there.everyone === 'none' && !there.shared_with);
+      const use = own
+        ? { dump: [...(data.mine || []), ...(data.dump || [])], dumpMap: data.myMap || data.dumpMap }
+        : { dump: data.dump || [], dumpMap: data.dumpMap };
+      const { title, plan } = planFor(id, use);
       if (!there) {
         if (!plan.length) continue;
         // Grouped notes come from Enigma's grouping; without one there's nothing to map.
-        if (id === GROUPS_ID && !(data.dumpMap && Array.isArray(data.dumpMap.groups) && data.dumpMap.groups.length)) continue;
+        if (id === GROUPS_ID && !(use.dumpMap && Array.isArray(use.dumpMap.groups) && use.dumpMap.groups.length)) continue;
         if (!trashed) trashed = await store.listBoards({ trash: true });
         if (trashed.some(b => b.id === id)) continue;
         if (await store.wasPurged(id)) continue;
         const elements = addMissing([], plan, title);
-        // Brainstorm is shared across the brand, so these start shared too.
+        // Made from the team's part of Brainstorm, so these start shared too.
         await store.createBoard({ id, title, scene: { elements, appState: {} }, everyone: 'edit' });
         changed = true;
       } else {

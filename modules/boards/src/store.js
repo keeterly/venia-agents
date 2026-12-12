@@ -443,12 +443,24 @@ export const store = {
 
   // Brainstorm's goals, notes and Enigma's grouping, read only, for the
   // boards made from them (Build 663). Boards never writes Brainstorm's data.
+  // Build 844: Brainstorm has a team part (the company's row) and a part that
+  // is yours alone (venia_personal). `dump` and `dumpMap` are the team's;
+  // `mine` and `myMap` are yours, and only ever go on a board nobody else
+  // can see (see syncFromBrainstorm).
   async brainstormData() {
     if (this.mode !== 'cloud') return null;
     const { data, error } = await sb.from('venia_module_data').select('dump:data->dump, dumpMap:data->dumpMap')
       .eq('workspace_id', WS).eq('module', 'brainstorm').maybeSingle();
     if (error || !data) return null;
-    return { dump: Array.isArray(data.dump) ? data.dump : [], dumpMap: data.dumpMap || null };
+    let mine = [], myMap = null;
+    try {
+      if (this.email) {
+        const p = await sb.from('venia_personal').select('dump:data->dump, dumpMap:data->dumpMap')
+          .eq('workspace_id', WS).eq('email', this.email).eq('module', 'brainstorm').maybeSingle();
+        if (!p.error && p.data) { mine = Array.isArray(p.data.dump) ? p.data.dump : []; myMap = p.data.dumpMap || null; }
+      }
+    } catch (e) {}
+    return { dump: Array.isArray(data.dump) ? data.dump : [], dumpMap: data.dumpMap || null, mine, myMap };
   },
 
   // ── comments and @ mentions ──────────────────────────────────────────────

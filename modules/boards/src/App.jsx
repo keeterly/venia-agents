@@ -167,6 +167,11 @@ function Home({ fresh = false }) {
   const fromBrainstorm = useMemo(() => (trash || q.trim() || !boards) ? []
     : FROM_BRAINSTORM.map(f => byId[f.id] && !byId[f.id].trashed_at ? { ...byId[f.id], blurb: f.blurb } : null).filter(Boolean), [boards, trash, q, byId]);
   const pinned = useMemo(() => (trash || q.trim() || !boards) ? [] : boards.filter(b => pins.has(b.id)), [boards, pins, trash, q]);
+  // Build 844: yours, and the ones other people shared with you.
+  const isMine = (b) => store.mode !== 'cloud' || String(b.owner || b.created_by || '').toLowerCase() === store.email;
+  const split = !trash && !q.trim() && store.mode === 'cloud';
+  const mineShown = split ? shown.filter(isMine) : shown;
+  const sharedShown = split ? shown.filter(b => !isMine(b)) : [];
 
   async function moveInto(child, parentId) {
     setMoving(null); setDragId(null); setOverId(null);
@@ -309,7 +314,11 @@ function Home({ fresh = false }) {
             <div className="grid">{pinned.map(b => renderCard(b, 'p:'))}</div>
             <div className="section-label">All boards</div>
           </>)}
-          <div className="grid">{shown.map(b => renderCard(b, ''))}</div>
+          {mineShown.length > 0 && <div className="grid">{mineShown.map(b => renderCard(b, ''))}</div>}
+          {sharedShown.length > 0 && (<>
+            <div className="section-label">Shared with you</div>
+            <div className="grid">{sharedShown.map(b => renderCard(b, 'sh:'))}</div>
+          </>)}
         </>
       )}
       {creating && <NewBoard onClose={() => setCreating(false)} />}
