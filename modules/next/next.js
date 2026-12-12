@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '850',
+    version: '852',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -309,7 +309,7 @@
      person's menus. The usual four come first, so VENIA's bar is unchanged;
      when one is off, the next module takes its place. A module with no tab
      yet gets one drawn from VENIA_MODS. Classic design untouched. */
-  const TAB_PREF = ['sales', 'product', 'press', 'money', 'sourcing', 'social', 'boards', 'brainstorm', 'dr4ft', 'goods'];
+  const TAB_PREF = ['sales', 'product', 'goods', 'press', 'money', 'sourcing', 'social', 'boards', 'brainstorm', 'dr4ft'];
   const TAB_ICON = {
     sourcing: '<circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.6"/><path d="M12 4.6v4.8"/>',
     social: '<rect x="4.6" y="4.6" width="6" height="6" rx="1"/><rect x="13.4" y="4.6" width="6" height="6" rx="1"/><rect x="4.6" y="13.4" width="6" height="6" rx="1"/><rect x="13.4" y="13.4" width="6" height="6" rx="1"/>',
@@ -331,7 +331,11 @@
       if ($('.mob-nav-item[data-space="' + m.space + '"]', nav)) return;
       const b = document.createElement('button'); b.type = 'button'; b.className = 'mob-nav-item vn-tab-add'; b.dataset.space = m.space;
       b.setAttribute('onclick', m.go);
-      b.innerHTML = '<span class="mob-nav-icon"><svg class="ico" width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">' + (TAB_ICON[m.space] || '<circle cx="12" cy="12" r="7"/>') + '</svg></span><span class="mob-nav-label">' + esc(m.label) + '</span>';
+      // Build 852: the module's own icon (veniaModIcon, as on Today and in Settings) when there is one.
+      let ic = ''; try { ic = typeof window.veniaModIcon === 'function' ? String(window.veniaModIcon(m.id) || '') : ''; } catch(e){}
+      if (/^<svg/.test(ic)) ic = ic.replace(/^<svg/, '<svg class="ico" width="21" height="21"');
+      else ic = '<svg class="ico" width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">' + (TAB_ICON[m.space] || '<circle cx="12" cy="12" r="7"/>') + '</svg>';
+      b.innerHTML = '<span class="mob-nav-icon">' + ic + '</span><span class="mob-nav-label">' + esc(m.label) + '</span>';
       nav.appendChild(b);
     });
     $$('.mob-nav-item[data-space]', nav).forEach(b => {
@@ -471,9 +475,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'tracker', 'socphotos', 'receipts', 'enigma', 'sizes', 'runpage'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=850';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=852';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=850'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=852'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 

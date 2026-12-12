@@ -494,6 +494,7 @@
         + '</div>';
     }).join('');
     return '<p class="vn-mods-intro">Each module adds a set of tools. Hide the ones you don’t use: they leave your menu on this device, and nothing in them is lost.</p>'
+      + (VN.aboutBusiness ? '<button type="button" class="vn-btn vn-mods-about" data-about="1">Suggest modules for my business</button>' : '')
       + (M.some(m => m.id !== 'goods' && !modsOn(m.id)) ? '<p class="vn-mods-intro">A module marked Off isn’t part of your plan yet. To add one, ask VENIA to switch it on.</p>' : '')
       + '<div class="vn-mods-grid">' + cards + '</div>'
       + '<button type="button" class="vn-mods-tech" data-tech="1" aria-expanded="' + techOpen + '">'
@@ -517,6 +518,7 @@
   function onModsClick(ev){
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.tech) { techOpen = !techOpen; paintModules(); return; }
+    if (b.dataset.about && VN.aboutBusiness) { VN.aboutBusiness(); return; }
     if (b.dataset.goods && typeof window.goodsSetOn === 'function') { window.goodsSetOn(b.dataset.goods === '1'); paintModules(); return; }
     if (b.dataset.hide && VN.setHidden) { VN.setHidden(b.dataset.hide, !VN.isHidden(b.dataset.hide)); paintModules(); }
   }
