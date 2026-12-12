@@ -4456,11 +4456,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') !== '1') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=816';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=817';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=816'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=817'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4594,8 +4594,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=816">
-<script src="/modules/goods/goods.js?b=816" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=817">
+<script src="/modules/goods/goods.js?b=817" defer></script>
 </head>
 <body>
 <script>
@@ -4753,7 +4753,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '816';
+  const BUILD = '817';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -49192,6 +49192,114 @@ function socLiveTile(m){
     +   (when ? '<span class="soc-chip soc-chip-d">' + esc(socFmtDay(when)) + '</span>' : '')
     + '</span></span></button>';
 }
+// Build 817: a planned post that went live on Instagram is marked posted.
+// Keeter, Dec 11: "So I posted one, how does os know to mark it as posted.
+// Should it check for the post to be live and then archive our previous
+// working post". The live feed is read (as above, never stored); a planned
+// post is paired with a live one only when the pairing is clear, and the
+// founder confirms it with one tap. Marking posted keeps the record whole
+// (photos, captions) and adds when and where it went live, so the grid shows
+// it once, as the live post. Undo, or "Put it back in the plan", reverses it.
+function socNormCap(t){
+  return String(t || '').toLowerCase().replace(/https?:\/\/\S+/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+// Instagram's time is UTC; the day it went out is the founder's own day.
+function socLocalDay(at){
+  const s = String(at || ''); if (/^\d{4}-\d\d-\d\d$/.test(s)) return s;
+  const d = new Date(s.replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+  if (isNaN(d)) return s.slice(0, 10);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+window.socLocalDay = socLocalDay;
+function socDayGap(a, b){
+  const x = new Date(String(a).slice(0, 10) + 'T12:00:00'), y = new Date(String(b).slice(0, 10) + 'T12:00:00');
+  return (isNaN(x) || isNaN(y)) ? 99 : Math.round(Math.abs(x - y) / 86400000);
+}
+function socKindFits(p, m){
+  const k = String(p.kind || ''), l = String(m.kind || '');
+  if (!k) return true;
+  if (k === 'carousel') return l === 'carousel';
+  if (k === 'reel') return l === 'reel' || l === 'video';
+  if (k === 'single') return l === 'single';
+  return k === l;
+}
+function socCapFits(p, m){
+  const v = socVariant(p) || {};
+  const live = socNormCap(m.caption);
+  const caps = [v.caption].concat(Object.keys(v.photoCaptions || {}).map(function(k){ return v.photoCaptions[k]; }))
+    .map(socNormCap).filter(function(c){ return c.length >= 12; });
+  if (!caps.length) return null;                 // nothing to compare: decided on day and type
+  return caps.some(function(c){ const s = c.slice(0, 40); return live.indexOf(s) >= 0 || (live.length >= 12 && c.indexOf(live.slice(0, 40)) >= 0); });
+}
+// [{ post, live, sure }]: each live post pairs with at most one plan and back.
+window.socLiveMatches = function(){
+  const live = socLiveItems(); if (!live || !live.length) return [];
+  const used = {};
+  (STATE.mkPosts || []).forEach(function(p){ if (p && p.igMediaId) used[p.igMediaId] = 1; });
+  const open = (STATE.mkPosts || []).filter(function(p){
+    return p && p.status !== 'published' && p.status !== 'archived' && socWhen(p);
+  });
+  const cand = [];
+  live.forEach(function(m){
+    if (!m || !m.id || used[m.id] || !m.at) return;
+    open.forEach(function(p){
+      if ((p.notLive || []).indexOf(String(m.id)) >= 0) return;   // they said this one isn't it
+      const gap = socDayGap(socWhen(p), socLocalDay(m.at));
+      if (gap > 3 || !socKindFits(p, m)) return;
+      const cap = socCapFits(p, m);
+      if (cap === false) return;
+      if (cap === null && gap > 1) return;       // no caption to go by: same day or the next only
+      cand.push({ post: p, live: m, gap: gap, sure: cap === true });
+    });
+  });
+  // Keep a pairing only when neither side has a rival as good.
+  const better = function(a, b){ return (a.sure !== b.sure) ? a.sure : a.gap < b.gap; };
+  const out = [];
+  cand.forEach(function(c){
+    const rivals = cand.filter(function(o){ return o !== c && (o.post === c.post || o.live === c.live); });
+    if (rivals.every(function(o){ return better(c, o); })) out.push(c);
+  });
+  return out;
+};
+window.socMarkPosted = function(id, live){
+  const p = mkFindPost(id); if (!p) return false;
+  if (p.status === 'published') return true;
+  const patch = { status: 'published', publishedAt: (live && live.at) || new Date().toISOString(),
+                  publishedFrom: live ? 'instagram' : 'marked' };
+  if (live && live.id) { patch.igMediaId = String(live.id); patch.igPermalink = String(live.permalink || ''); }
+  try { mkPostUpdate(id, patch, { human: true }); } catch (e) { socFail(e); return false; }
+  SOC.sel = SOC.sel.filter(function(x){ return x !== id; });
+  socToast('Marked as posted'); socRender();
+  return true;
+};
+// Several at once, as one change with one Undo.
+window.socMarkPostedMany = function(pairs){
+  const list = (pairs || []).filter(function(x){ const p = x && mkFindPost(x.post.id); return p && p.status !== 'published'; });
+  if (!list.length) return 0;
+  try {
+    mkSocialTx('Mark ' + list.length + ' post' + (list.length === 1 ? '' : 's') + ' as posted', ['mkPosts'], function(){
+      list.forEach(function(x){
+        const p = mkFind('mkPosts', x.post.id); if (!p) return;
+        p.status = 'published'; p.publishedAt = (x.live && x.live.at) || new Date().toISOString();
+        p.publishedFrom = x.live ? 'instagram' : 'marked';
+        if (x.live && x.live.id) { p.igMediaId = String(x.live.id); p.igPermalink = String(x.live.permalink || ''); }
+        mkPostTouch(p, false);
+      });
+      return list.length;
+    });
+  } catch (e) { socFail(e); return 0; }
+  socToast(list.length === 1 ? 'Marked as posted' : list.length + ' posts marked as posted'); socRender();
+  return list.length;
+};
+window.socUnmarkPosted = function(id){
+  const p = mkFindPost(id); if (!p || p.status !== 'published') return false;
+  try {
+    mkPostUpdate(id, { status: 'draft', publishedAt: undefined, publishedFrom: undefined, igMediaId: undefined, igPermalink: undefined,
+                       notLive: p.igMediaId ? [String(p.igMediaId)] : [] }, { reconciliation: true, human: true });
+  } catch (e) { socFail(e); return false; }
+  socToast('Back in the plan'); socRender();
+  return true;
+};
 // The connection, said in one line, wherever the founder is looking.
 function socIgRow(){
   const g = SOC_IG || {};
