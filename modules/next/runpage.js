@@ -61,6 +61,17 @@
       if (pill && /not dated/i.test(pill.textContent || '')) $$('span', facts).forEach(sp => { if (/^No in-stock date$/i.test((sp.textContent || '').trim())) sp.classList.add('vn-rp-hide'); });
     }
     if (pill) { pill.classList.add('vn-rp-pill'); if (facts) facts.after(pill); else if (meta) meta.appendChild(pill); }
+    // Build 853: the Brainstorm goals this run is for, one quiet line.
+    try {
+      const rid0 = del && (/rsDelete\('([^']+)'/.exec(del.getAttribute('onclick') || '') || [])[1];
+      const gs = rid0 && typeof window.vnBsGoalsFor === 'function' ? window.vnBsGoalsFor('run', rid0) : [];
+      if (gs.length && meta) {
+        const f = document.createElement('div'); f.className = 'vn-rp-for';
+        f.innerHTML = '<span>For</span>' + gs.slice(0, 3).map(g => '<button type="button" data-g="' + VN.esc(g.id) + '">' + VN.esc(g.t) + '</button>').join('');
+        f.addEventListener('click', ev => { const b = ev.target.closest('[data-g]'); if (!b) return; try { closeModal('rs-modal'); } catch(e){} window.vnBsOpenGoalFrom(b.getAttribute('data-g')); });
+        meta.appendChild(f);
+      }
+    } catch(e){}
     const x = document.createElement('button'); x.type = 'button'; x.className = 'vn-rp-x'; x.setAttribute('aria-label', 'Close'); x.textContent = '✕';
     x.addEventListener('click', () => { try { closeModal('rs-modal'); } catch(e){} });
     hd.appendChild(x);
@@ -71,8 +82,12 @@
         let menu = $('.vn-rp-menu', hd);
         if (menu) { menu.remove(); return; }
         menu = document.createElement('div'); menu.className = 'vn-rp-menu';
-        menu.innerHTML = '<button type="button" class="vn-rp-del">Delete this run</button>';
-        $('button', menu).addEventListener('click', () => { menu.remove(); del.click(); });
+        // Build 853: a run can be tracked by a Brainstorm goal.
+        const rid = (/rsDelete\('([^']+)'/.exec(del.getAttribute('onclick') || '') || [])[1];
+        const track = rid && typeof window.vnBsTrack === 'function';
+        menu.innerHTML = (track ? '<button type="button" class="vn-rp-goal">Add to a goal</button>' : '') + '<button type="button" class="vn-rp-del">Delete this run</button>';
+        $('.vn-rp-del', menu).addEventListener('click', () => { menu.remove(); del.click(); });
+        if (track) $('.vn-rp-goal', menu).addEventListener('click', () => { menu.remove(); window.vnBsTrack('run', rid, ''); });
         acts.appendChild(menu);
         setTimeout(() => document.addEventListener('click', function off(e){ if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', off); } }), 0);
       });
