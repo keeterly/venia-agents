@@ -7,6 +7,10 @@
 -- ADDITIVE ONLY: one new column, one narrowing policy, one guard, one
 -- hand-over function. The existing read/add/edit policies are unchanged.
 
+-- Backup first.
+create table if not exists public.venia_patterns__backup_20261212_before_845 as select * from public.venia_patterns;
+alter table public.venia_patterns__backup_20261212_before_845 enable row level security;
+
 alter table public.venia_patterns add column if not exists private_to text;
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'venia_patterns_private_to_lower') then
