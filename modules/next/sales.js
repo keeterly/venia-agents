@@ -949,7 +949,19 @@
         const t = el.textContent || '';
         if (/More → ❄ Freeze/.test(t) && !el.querySelector('div')) setTxt(el, 'No frozen catalogues yet. To lock prices and minimums before it goes to buyers, use … then Freeze the catalogue. What a buyer saw stays what they saw.');
         else if (!el.children.length && /^No styles( in .+)? — add styles to build a line sheet$/.test(t.trim())) setTxt(el, 'No styles yet. A style joins the catalogue once it is past design and has a wholesale price in Product.');
-        else if (!el.children.length && /on the sheet.*Tick a style to put it on or take it off\.$/.test(t)) { const m = /^(\d+) on the sheet( · \d+ left off)?/.exec(t); if (m) setTxt(el, m[1] + ' on the catalogue' + (m[2] || '') + '. Tick a style to put it on or take it off. New styles join once they are past design and have a wholesale price.'); }
+        else if (!el.children.length && /on the sheet.*Tick a style to put it on or take it off\.$/.test(t)) { const m = /^(\d+) on the sheet( · \d+ left off)?/.exec(t); if (m) { setTxt(el, m[1] + ' on the catalogue' + (m[2] || '') + '. Untick a style to leave it off.'); lsInfo(el); } }
+      });
+      // Build 861: the "N styles from Product · wholesale USD · …" line said
+      // the same as the line under it; its facts move behind ⓘ there.
+      $$(':scope > div', c).forEach(el => { if (!el.children.length && /^\d+ styles? from (PLM|Product) · wholesale /.test((el.textContent || '').trim()) && !el.classList.contains('vn-sl-gone')) el.classList.add('vn-sl-gone'); });
+      // Each style's minimum order says what it is, on a phone too (the
+      // column heading is hidden there).
+      const moqDef = safeMoq();
+      $$('.ag-list-row:not(.ag-list-row-h) input[onchange^="slSetWsMoq"]', c).forEach(inp => {
+        const ph = moqDef ? 'Min ' + moqDef : 'Min order';
+        if (inp.placeholder !== ph) inp.placeholder = ph;
+        if (inp.getAttribute('aria-label') !== 'Minimum order') inp.setAttribute('aria-label', 'Minimum order');
+        if (!inp.classList.contains('vn-sl-moq')) inp.classList.add('vn-sl-moq');
       });
       $$('.ag-sec-title', c).forEach(el => { if (el.children.length) return; const t = el.textContent, w = t.replace(/ Line Sheet Preview$/, ' wholesale catalogue').replace(/^Frozen Line Sheets$/, 'Frozen catalogues'); if (w !== t) setTxt(el, w); });
       $$(':scope > div', c).concat($$(':scope > * > div', c)).forEach(el => {
@@ -961,6 +973,20 @@
     } else if (s === 'sl-prefs') {
       $$('.ag-pref-label', c).forEach(el => { if ((el.textContent || '').trim() === 'Default MOQ') setTxt(el, 'Default minimum order'); });
     }
+  }
+  /* Build 861: the catalogue's rules, once, behind ⓘ. */
+  function safeMoq(){ try { return String(((window.STATE || {}).slPrefs || {}).moq || '').trim(); } catch(e){ return ''; } }
+  function lsInfo(el){
+    if (el.querySelector && el.querySelector('.vn-sl-i')) return;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-sl-i'; b.setAttribute('aria-label', 'How the catalogue works'); b.textContent = 'ⓘ';
+    b.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const moq = safeMoq();
+      VN.sheet('The wholesale catalogue', '<p class="vn-body vn-sl-p">It lists this season’s styles from Product, with their wholesale prices in US dollars.</p>'
+        + '<p class="vn-body vn-sl-p">A style joins once it is past design and has a wholesale price. Styles already on it stay as they are. Untick a style to leave it off.</p>'
+        + '<p class="vn-body vn-sl-p">' + (moq ? 'Each style’s minimum order is ' + VN.esc(moq) + ' unless you type another in its row.' : 'Type a style’s minimum order in its row, or set one default for every style in Sales settings.') + '</p>');
+    });
+    el.appendChild(document.createTextNode(' ')); el.appendChild(b);
   }
   let watched = null;
   function watch(sc){
