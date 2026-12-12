@@ -207,6 +207,94 @@
     if (window.VN && VN.sheet) VN.sheet('Choose from Photos', body, { action: { label: 'Add', run: add } });
   }
 
+  /* ── Build 812: Ready to post ─────────────────────────────────────────
+     Keeter, Dec 11: "a post button that gathers all assets then readies it
+     to post to Instagram" (Ready to post, chosen over publishing from here).
+     It gathers the post's photos in order at full size, copies the caption,
+     and hands them over: the share sheet on a phone (Save to Photos, or
+     straight to Instagram), numbered downloads on a computer. Nothing is
+     posted from VENIA OS and nothing about the post changes. */
+  const LONG_SIDE = 2160;
+  const slug = (t) => String(t || 'post').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'post';
+  async function blobOf(a){
+    if (a.source === 'drive' && a.driveId && typeof window.socDriveBlob === 'function') return window.socDriveBlob(a.driveId);
+    const u = a.sourceUrl || a.thumbUrl || pic(a);
+    if (!u) throw new Error('no picture');
+    const r = await fetch(u, { mode: 'cors' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.blob();
+  }
+  async function asJpeg(blob){
+    if (!/^image\//.test(blob.type || 'image/jpeg') || typeof createImageBitmap !== 'function') return blob;
+    try {
+      const bmp = await createImageBitmap(blob);
+      const k = Math.min(1, LONG_SIDE / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      if (bmp.close) bmp.close();
+      const out = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.92));
+      return out || blob;
+    } catch(e){ return blob; }
+  }
+  const canShareFiles = (files) => { try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files })); } catch(e){ return false; } };
+  function readyToPost(id){
+    const p = post(id); if (!p) return;
+    const list = (p.assetIds || []).map(asset).filter(Boolean);
+    if (!list.length) { toast('Add a photo first'); return; }
+    const v = (typeof socVariant === 'function' ? socVariant(p) : null) || {};
+    const caption = String(v.caption || '').trim();
+    const files = [], missed = [];
+    let done = false;
+    const body = document.createElement('div'); body.className = 'vn-sp-rp';
+    body.innerHTML = '<p class="vn-sp-rpst">Getting ' + plural(list.length, 'photo') + ' ready…</p>'
+      + '<div class="vn-sp-rps">' + list.map((a, k) => '<div class="vn-sp-rpt"><img src="' + esc(pic(a)) + '" alt="" referrerpolicy="no-referrer"><span>' + (k + 1) + '</span></div>').join('') + '</div>'
+      + '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>Caption</b>' + (caption ? '<button type="button" class="vn-sp-link" data-rp="copy">Copy</button>' : '') + '</div>'
+      + '<p class="vn-sp-rpct">' + (caption ? esc(caption) : 'No caption on this post yet.') + '</p></div>';
+    const st = $('.vn-sp-rpst', body);
+    const copy = () => { if (!caption) return Promise.resolve(false); try { return navigator.clipboard.writeText(caption).then(() => true, () => false); } catch(e){ return Promise.resolve(false); } };
+    body.addEventListener('click', ev => { if (ev.target.closest('[data-rp="copy"]')) copy().then(ok => toast(ok ? 'Caption copied' : 'Couldn’t copy. Select the caption and copy it.')); });
+    const go = () => {
+      if (!done || !files.length) { toast('Still getting the photos ready'); return; }
+      // Both start inside the tap, which is what iPhone needs for each.
+      const copied = copy();
+      if (canShareFiles(files)) {
+        navigator.share({ files }).then(() => copied.then(ok => toast(ok ? 'Caption copied. Paste it in Instagram.' : 'Shared. Copy the caption from here.')))
+          .catch(e => { if (!e || e.name !== 'AbortError') toast('Sharing didn’t work: ' + ((e && e.message) || 'try again')); });
+      } else {
+        files.forEach((f, k) => setTimeout(() => {
+          const u = URL.createObjectURL(f), a = document.createElement('a');
+          a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(u), 4000);
+        }, k * 350));
+        copied.then(ok => toast(plural(files.length, 'photo') + ' downloading' + (ok ? '. Caption copied.' : '.')));
+      }
+    };
+    VN.sheet('Ready to post', body, { action: { label: 'Share photos', run: go } });
+    const btn = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (btn) btn.disabled = true;
+    (async () => {
+      for (let k = 0; k < list.length; k++) {
+        const a = list[k];
+        try {
+          let b = await blobOf(a);
+          const video = /^video\//.test(b.type || '') || a.mediaType === 'video';
+          if (!video) b = await asJpeg(b);
+          const ext = video ? ((/quicktime/.test(b.type) ? 'mov' : 'mp4')) : 'jpg';
+          files.push(new File([b], String(k + 1).padStart(2, '0') + '-' + slug(p.title) + '.' + ext, { type: video ? (b.type || 'video/mp4') : 'image/jpeg' }));
+        } catch(e) { missed.push(k + 1); }
+        if (st.isConnected) st.textContent = 'Getting photo ' + Math.min(k + 2, list.length) + ' of ' + list.length + '…';
+      }
+      done = true;
+      if (!st.isConnected) return;
+      const share = canShareFiles(files);
+      st.textContent = files.length
+        ? plural(files.length, 'photo') + ' ready, in this order.' + (missed.length ? ' Photo ' + missed.join(', ') + ' couldn’t be fetched.' : '')
+          + (share ? ' Share saves them to Photos or sends them to Instagram, and copies the caption.' : ' They download numbered, and the caption is copied.')
+        : 'None of the photos could be fetched. Try again in a moment.';
+      if (btn) { btn.disabled = !files.length; btn.textContent = share ? 'Share photos' : 'Download photos'; }
+    })();
+  }
+
   /* ── preview: the post as it will swipe ─────────────────────────────── */
   function preview(id, start){
     const p = post(id); if (!p) return;
@@ -342,7 +430,8 @@
     const n = ids.length, up = busy[p.id] || 0;
     const kind = n > 1 ? 'Carousel' : n === 1 ? 'Single photo' : '';
     return '<div class="vn-sp-h"><b>Photos</b><span>' + (n ? plural(n, 'photo') + (kind ? ' · ' + kind : '') : 'None yet') + '</span>'
-      + (n ? '<button type="button" class="vn-sp-link" data-sp="pv">Preview</button>' : '') + '</div>'
+      + (n ? '<button type="button" class="vn-sp-link" data-sp="pv">Preview</button>' : '')
+      + (n && !live ? '<button type="button" class="vn-sp-link vn-sp-ready" data-sp="ready">Ready to post</button>' : '') + '</div>'
       + '<div class="vn-sp-strip" style="--vn-sp-r:' + ratio() + '">'
       + ids.map((a, k) => '<div class="vn-sp-t" role="button" tabindex="0" aria-label="Photo ' + (k + 1) + (live ? '' : ', drag to move') + '" data-aid="' + esc(a) + '" title="' + (live ? 'Tap to preview' : 'Drag to move, tap to preview') + '">'
           + '<img src="' + esc(pic(asset(a))) + '" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false">'
@@ -390,6 +479,7 @@
       if (a === 'up') pickFiles(id);
       else if (a === 'lib') library(id);
       else if (a === 'pv') preview(id, 0);
+      else if (a === 'ready') readyToPost(id);
       else if (a === 'rm') {
         const t = b.closest('.vn-sp-t'); const q = post(id); if (!t || !q) return;
         setPhotos(id, (q.assetIds || []).filter(x => x !== t.dataset.aid), 'Remove a photo');
