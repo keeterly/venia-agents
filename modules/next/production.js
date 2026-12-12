@@ -190,12 +190,14 @@
     if (c.bad) bits.push(c.bad + " can't make delivery");
     let h = '<div class="vn-pp-hrow"><div class="vn-pp-h">' + esc(d.sea) + ' plan</div><button type="button" class="vn-pp-info" data-a="info" aria-label="How the plan works">ⓘ</button></div>'
       + '<div class="vn-pp-line">' + esc(bits.join(' · ')) + '</div>';
-    const fab = fabricNeeds(d);
-    if (fab.length) {
-      const by = {}; fab.forEach(f => { by[f.unit] = (by[f.unit] || 0) + f.qty; });
+    // Build 831: the same fabric total Sourcing shows (VN.fabricTotal), so
+    // the two never disagree. This season's runs are part of it.
+    const ft = VN.fabricTotal ? VN.fabricTotal() : null;
+    if (ft && ft.short.length) {
+      const one = r => ft.num(r.toOrder) + ' ' + ft.unitWord(r.m.unit || r.unit) + ' ' + (r.m.name || '');
       h += '<div class="vn-list"><button type="button" class="vn-row vn-pp-allrow vn-pp-fab" data-a="fabric"><span class="vn-pp-sn"><b>Fabric to order</b><small>'
-        + esc(plural2(fab.length, 'fabric') + ': ' + fab.slice(0, 2).map(f => f.qty + ' ' + f.unit + ' ' + (f.m.name || '')).join(', ') + (fab.length > 2 ? ', +' + (fab.length - 2) + ' more' : ''))
-        + '</small></span><span class="vn-rt warn">' + esc(Object.keys(by).map(u => by[u] + ' ' + u).join(' · ')) + '</span><i aria-hidden="true">›</i></button></div>';
+        + esc(plural2(ft.short.length, 'fabric') + ': ' + ft.short.slice(0, 2).map(one).join(', ') + (ft.short.length > 2 ? ', +' + (ft.short.length - 2) + ' more' : ''))
+        + '</small></span><span class="vn-rt warn">' + esc(ft.text || ft.short.map(r => ft.num(r.toOrder) + ' ' + ft.unitWord(r.m.unit || r.unit)).join(' · ')) + '</span><i aria-hidden="true">›</i></button></div>';
     }
     const needs = d.cands, held = d.rows.filter(r => r.s.ppHold && r.toPlan > 0 && !r.run);
     if (needs.length) {
@@ -239,10 +241,26 @@
       + '<p><b>Start runs</b> drafts one run per product, its calendar worked back from the first delivery. Nothing goes to a factory until you place the run on its page.</p>'
       + '<p>A run then needs its factory, fabric and dates. Its row says the next one.</p></div>');
   }
+  /* Build 831: one fabric total. The sheet lists what Sourcing lists, and
+     says for each fabric how the number is made: needed, on hand, on order,
+     and how much of it this season's runs need. */
   function fabricSheet(){
-    const d = data(); const fab = fabricNeeds(d);
-    const b = VN.sheet('Fabric to order', '<div class="vn-pp-fabs">' + (fab.length ? fab.map(f => '<div class="vn-row vn-pp-fabr"><span class="vn-pp-sn"><b>' + esc(f.m.name || '') + '</b><small>' + esc((f.m.supplier ? 'From ' + f.m.supplier + ' · ' : '') + f.runs.map(r => r.name + ' ' + r.qty).join(', ')) + '</small></span><span class="vn-rt"><b>' + f.qty + ' ' + esc(f.unit) + '</b></span></div>').join('') : '<div class="vn-pp-empty">The runs’ fabric is all ordered.</div>')
-      + '<p class="vn-pp-fnote">What this season’s runs still need, usage × units, less what is already ordered. Draft the orders from Sourcing, or from each run’s page.</p></div>',
+    const d = data();
+    const ft = VN.fabricTotal ? VN.fabricTotal() : null;
+    const mine = {}; fabricNeeds(d).forEach(f => { mine[f.m.id] = f; });
+    const short = ft ? ft.short : [];
+    const u = r => ft.unitWord(r.m.unit || r.unit);
+    const row = r => {
+      const bits = ['Needs ' + ft.num(r.need) + ' ' + u(r)];
+      if (r.onHand > 0) bits.push(ft.num(r.onHand) + ' in stock');
+      if (r.oo && r.oo.qty > 0) bits.push(ft.num(r.oo.qty) + ' on order' + (r.oo.draft > 0 ? ' (' + ft.num(r.oo.draft) + ' draft)' : ''));
+      const m = mine[r.m.id];
+      const sea = m ? d.sea + ' runs: ' + m.runs.map(x => x.name + ' ' + x.qty + ' ' + u(r)).join(', ') : '';
+      return '<div class="vn-row vn-pp-fabr"><span class="vn-pp-sn"><b>' + esc(r.m.name || '') + '</b><small>' + esc(bits.join(' · ')) + '</small>'
+        + (sea ? '<small>' + esc(sea) + '</small>' : '') + '</span><span class="vn-rt"><b>' + esc(ft.num(r.toOrder) + ' ' + u(r)) + '</b></span></div>';
+    };
+    const b = VN.sheet('Fabric to order', '<div class="vn-pp-fabs">' + (ft && ft.text ? '<div class="vn-pp-ftot"><b>' + esc(ft.text) + ' to order</b></div>' : '') + (short.length ? short.map(row).join('') : '<div class="vn-pp-empty">Every open run’s fabric is ordered or in stock.</div>')
+      + '<p class="vn-pp-fnote">The same total as Sourcing: every open run and order, all seasons, usage × units left, less what is in stock and on order. Draft the orders from Sourcing, or from each run’s page.</p></div>',
       { action: { label: 'Open in Sourcing', run: () => { try { VN.closeSheet(); } catch(e){} call('srcOpen'); setTimeout(() => { const t = document.querySelector('#cp-screen-src .ag-nav-item[data-tab="needs"]'); if (t) t.click(); }, 350); } } });
     return b;
   }

@@ -101,6 +101,18 @@
   const STATUS = { draft: 'Draft, not placed', placed: 'Placed', confirmed: 'Confirmed', production: 'Being made', shipped: 'On its way', partial: 'Part received' };
   const statusTxt = s => STATUS[s] || (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1) : 'Open');
 
+  /* Build 831: ONE fabric total. Sourcing's To order and Product's
+     Production plan both read this, so they always show the same number:
+     every open run and garment PO (every season), usage x units left, less
+     what is on hand and already on order. Vendor-supplied fabric is left out.
+     Read-only. */
+  VN.fabricTotal = function(){
+    const d = rows(); if (!d) return null;
+    const ours = d.rows.filter(r => !r.vendor);
+    const short = ours.filter(r => r.toOrder > 0);
+    const yd = ours.reduce((a, r) => a + (r.toOrderYd || 0), 0);
+    return { yd, text: yd > 0 ? num(yd) + ' yd' : '', rows: d.rows, short, num, unitWord };
+  };
   function headline(rs){
     const ours = rs.filter(r => !r.vendor);
     const toYd = ours.reduce((a, r) => a + (r.toOrderYd || 0), 0);
