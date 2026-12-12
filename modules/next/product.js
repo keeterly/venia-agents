@@ -260,7 +260,8 @@
       const anchor = $(':scope > ' + pair[1], host);
       if (anchor) { if (anchor.nextElementSibling !== b) anchor.insertAdjacentElement('afterend', b); }
       else if (b.parentNode !== host) host.appendChild(b);
-      const t = seasonNow() || 'All seasons';
+      // Build 820: "All seasons" is cut off on a phone; "All" fits.
+      const t = seasonNow() || (pair[1] === '.mob-page-title' ? 'All' : 'All seasons');
       if (b.__t !== t) { b.__t = t; b.innerHTML = '<span>' + esc(t) + '</span><i aria-hidden="true"></i>'; b.setAttribute('aria-label', 'Season: ' + t + '. Change season'); }
     });
   }
@@ -458,7 +459,9 @@
       const m = /^(\d+) styles? to fix before they reach a line sheet$/.exec((ck.textContent || '').trim());
       if (m) setTxt(ck, +m[1] === 1 ? '1 product to fix before it goes in the wholesale catalogue' : m[1] + ' products to fix before they go in the wholesale catalogue');
     }
-    $$('.mob-margin', pg).forEach(el => { if (el.children.length) return; const m = /^(\d+)% margin \/ (\d+)%$/.exec((el.textContent || '').trim()); if (m) setTxt(el, m[1] + '% margin, ' + m[2] + '% target'); });
+    // Build 820: the season's target is the same on every row, so each row
+    // says its margin and its colour says how it compares (target in the hint).
+    $$('.mob-margin', pg).forEach(el => { if (el.children.length) return; const m = /^(\d+)% margin(?: \/ (\d+)%|, (\d+)% target)$/.exec((el.textContent || '').trim()); if (m) { setTxt(el, m[1] + '% margin'); const tg = m[2] || m[3]; const ti = 'Target ' + tg + '%'; if (el.title !== ti) el.title = ti; } });
     $$('#styles-head th', pg).forEach(th => { setNodeText(th, /^\s*Style ID(?=\s*(↕|$))/, 'Code', true); setNodeText(th, /^\s*Style(?=\s*(↕|$))/, 'Product', true); });
   }
   function paintStyles(){
@@ -657,6 +660,7 @@
       if (/^notes\b|^notes(none|\d|all)|^factory (thread|messages)/.test(t)) { k = 'none'; ch.dataset.vnNotes = '1'; }
       if (!t && $('button[onclick^="rsStart"]', ch) && $('button[onclick^="openColorwayModal"]', ch)) k = 'none';
       if (/^(style specs|details|production)$/.test(t) && trimRows(ch, /^(style specs|details)$/.test(t))) k = 'none';
+      if (/^production$/.test(t) && k !== 'none' && foldProduction(ch)) k = 'none';
       ch.dataset.vnIn = k;
     });
     relabelPanel();
@@ -683,7 +687,44 @@
         }
       }
     }
+    if (details) tidyDetails(sec, rows, key);
     return !rows.some(r => !r.classList.contains('vn-dp-empty'));
+  }
+  /* Build 820 (design rules): Details says each thing once, in plain case,
+     and every row opens the one edit sheet. The code is already under the
+     name; "Not flagged" says nothing. Rows with their own pencil keep it. */
+  const KEY_W = { 'Style ID': 'Code', 'Base Size': 'Base size', 'Sample Round': 'Sample round', 'Lead Time': 'Lead time', 'Country of Origin': 'Country of origin',
+                  'Fabric State': 'Fabric state', 'Retail Price': 'Retail price', 'Wholesale Price': 'Wholesale price', 'Drop Date': 'Drop date', 'Target Cost': 'Target cost' };
+  function tidyDetails(sec, rows, key){
+    rows.forEach(r => {
+      const k = key(r), v = $('.dp-val', r);
+      if (k === 'Style ID' || k === 'Code') r.classList.add('vn-dp-empty');
+      if (k === 'Flag' && v && /not flagged/i.test(v.textContent || '')) r.classList.add('vn-dp-empty');
+      const kel = $('.dp-key', r); if (kel && KEY_W[k] && !kel.children.length) setTxt(kel, KEY_W[k]);
+      wireRowEdit(r);
+    });
+  }
+  function wireRowEdit(r){
+    if (r.__vnEdit) return; r.__vnEdit = true;
+    const v = $('.dp-val', r) || r;
+    if ($('[onclick], button, svg', v)) return;   // it has its own way to change it
+    r.classList.add('vn-dp-tap');
+    r.setAttribute('role', 'button'); r.tabIndex = 0;
+    const go = ev => { if (ev.target.closest && ev.target.closest('a, button, input, select, [onclick]')) return; call('dpEdit'); };
+    r.addEventListener('click', go);
+    r.addEventListener('keydown', ev => { if (ev.key === 'Enter') go(ev); });
+  }
+  /* Build 820: a Production section with only "Fabric state" in it reads as
+     one more row of Details. Returns true when the section has nothing left. */
+  function foldProduction(sec){
+    const det = $$('#dp-body > *').find(c => /^(style specs|details)$/i.test(((($('.dp-sec-title', c) || {}).textContent) || '').trim()));
+    if (!det) return false;
+    const rows = $$('.dp-row', sec).filter(r => !r.classList.contains('vn-dp-empty'));
+    if (!rows.length || rows.length > 2) return false;
+    const last = $$('.dp-row', det).pop(); if (!last) return false;
+    let at = last;
+    rows.forEach(r => { at.insertAdjacentElement('afterend', r); at = r; const kel = $('.dp-key', r); const k = (((kel || {}).textContent) || '').trim(); if (kel && KEY_W[k] && !kel.children.length) setTxt(kel, KEY_W[k]); wireRowEdit(r); });
+    return true;
   }
   /* Build 777: plain words in the panel (display only; the classic panel is
      redrawn on every open, so this runs on each sync and changes nothing the
@@ -1064,6 +1105,9 @@
   function syncPanel(){
     const p = P(); if (!p) return;
     const isOpen = p.classList.contains('open');
+    // Build 820: on a phone an open product covers the module's own title row
+    // (its "+ Product" and "…"), so the product page has one head.
+    if (H.classList.contains('vn-p-dpopen') !== isOpen) H.classList.toggle('vn-p-dpopen', isOpen);
     const sid = ST().currentStyleId || null;
     if (!isOpen) {
       if (dp.open) { dp.open = false; giveBackAll(); }

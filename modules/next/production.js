@@ -114,7 +114,8 @@
     const mm = !x.s && /^([A-Z]{2,}-[A-Z0-9-]+)\s+(.+)$/.exec(nm); if (mm) { code = mm[1]; nm = mm[2]; }
     const col = x.po.colour || (x.s && x.s.colors) || '';
     const sub = [col, x.units + ' unit' + (x.units === 1 ? '' : 's'), x.who, code].filter(Boolean).join(' · ');
-    const why = st === 'bad' ? (x.dc.short || ST_L.bad) : st === 'warn' && x.miss.length > 1 ? x.miss.length + ' things to settle' : '';
+    // Build 820: one next step per run; the rest to settle is on its run page.
+    const why = st === 'bad' ? (x.dc.short || ST_L.bad) : '';
     return '<button type="button" class="vn-row vn-pp-run" data-run="' + esc(x.po.id) + '"><span class="vn-pp-dot ' + st + '" aria-hidden="true"></span>'
       + '<span class="vn-pp-sn"><b>' + esc(nm) + '</b><small>' + esc(sub) + '</small></span>'
       + '<span class="vn-pp-nx"><b class="' + st + '">' + esc(x.next) + '</b>' + (why ? '<small>' + esc(why) + '</small>' : '') + '</span><i aria-hidden="true">›</i></button>';
@@ -183,7 +184,9 @@
     const make = d.rows.filter(r => r.toMake > 0 || r.run);
     const units = make.reduce((a, r) => a + r.toMake, 0);
     const c = { bad: 0, warn: 0, ok: 0 }; d.info.forEach(x => c[x.st]++);
-    const bits = [plural2(make.length, 'product') + ', ' + units + ' units', plural2(d.info.length, 'run')];
+    // Build 820: the runs counted are the ones listed (runs for products no
+    // longer in the line have their own row and are not counted here).
+    const bits = [plural2(make.length, 'product') + ', ' + units + ' units', plural2(d.info.filter(x => x.s).length, 'run')];
     if (c.bad) bits.push(c.bad + " can't make delivery");
     let h = '<div class="vn-pp-hrow"><div class="vn-pp-h">' + esc(d.sea) + ' plan</div><button type="button" class="vn-pp-info" data-a="info" aria-label="How the plan works">ⓘ</button></div>'
       + '<div class="vn-pp-line">' + esc(bits.join(' · ')) + '</div>';
@@ -207,7 +210,7 @@
       const order = ['bad', 'warn', 'ok'];
       const list = d.info.slice().sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st));
       const gone = list.filter(x => !x.s), live = list.filter(x => x.s);
-      h += secH('In progress', d.info.length, c.bad ? 'bad' : c.warn ? 'warn' : 'ok', 'vn-pp-runs-h') + '<div class="vn-list">' + live.map(x => runRow(x, x.st)).join('');
+      h += secH('In progress', live.length, c.bad ? 'bad' : c.warn ? 'warn' : 'ok', 'vn-pp-runs-h') + '<div class="vn-list">' + live.map(x => runRow(x, x.st)).join('');
       if (gone.length) {
         h += '<button type="button" class="vn-row vn-pp-allrow vn-pp-gone" data-a="gone"><span class="vn-pp-sn"><b>' + plural2(gone.length, 'run') + ' for products no longer in the line</b>'
           + '<small>Open one to see its factory and code.</small></span><span class="vn-rt">' + (V.gone ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>';
