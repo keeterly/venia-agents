@@ -272,6 +272,7 @@
     try { logActivity('Cut ticket opened for run ' + (d.id || 'draft') + ' (' + (s.name || '') + ', ' + units + ' units)'); } catch(e){}
   }
   window.vnCutTicket = cutTicket;
+  window.vnSizesSheet = openSheet;   // Build 799: the product sheet's By size
 
   /* ── hooks: after the classic draws ─────────────────────────────────── */
   function wrap(name, after){

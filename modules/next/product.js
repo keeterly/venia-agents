@@ -65,7 +65,8 @@
     { grp: 'item', label: 'Fit notes', go: () => goPage('fitnotes'), is: () => curPage() === 'fitnotes' },
     /* "+ Run" is the primary on Production; these are its other ways in. */
     { grp: 'make', label: 'Start a production run', when: () => !onProd(), go: () => call('rsPickStyle') },
-    { grp: 'make', label: 'Produce one product', when: () => onProd() && !!(VN.production && curPage() === 'production' && VN.production.primary()), go: () => call('rsPickStyle') },
+    { grp: 'make', label: 'Run for another product', when: onProd, go: () => call('rsPickStyle') },
+    { grp: 'make', label: 'SKUs', when: () => onProd() && invOn(), go: () => goPage('articles'), is: () => curPage() === 'articles' },
     { grp: 'make', label: 'New purchase order', when: onProd, go: () => call('poNewChoose') },
     /* Same onclick as the rail's "Sourcing →" and "Line Sheets →" items. */
     { grp: 'make', label: 'Sourcing', go: () => call('srcOpen') },
@@ -190,8 +191,13 @@
   function primaryRun(){ const pp = planPri(); if (pp) pp.run(); else if (onProd()) call('rsPickStyle'); else newStyle(); }
   function primaryLabel(b){
     if (!b) return;
-    const t = planPri() ? 'Plan production' : onProd() ? '+ Run' : '+ Product';
+    // Build 799: on Production the one button is "Start N runs" while products
+    // wait for a run; otherwise there is none ("Run for another product" is in "…").
+    const pp = planPri();
+    const t = pp ? pp.label : onProd() ? '+ Run' : '+ Product';
     if (b.textContent !== t) b.textContent = t;
+    const hide = onProd() && !pp;
+    if (b.hidden !== hide) b.hidden = hide;
   }
 
   /* ── the season, chosen once, in the title ─────────────────────────────
@@ -561,11 +567,12 @@
     const p = curPage();
     if (PROD_PAGES.indexOf(p) < 0 || !seg) { if (sub) sub.remove(); return; }
     const items = [
-      { k: 'runs', label: 'Runs and POs', on: p === 'production', go: () => { goPage('production'); setTimeout(() => { const c = $('#content'); if (c) c.scrollTop = 0; window.scrollTo(0, 0); }, 60); } },
-      { k: 'timeline', label: 'Timeline', on: p === 'timeline', go: () => goPage('timeline') },
-      { k: 'stock', label: 'Stock', on: p === 'articles', go: () => goPage('articles') }
+      { k: 'runs', label: 'Plan', on: p === 'production', go: () => { goPage('production'); setTimeout(() => { const c = $('#content'); if (c) c.scrollTop = 0; window.scrollTo(0, 0); }, 60); } },
+      { k: 'timeline', label: 'Calendar', on: p === 'timeline', go: () => goPage('timeline') },
+      // Build 799: Stock is the stock levels (Inventory) where that's on; the
+      // SKU list is in "…". Without Inventory, Stock is the SKU list as before.
+      { k: 'stock', label: 'Stock', on: p === 'inventory' || p === 'articles', go: () => goPage(invOn() ? 'inventory' : 'articles') }
     ];
-    if (invOn()) items.push({ k: 'inv', label: 'Inventory', on: p === 'inventory', go: () => goPage('inventory') });
     const sig = items.map(i => i.k + (i.on ? '*' : '')).join(',');
     if (!sub) { sub = document.createElement('div'); sub.className = 'vn-psub'; sub.setAttribute('role', 'tablist'); }
     if (sub.previousElementSibling !== seg) seg.insertAdjacentElement('afterend', sub);
