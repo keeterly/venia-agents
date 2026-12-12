@@ -43,6 +43,8 @@
       { label: 'Log a roll from its tag', go: () => call('vnRollLog', {}), when: () => !!fn('vnRollLog') },   // Build 858
       { label: 'Add supplier', go: () => call('openVendorModal'), when: () => !tabOn('suppliers') },
       { label: 'Ask a supplier for a sample or quote', go: () => call('srcAskOpen'), when: () => !tabOn('asks') },
+      /* Build 859: the classic "✦ Source suppliers" left the filter row. */
+      { label: 'Find new suppliers with Enigma', go: () => call('plmSourceVendors'), when: () => tabOn('suppliers') && !!fn('plmSourceVendors') },
       '-',
       { label: 'All purchase orders', go: () => { call('cpGoto', 'plm'); setTimeout(() => call('goTo', 'production'), 60); }, when: () => fn('goTo') && fn('cpGoto') }
     ],
