@@ -1,6 +1,6 @@
-/* VENIA OS, next design (Build 756). OPT-IN, THIS DEVICE ONLY.
+/* VENIA OS, next design (Build 756). THE DEFAULT SINCE BUILD 854.
    Loaded by the small loader in venia-control-panel-v1.html only when
-   localStorage.venia_next === '1' (set by /next, cleared by /classic).
+   on unless localStorage.venia_next === '0' (Build 854: the default; /classic sets '0', /next sets '1').
    It changes how the screens read, never what they hold:
    - no STATE key, no save(), no storage of its own except the switch itself;
    - every button it shows clicks the app's own button or nav item, so each
@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '852',
+    version: '854',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -34,7 +34,7 @@
     menu: openMenu,
     sheet: openSheet,
     closeSheet,
-    classic(){ try { localStorage.removeItem('venia_next'); } catch(e){} location.href = '/?next=0'; },
+    classic(){ try { localStorage.setItem('venia_next', '0'); } catch(e){} location.href = '/?next=0'; },
     askEnigma(text){
       const inp = $('#sk-bar input, #sk-bar textarea, .sk-bar input, .sk-bar textarea, #sk-input');
       if (inp) { if (text) { inp.value = text; inp.dispatchEvent(new Event('input', { bubbles:true })); } inp.focus(); return true; }
@@ -475,9 +475,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'tracker', 'socphotos', 'receipts', 'enigma', 'sizes', 'runpage'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=852';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=854';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=852'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=854'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
