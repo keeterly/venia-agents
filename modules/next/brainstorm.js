@@ -293,7 +293,8 @@
   function loadPeople(){
     if (people || peopleAsk) return peopleAsk;
     const cl = window.__sbClient; if (!cl) return null;
-    peopleAsk = Promise.resolve(cl.rpc('venia_boards_people')).then(r => {
+    // Build 848: Brainstorm's own list (it borrowed Boards' until Boards became its own module).
+    peopleAsk = Promise.resolve(cl.rpc('venia_brainstorm_people')).then(r => (r && r.error) ? cl.rpc('venia_boards_people') : r).then(r => {
       people = ((r && r.data) || []).map(x => String((x && x.email) || x || '').toLowerCase()).filter(Boolean);
       people = Array.from(new Set(people)).sort();
       try { paint(); } catch(e){}
@@ -324,6 +325,45 @@
       call('dumpAssign', id, cid || '', b.getAttribute('data-to'));
     });
     if (!people) { const p = loadPeople(); if (p) p.then(() => { if (body.isConnected) { try { VN.closeSheet(); } catch(e){} assignSheet(id, cid); } }); }
+  }
+  /* Build 848: a goal links to a board instead of being copied onto one.
+     The link is { id, title } on the goal (dumpSetBoard); the board shows
+     which goal it's for. Only boards you can see are offered. */
+  const boardsOn = () => { try { return typeof window.veniaBoardsOn !== 'function' || !!window.veniaBoardsOn(); } catch(e){ return true; } };
+  function linkSheet(id){
+    const g = goalOf(id); if (!g) return;
+    const body = VN.sheet('Link a board', '<p class="vn-bs-p">“' + esc(String(g.t || '').slice(0, 80)) + '”</p>'
+      + '<input type="search" class="vn-bs-bq" placeholder="Search boards" aria-label="Search boards">'
+      + '<div class="vn-list vn-bs-blist"><p class="vn-bs-p">Loading your boards…</p></div>');
+    const list = body.querySelector('.vn-bs-blist'), q = body.querySelector('.vn-bs-bq');
+    let boards = [];
+    const draw = () => {
+      const t = String(q.value || '').trim().toLowerCase();
+      const hit = boards.filter(b => !t || String(b.title || '').toLowerCase().indexOf(t) >= 0).slice(0, 60);
+      list.innerHTML = hit.length ? hit.map(b => '<button type="button" class="vn-row vn-bs-who' + (g.board && g.board.id === b.id ? ' on' : '') + '" data-bid="' + esc(b.id) + '" data-bt="' + esc(b.title || 'Board') + '"><span>' + esc(b.title || 'Board') + '</span></button>').join('')
+        : '<p class="vn-bs-p">' + (boards.length ? 'No board matches that.' : 'No boards yet. Make one in Boards, then link it here.') + '</p>';
+    };
+    q.addEventListener('input', draw);
+    list.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-bid]'); if (!b) return;
+      try { VN.closeSheet(); } catch(e){}
+      call('dumpSetBoard', id, { id: b.getAttribute('data-bid'), title: b.getAttribute('data-bt') });
+    });
+    const sb = window.__sbClient;
+    if (!sb) { list.innerHTML = '<p class="vn-bs-p">Sign in to see your boards.</p>'; return; }
+    sb.from('venia_boards').select('id,title,updated_at').eq('workspace_id', window.VENIA_TENANT || 'main').is('trashed_at', null).order('updated_at', { ascending: false }).limit(300)
+      .then(r => { if (r.error) throw r.error; boards = r.data || []; if (body.isConnected) draw(); })
+      .catch(() => { if (body.isConnected) list.innerHTML = '<p class="vn-bs-p">Couldn’t load your boards. Try again in a moment.</p>'; });
+  }
+  function boardItems(id){
+    const g = goalOf(id); if (!g || !boardsOn()) return [];
+    const close = () => { try { VN.closeSheet(); } catch(e){} };
+    if (!g.board) return [{ label: 'Link a board', run: () => { close(); linkSheet(id); } }];
+    return [
+      { label: 'Open ' + String(g.board.title || 'the board').slice(0, 40), run: () => { close(); try { call('dumpClose'); } catch(e){} call('veniaOpenBoards', g.board.id); } },
+      { label: 'Link another board', run: () => { close(); linkSheet(id); } },
+      { label: 'Unlink the board', run: () => { close(); call('dumpSetBoard', id, null); } }
+    ];
   }
   function shareItems(id){
     const g = goalOf(id); if (!g) return [];
@@ -495,6 +535,7 @@
       : { label: 'Mind map', run: () => { close(); call('dumpTab', 'map'); } });
     items.push('-');
     shareItems(id).forEach(x => items.push(x));
+    boardItems(id).forEach(x => items.push(x));
     items.push('-');
     items.push({ label: g.done ? 'Reopen goal' : 'Mark goal done', run: () => { close(); call('dumpToggle', id); } });
     items.push({ label: 'Delete goal', danger: true, run: () => { close(); askDeleteGoal(id); } });
@@ -514,9 +555,12 @@
     first(top).forEach(c => { rows.push(row(c, 0)); first(under(c.id)).forEach(k => { rows.push(row(k, 1)); first(under(k.id)).forEach(k2 => rows.push(row(k2, 2))); }); });
     const late = daysUntil(g.due) != null && daysUntil(g.due) < 0 && !g.done;
     return '<p class="vn-bs-gsub' + (late ? ' late' : '') + '">' + esc(goalWords(g) + (g.team ? ' · shared with the team' + (g.to ? ', for ' + nameOf(g.to) : '') : '')) + '</p>'
+      + (g.board && boardsOn() ? '<button type="button" class="vn-row vn-bs-gboard" data-ga="board"><span>Board</span><span class="vn-bs-gt">' + esc(g.board.title || 'Board') + ' ›</span></button>' : '')
       + (rows.length ? '<div class="vn-list vn-bs-gsteps">' + rows.join('') + '</div>' : '<p class="vn-bs-p">No steps yet.</p>')
       + '<button type="button" class="vn-btn vn-bs-gadd" data-ga="add">+ Add a step</button>';
   }
+  // A board's "For goal" opens the goal here (the shell's boards:open-goal).
+  window.vnBsOpenGoal = function(id){ if (on() && goalOf(id)) goalSheet(id); };
   function goalSheet(id){
     const g = goalOf(id); if (!g) return;
     const body = VN.sheet(String(g.t || 'Goal'), goalBody(id));
@@ -544,6 +588,7 @@
       }
       const a = ev.target.closest('[data-ga]');
       if (a && a.dataset.ga === 'add') openInPlace(id, () => call('dumpAddChild', id));
+      if (a && a.dataset.ga === 'board') { const g = goalOf(id); if (g && g.board) { try { VN.closeSheet(); } catch(e){} try { call('dumpClose'); } catch(e){} call('veniaOpenBoards', g.board.id); } }
     });
   }
   /* Rows: a closed goal is its name and count, then its next step and date;

@@ -120,6 +120,19 @@ const isWebUrl = (t) => /^https?:\/\/\S+$/i.test(t);
 export default function Board({ boardId, commentId, find }) {
   const [initial, setInitial] = useState(null);
   const [meta, setMeta] = useState(null);
+  // Build 848: the Brainstorm goal this board is for, if a goal you can see
+  // links to it. Read only; nothing is copied from Brainstorm.
+  const [goal, setGoal] = useState(null);
+  useEffect(() => {
+    let off = false; setGoal(null);
+    store.brainstormData().then(d => {
+      if (off || !d) return;
+      const all = [...(d.mine || []), ...(d.dump || [])];
+      const g = all.find(i => i && i.board && i.board.id === boardId && !i.done) || all.find(i => i && i.board && i.board.id === boardId);
+      if (g) setGoal({ id: g.id, t: String(g.t || 'A goal') });
+    }).catch(() => {});
+    return () => { off = true; };
+  }, [boardId]);
   const [trail, setTrail] = useState([]);
   const [kids, setKids] = useState([]);   // boards whose parent is this one
   const [status, setStatus] = useState('');
@@ -2140,6 +2153,7 @@ export default function Board({ boardId, commentId, find }) {
           {trail.map(b => <React.Fragment key={b.id}><span className="sep">/</span><button className={'crumb' + (backHot === b.id ? ' hot' : '')} data-drop-board={b.id} onClick={() => { save(); go('/b/' + b.id); }}>{b.title}</button></React.Fragment>)}
           <span className="sep">/</span>
           {meta && <input className="title" defaultValue={meta.title} readOnly={!store.canEdit} key={meta.id} onBlur={e => rename(e.target.value)} onKeyDown={e => e.key === 'Enter' && e.target.blur()} />}
+          {goal && inHost && <button className="for-goal" title="Open this goal in Brainstorm" onClick={() => { save(); tellHost('boards:open-goal', { id: goal.id }); }}>For: {goal.t.length > 40 ? goal.t.slice(0, 40) + '…' : goal.t}</button>}
         </nav>
         {store.canEdit && api && (
           <div className="actions edit-actions" onClick={e => { if (e.target.closest('.act.closes')) setTools(false); }}>
