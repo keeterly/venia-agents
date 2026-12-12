@@ -374,7 +374,13 @@
     const d = rows(); const r = d && d.rows.find(x => x.m.id === id);
     if (r) { openFabric(id); return; }
     const m = matById(id); if (!m) { call('openMatModal', id); return; }
-    VN.sheet(m.name || 'Material', plainMatHtml(m), { more: [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }] });
+    // Build 853: the Brainstorm goals this material is for, and Add to a goal.
+    const gs = typeof window.vnBsGoalsFor === 'function' ? window.vnBsGoalsFor('material', id) : [];
+    const forHtml = gs.length ? '<p class="vn-bs-forline"><span>For</span>' + gs.slice(0, 3).map(g => '<button type="button" data-g="' + esc(g.id) + '">' + esc(g.t) + '</button>').join('') + '</p>' : '';
+    const more = [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }];
+    if (typeof window.vnBsTrack === 'function') more.push({ label: 'Add to a goal', run: () => window.vnBsTrack('material', id, m.name || '') });
+    const body = VN.sheet(m.name || 'Material', forHtml + plainMatHtml(m), { more });
+    if (gs.length && body) body.addEventListener('click', ev => { const b = ev.target.closest('[data-g]'); if (b) window.vnBsOpenGoalFrom(b.getAttribute('data-g')); });
   }
   function openFabric(id){
     const d = rows(); const r = d && d.rows.find(x => x.m.id === id); if (!r) return;
