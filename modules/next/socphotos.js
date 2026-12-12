@@ -111,18 +111,23 @@
   }
 
   /* ── choosing from the Photos library ───────────────────────────────── */
-  /* Build 807: Choose from Photos lists what is already in the workspace and
-     every photo in the linked Drive folder, however deep, with a row of
-     folders to narrow it and 120 at a time. A Drive photo gets its record only
+  /* Build 810: Choose from Photos browses the way Photos does (Keeter: "It
+     should be easily filterable so we don't have to scroll to the very
+     bottom"). Folders first as tiles, tap in, a path back, a search over file
+     and folder names, newest first or by name, and it opens in the last
+     folder used on this device. What is already in the workspace (uploads and
+     imports) is one more folder at the top. A Drive photo gets its record only
      when it is added, in the same change as the add, so one Undo takes both. */
   const LIB_STEP = 120;
+  const OWN = 'Uploaded and imported';
+  const thumb = (u) => String(u || '').replace(/=s\d+(-[a-z0-9-]+)?$/i, '=s400');
   function libItems(have){
     const drive = (typeof window.socDrivePhotos === 'function' ? window.socDrivePhotos() : [])
       .filter(x => !have.has(x.aid))
-      .map(x => ({ aid: x.aid, name: x.name, src: String(x.thumb || '').replace(/=s\d+(-[a-z0-9-]+)?$/i, '=s400'), top: x.top || '', path: x.path || '' }));
+      .map(x => ({ aid: x.aid, name: x.name, src: thumb(x.thumb), thumb: x.thumb, segs: x.segs || (x.path ? String(x.path).split(' / ') : []), modified: x.modified || '' }));
     const inDrive = new Set(drive.map(d => d.aid));
     const own = (STATE.mkAssets || []).filter(a => a && a.status !== 'archived' && !have.has(a.id) && !inDrive.has(a.id) && pic(a))
-      .map(a => ({ aid: a.id, name: a.filename || 'Photo', src: pic(a), top: '\u0000own', path: '' }));
+      .map(a => ({ aid: a.id, name: a.filename || 'Photo', src: pic(a), thumb: pic(a), segs: [OWN], modified: a.createdAt || a.updatedAt || '' }));
     return own.concat(drive);
   }
   function library(id){
@@ -130,50 +135,41 @@
     try { if (typeof window.socDriveEnsure === 'function') window.socDriveEnsure(); } catch(e){}
     const have = new Set(p.assetIds || []);
     const picked = [];
-    const st = { top: '', show: LIB_STEP };
+    const saved = typeof window.socDriveViewState === 'function' ? window.socDriveViewState() : { path: [], sort: 'new' };
+    const st = { path: saved.path, sort: saved.sort, q: '', show: LIB_STEP };
     const folder = () => { try { return (STATE.mkSocialPrefs && STATE.mkSocialPrefs.driveFolder) || null; } catch(e){ return null; } };
     const reading = () => { try { return !!(SOC_DRIVE && SOC_DRIVE.reading); } catch(e){ return false; } };
+    const folders = () => { try { return (SOC_DRIVE && SOC_DRIVE.folders) || []; } catch(e){ return []; } };
     const body = document.createElement('div');
     body.className = 'vn-sp-lib';
-    let items = [];
+    body.innerHTML = '<div class="vn-sp-bar"><input type="search" class="vn-sp-q" autocomplete="off" placeholder="Search by name or folder"><button type="button" class="vn-sp-sort"></button></div><div class="vn-sp-res"></div>';
+    const res = $('.vn-sp-res', body), qEl = $('.vn-sp-q', body), sortEl = $('.vn-sp-sort', body);
     function render(){
-      items = libItems(have);
-      const tops = [];
-      const n = {};
-      items.forEach(x => { if (!(x.top in n)) { n[x.top] = 0; tops.push(x.top); } n[x.top]++; });
-      if (st.top && !(st.top in n)) st.top = '';
-      const list = st.top ? items.filter(x => x.top === st.top) : items;
-      const shown = list.slice(0, st.show);
-      const label = t => t === '\u0000own' ? 'Uploaded and imported' : (t || (folder() || {}).name || 'Drive');
-      let h = '';
+      sortEl.textContent = st.sort === 'name' ? 'By name' : 'Newest first';
+      const items = libItems(have);
       if (!items.length) {
-        h = reading() ? '<p class="vn-sp-libp">Reading your Drive folder…</p>'
-          : '<p class="vn-sp-libp">Nothing else in Photos yet. Upload from your device instead.</p>';
-        body.innerHTML = h; return;
+        res.innerHTML = '<p class="vn-sp-libp">' + (reading() ? 'Reading your Drive folder…' : 'Nothing else in Photos yet. Upload from your device instead.') + '</p>';
+        return;
       }
-      h += '<p class="vn-sp-libp">Tap photos to add them in the order you tap.' + (reading() ? ' Still reading your Drive folder…' : '') + '</p>';
-      if (tops.length > 1) {
-        h += '<div class="vn-sp-tops"><button type="button" class="vn-sp-top' + (!st.top ? ' on' : '') + '" data-top="">All <span>' + items.length + '</span></button>'
-          + tops.map(t => '<button type="button" class="vn-sp-top' + (st.top === t ? ' on' : '') + '" data-top="' + esc(t) + '">' + esc(label(t)) + ' <span>' + n[t] + '</span></button>').join('')
-          + '</div>';
-      }
-      let path = null, open = false;
-      shown.forEach(x => {
-        const g = x.top === '\u0000own' ? '\u0000own' : x.path;
-        if (g !== path) {
-          if (open) h += '</div>';
-          path = g;
-          const sub = x.top === '\u0000own' ? 'Uploaded and imported' : (st.top ? x.path.slice(st.top.length).replace(/^ \/ /, '') : x.path) || (st.top ? '' : label(''));
-          if (sub) h += '<div class="vn-sp-libh">' + esc(sub) + '</div>';
-          h += '<div class="vn-sp-libg">'; open = true;
-        }
-        const k = picked.indexOf(x.aid);
-        h += '<button type="button" class="vn-sp-libt' + (k >= 0 ? ' on' : '') + '" data-aid="' + esc(x.aid) + '" aria-label="' + esc(x.name) + '"><img src="' + esc(x.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vn-sp-libn">' + (k >= 0 ? k + 1 : '') + '</span></button>';
-      });
-      if (open) h += '</div>';
-      if (list.length > shown.length) h += '<div class="vn-sp-libmore"><button type="button" class="vn-sp-more" data-more="1">Show more (' + (list.length - shown.length) + ' left)</button></div>';
-      body.innerHTML = h;
+      const b = typeof window.socDriveBrowse === 'function' ? window.socDriveBrowse(items, folders(), st.path, st.q, st.sort) : { path: [], search: false, folders: [], photos: items };
+      st.path = b.path;
+      const root = (folder() || {}).name || 'Photos';
+      let h = '';
+      if (b.search) h += '<div class="vn-sp-crumbs"><span>' + (b.folders.length ? b.folders.length + ' folder' + (b.folders.length === 1 ? '' : 's') + ' and ' : '') + b.photos.length + ' photo' + (b.photos.length === 1 ? '' : 's') + ' found</span></div>';
+      else h += '<div class="vn-sp-crumbs"><button type="button" data-go="[]">' + esc(root) + '</button>'
+        + b.path.map((s, i) => '<span>/</span><button type="button" data-go="' + esc(JSON.stringify(b.path.slice(0, i + 1))) + '">' + esc(s) + '</button>').join('') + '</div>';
+      if (reading()) h += '<p class="vn-sp-libp">Still reading your Drive folder…</p>';
+      if (b.folders.length) h += '<div class="vn-sp-folds">' + b.folders.map(t => '<button type="button" class="vn-sp-fold" data-go="' + esc(JSON.stringify(t.segs)) + '">'
+        + '<span class="vn-sp-fimg">' + (t.cover ? '<img src="' + esc(thumb(t.cover.thumb)) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>'
+        + '<span class="vn-sp-fname">' + esc(t.name) + '</span><span class="vn-sp-fn">' + t.n + ' photo' + (t.n === 1 ? '' : 's') + '</span></button>').join('') + '</div>';
+      const shown = b.photos.slice(0, st.show);
+      if (shown.length) {
+        h += '<div class="vn-sp-libg">' + shown.map(x => { const k = picked.indexOf(x.aid); return '<button type="button" class="vn-sp-libt' + (k >= 0 ? ' on' : '') + '" data-aid="' + esc(x.aid) + '" aria-label="' + esc(x.name) + '"><img src="' + esc(x.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vn-sp-libn">' + (k >= 0 ? k + 1 : '') + '</span></button>'; }).join('') + '</div>';
+        if (b.photos.length > shown.length) h += '<div class="vn-sp-libmore"><button type="button" class="vn-sp-more" data-more="1">Show more (' + (b.photos.length - shown.length) + ' left)</button></div>';
+      } else if (!b.folders.length) h += '<p class="vn-sp-libp">' + (b.search ? 'Nothing matches that.' : 'No photos in this folder.') + '</p>';
+      res.innerHTML = h;
     }
+    const remember = () => { try { if (typeof window.socDriveRemember === 'function' && (!st.path.length || st.path[0] !== OWN)) window.socDriveRemember(st.path, st.sort); } catch(e){} };
     const add = () => {
       if (!picked.length) { toast('Tap the photos to add'); return; }
       const q = post(id); if (!q) return;
@@ -184,21 +180,24 @@
         const r = f && typeof window.socDriveRecord === 'function' ? window.socDriveRecord(f) : null;
         if (r) added.push(r);
       });
-      const ok = new Set(added.map(r => r.id));
-      const ids = (q.assetIds || []).filter(a => asset(a)).concat(picked.filter(a => asset(a) || ok.has(a)));
+      const okIds = new Set(added.map(r => r.id));
+      const ids = (q.assetIds || []).filter(a => asset(a)).concat(picked.filter(a => asset(a) || okIds.has(a)));
       if (setPhotos(id, ids, 'Add ' + plural(picked.length, 'photo'), added)) {
         const x = $('.vn-sheet-wrap .vn-sheet-x'); if (x) x.click();
         toast(picked.length === 1 ? 'Photo added' : picked.length + ' photos added');
       }
     };
-    body.addEventListener('click', ev => {
-      const tp = ev.target.closest('.vn-sp-top');
-      if (tp) { st.top = tp.dataset.top || ''; st.show = LIB_STEP; render(); return; }
+    let qt = 0;
+    qEl.addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { st.q = qEl.value; st.show = LIB_STEP; render(); }, 150); });
+    sortEl.addEventListener('click', () => { st.sort = st.sort === 'name' ? 'new' : 'name'; st.show = LIB_STEP; remember(); render(); });
+    res.addEventListener('click', ev => {
+      const go = ev.target.closest('[data-go]');
+      if (go) { try { st.path = JSON.parse(go.dataset.go) || []; } catch(e){ st.path = []; } st.q = ''; qEl.value = ''; st.show = LIB_STEP; remember(); render(); return; }
       if (ev.target.closest('[data-more]')) { st.show += LIB_STEP; render(); return; }
       const t = ev.target.closest('.vn-sp-libt'); if (!t) return;
       const a = t.dataset.aid, n = picked.indexOf(a);
       if (n >= 0) picked.splice(n, 1); else picked.push(a);
-      $$('.vn-sp-libt', body).forEach(b => { const k = picked.indexOf(b.dataset.aid); b.classList.toggle('on', k >= 0); $('.vn-sp-libn', b).textContent = k >= 0 ? String(k + 1) : ''; });
+      $$('.vn-sp-libt', res).forEach(b => { const k = picked.indexOf(b.dataset.aid); b.classList.toggle('on', k >= 0); $('.vn-sp-libn', b).textContent = k >= 0 ? String(k + 1) : ''; });
       const btn = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (btn) btn.textContent = picked.length ? 'Add ' + picked.length : 'Add';
     });
     render();
