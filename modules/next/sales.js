@@ -68,8 +68,18 @@
       active: [oOpen.length ? 'Deliver their order' : 'Plan their next order', oOpen.length ? 'openorder' : 'quote'],
       inactive: ['Check back later', 'date'] }[st] || ['Make the first approach', 'log'];
     const planned = String(b.nextAction || '').trim();
-    return { text: planned || (b.nextDate ? 'Follow up' : base[0]), date: b.nextDate || '', late: !!safe(() => slFollowUpOverdue(b), false),
+    // Build 816: one short line, the same on the list and the sheet. A long
+    // planned move shows its first words; the whole note sits behind ⓘ.
+    const text = planned ? shortStep(planned) : base[0];
+    return { text, full: planned && text !== planned ? planned : '', date: b.nextDate || '', late: !!safe(() => slFollowUpOverdue(b), false),
       act: base[1], quoteId: qOpen.length ? qOpen[qOpen.length - 1].id : '', orderId: oOpen.length ? oOpen[0].id : '' };
+  }
+  function shortStep(t){
+    t = String(t || '').replace(/\s+/g, ' ').trim();
+    const cut = t.split(/\s[—–-]\s|[.;:]\s|\s\(/)[0].trim();
+    const one = cut.length >= 12 ? cut : t;
+    if (one.length <= 48) return one;
+    return one.slice(0, 46).replace(/\s+\S*$/, '').replace(/[,\s]+$/, '') + '…';
   }
   function quoteNext(q){
     const n = qItems(q), s = q.status || 'draft';
@@ -138,7 +148,7 @@
     const shown = new Set();
     const need = (pc.owed || []).map(o => { shown.add(o.buyerId); return row({ open: 'buyer', id: o.buyerId, name: o.buyer, sub: 'They asked for ' + o.what, rt: o.days + 'd waiting', late: true }); })
       .concat((pc.overdue || []).map(b => { shown.add(b.id); const n = buyerNext(b);
-        return row({ open: 'buyer', id: b.id, name: b.name || 'Unnamed account', sub: stageName(b) + ' · ' + (String(b.nextAction || '').trim() || buyerNext(Object.assign({}, b, { nextAction: '', nextDate: '' })).text), rt: date(b.nextDate), late: n.late }); }));
+        return row({ open: 'buyer', id: b.id, name: b.name || 'Unnamed account', sub: stageName(b) + ' · ' + n.text, rt: date(b.nextDate), late: n.late }); }));
     h += sec('Follow up', need.length || '', need.length > 6 ? ['All ' + need.length + ' in Buyers', 'due'] : null);
     h += need.length ? list(need.slice(0, 6)) : quiet('No follow-up is overdue and nothing a buyer asked for is waiting.');
 
@@ -332,13 +342,17 @@
   const closeThen = (m, fn) => () => { const c = $('.modal-close', m); if (c) c.click(); setTimeout(fn, 60); };
   function nextPanel(m, n, btn){
     const body = $('.modal-body', m); if (!body || !n || !n.text) return;
-    const key = [n.text, n.date || '', n.late ? 1 : 0, btn ? btn.label : ''].join('|');
+    const key = [n.text, n.full || '', n.date || '', n.late ? 1 : 0, btn ? btn.label : ''].join('|');
     let p = $(':scope > .vn-sl-next', body);
     if (p && p.dataset.key === key && p === body.firstElementChild) return;
     if (p) p.remove();
     p = document.createElement('div'); p.className = 'vn-sl-next'; p.dataset.key = key;
-    p.innerHTML = '<div class="vn-sl-next-t"><span>Next step</span><b>' + esc(n.text) + '</b>'
+    p.innerHTML = '<div class="vn-sl-next-t"><span>Next step</span><b>' + esc(n.text)
+      + (n.full ? ' <button type="button" class="vn-sl-why" aria-expanded="false" aria-label="The whole plan">ⓘ</button>' : '') + '</b>'
+      + (n.full ? '<p class="vn-sl-whyt" hidden>' + esc(n.full) + '</p>' : '')
       + (n.date ? '<small' + (n.late ? ' class="vn-late"' : '') + '>' + esc((n.late ? 'Was due ' : 'By ') + date(n.date)) + '</small>' : '') + '</div>';
+    const why = $('.vn-sl-why', p);
+    if (why) why.addEventListener('click', () => { const t = $('.vn-sl-whyt', p); if (!t) return; t.hidden = !t.hidden; why.setAttribute('aria-expanded', String(!t.hidden)); });
     if (btn && btn.run) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-sl-next-b'; b.textContent = btn.label;
       b.addEventListener('click', btn.run); p.appendChild(b);
@@ -359,6 +373,25 @@
       : n.act === 'openorder' && n.orderId ? { label: 'Open the order', run: clickIn(m, '[onclick*="slOpenOrderDetail(\'' + n.orderId + '\')"]') || (has('slOpenOrderDetail') ? closeThen(m, () => slOpenOrderDetail(n.orderId)) : null) }
       : null;
     nextPanel(m, n, btn);
+    // Build 816: one black button per sheet (the next step's). Log stays, plain.
+    $$('button[onclick^="slLogTouchUI("]', m).forEach(x => x.classList.add('vn-sl-plain'));
+    // Said once: the notes repeat the line under the name when they start with it.
+    dedupeNotes(m);
+    isoDates(m);
+  }
+  function dedupeNotes(m){
+    const body = $('.modal-body', m); if (!body) return;
+    const lbl = $$('div', body).find(d => !d.children.length && /^notes$/i.test((d.textContent || '').trim()));
+    const notes = lbl && lbl.nextElementSibling; if (!notes) return;
+    const nt = String(notes.textContent || '').replace(/\s+/g, ' ').trim(); if (nt.length < 20) return;
+    // The line under the name (the fit) is often the first part of the notes.
+    $$('div, span', body).forEach(d => {
+      if (d === notes || d.contains(notes) || notes.contains(d) || d.children.length) return;
+      const t = String(d.textContent || '').replace(/\s+/g, ' ').trim();
+      if (t.length < 20 || nt.indexOf(t) !== 0) return;
+      d.classList.add('vn-sl-dup');
+      const br = d.previousElementSibling; if (br && br.tagName === 'BR' && br.nextSibling === d) br.classList.add('vn-sl-dup');
+    });
   }
   function decorateQuote(m){
     const e = $('.sheet-foot button[onclick*="slOpenQuoteModal("]', m);
@@ -374,6 +407,18 @@
       : n.act === 'confirm' ? { label: 'Make the buyer’s copy', run: clickIn(m, 'button[onclick*="slConfirmDoc"]') }
       : null;
     nextPanel(m, n, btn);
+    // Build 816: the next step is the one black button; the foot's own filled
+    // buttons go plain unless they are that same step.
+    $$('.sheet-foot button.btn-primary, .sheet-foot button.ag-btn-primary, .sheet-foot .btn-gold', m).forEach(x => x.classList.add('vn-sl-plain'));
+    isoDates(m);
+  }
+  // Build 816: "2026-12-01" reads "Dec 1, 2026" in the sheets' own text.
+  function isoDates(m){
+    const body = $('.modal-body', m); if (!body) return;
+    const w = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, null);
+    const hits = [];
+    while (w.nextNode()) { const n = w.currentNode; if (/\b20\d\d-\d\d-\d\d\b/.test(n.nodeValue) && !(n.parentElement && n.parentElement.closest('input,textarea,select,.vn-sl-next'))) hits.push(n); }
+    hits.forEach(n => { const v = n.nodeValue.replace(/\b(20\d\d-\d\d-\d\d)\b/g, (x) => date(x)); if (v !== n.nodeValue) n.nodeValue = v; });
   }
   function decorateOrder(m){
     const t = $('.modal-title', m); const id = t && (/#(.+)$/.exec(t.textContent.trim()) || [])[1];
@@ -391,6 +436,15 @@
       else if (chk) btn = { label: 'Check payment', run: () => chk.click() };
     }
     nextPanel(m, n, btn);
+    // Build 816: "From quote …" said once, and no record codes in it.
+    const head = $$('.modal-body > div', m).find(d => !d.classList.contains('vn-sl-next'));
+    if (head && !head.__vn816) {
+      head.__vn816 = true;
+      const tn = [...head.childNodes].filter(x => x.nodeType === 3 && /From quote\b/.test(x.nodeValue));
+      if (tn.length > 1) { const a = tn[0], br = a.previousSibling; a.remove(); if (br && br.nodeName === 'BR') br.remove(); }
+      [...head.childNodes].forEach(x => { if (x.nodeType === 3 && /From quote\s+\S+/.test(x.nodeValue)) x.nodeValue = x.nodeValue.replace(/From quote\s+(QT\S+|\[redacted\])/, 'From its quote'); });
+    }
+    isoDates(m);
   }
   const SHEETS = { 'sl-ord-modal': (m) => { foldOrderSheet(); decorateOrder(m); }, 'sl-quote-detail': decorateQuote, 'sl-acct-modal': decorateBuyer };
   function decorate(m){
