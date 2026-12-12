@@ -167,7 +167,8 @@
         if (b.photos.length > shown.length) h += '<div class="vn-sp-libmore"><button type="button" class="vn-sp-more" data-more="1">Show more (' + (b.photos.length - shown.length) + ' left)</button></div>';
       } else if (!b.folders.length) h += '<p class="vn-sp-libp">' + (b.search ? 'Nothing matches that.' : 'No photos in this folder.') + '</p>';
       // Build 815: the reading note goes last, so nothing above it moves when it goes.
-      if (reading()) h += '<p class="vn-sp-libp vn-sp-libr">Still reading your Drive folder…</p>';
+      // Build 819: a kept list is checked quietly, so no note then.
+      if (reading() && !(function(){ try { return !!SOC_DRIVE.cached; } catch(e){ return false; } })()) h += '<p class="vn-sp-libp vn-sp-libr">Still reading your Drive folder…</p>';
       paintRes(h);
     }
     /* Build 815: Keeter, Dec 11: "Choose from photos bounces around due to
