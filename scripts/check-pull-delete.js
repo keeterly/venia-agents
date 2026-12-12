@@ -19,7 +19,9 @@ run(`STATE.prPulls=[{id:'P',client:'Landon',updatedAt:'${T0}',payment:{status:'p
      STATE.prPulls[0].payment.checkedAt='2026-12-12T08:43:09.473Z'; veniaStampUpdated();`);
 ok('a Stripe re-check does not move the pull\'s last edit', run('STATE.prPulls[0].updatedAt') === T0);
 run(`STATE.prPulls[0].payment.status='expired'; veniaStampUpdated();`);
-ok('a real payment answer still does', run('STATE.prPulls[0].updatedAt') !== T0);
+ok('a background status answer does not either (Build 866)', run('STATE.prPulls[0].updatedAt') === T0);
+run(`STATE.prPulls[0].client='Landon B.'; veniaStampUpdated();`);
+ok('a person\'s edit still does', run('STATE.prPulls[0].updatedAt') !== T0);
 
 const pull = (ua, chk) => ({ id: 'P', client: 'Landon', updatedAt: ua, payment: { status: 'pending', checkedAt: chk } });
 const base = { prPulls: [pull(T0, '2026-12-01T00:00:00Z'), { id: 'Q', client: 'Emmy', updatedAt: T0 }] };
@@ -43,6 +45,14 @@ out = ctx.mergeSnapshots(base, { prPulls: [pull('2026-12-12T08:43:09.473Z', 'x')
   { prPulls: [base.prPulls[1]], _tomb: { P: tDel } });
 ok('the other device drops it too, though its own stone is older', !out.prPulls.some(p => p.id === 'P'));
 ok('the newest stone time is kept', Number(out._tomb.P) === tDel);
+
+// 4b. Dec 12, 6:40 AM: a device that had not synced yet re-checked Stripe before
+// its first merge (pending -> expired, no stamp now) and must not bring it back.
+run(`STATE = { prPulls: [{ id:'P', client:'Landon', updatedAt:'${T0}', payment:{ status:'pending', checkedAt:'x' } }], _tomb: {} }; window.__recHash = {}; veniaStampUpdated();
+     STATE.prPulls[0].payment.status='expired'; STATE.prPulls[0].payment.checkedAt='y'; veniaStampUpdated();`);
+out = ctx.mergeSnapshots({ prPulls: [{ id:'P', client:'Landon', updatedAt: T0, payment:{ status:'pending', checkedAt:'x' } }] },
+  { prPulls: ctx.STATE.prPulls }, { prPulls: [], _tomb: { P: tDel } });
+ok('a stale device\'s Stripe answer does not undo the delete', !out.prPulls.some(p => p.id === 'P'));
 
 // 5. styles keep the old rule (an edit beats a delete)
 const sb = { styles: [{ id: 'S', name: 'A', updatedAt: T0 }] };
