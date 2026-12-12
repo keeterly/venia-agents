@@ -363,6 +363,8 @@
     // Light the tab of the screen you're on; Sourcing lights Product when it has no tab.
     let sp = SCREEN_SPACE[key] || null;
     if (sp === 'sourcing' && want.indexOf('sourcing') < 0) sp = 'product';
+    // Build 864: Brainstorm opens over the page you were on; while it's open its own tab is lit.
+    { const ds = document.getElementById('dump-sheet'); if (ds && !ds.hasAttribute('data-solo')) sp = 'brainstorm'; }
     $$('.mob-nav-item[data-space]', nav).forEach(b => { const a = b.dataset.space === sp; if (b.classList.contains('active') !== a) b.classList.toggle('active', a); });
   }
   VN.tabModules = tabModules;
@@ -494,9 +496,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'tracker', 'socphotos', 'receipts', 'enigma', 'sizes', 'runpage', 'connections', 'rolls', 'tabbar'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=863';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=864';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=863'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=864'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
