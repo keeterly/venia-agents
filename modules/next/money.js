@@ -79,6 +79,7 @@
      panel, most important first, each with the classic fix it stands for. */
   let cache = null;   // read once per classic render of #cmd-cfo-body
   let stepI = 0;      // which warning the Next step panel shows (view state only)
+  const whyOpen = { step: false, fine: false };   // Build 805: which ⓘ is open (view state only)
   const money = (n) => safe(() => veniaMoney(n), '$' + Math.round(n || 0).toLocaleString());
   const signedOutNow = () => safe(() => !!window.__syncNoSession || !!(window.__syncAuthPaused && window.__syncAuthPaused()), false);
   function lowest(cal){
@@ -137,7 +138,9 @@
     const n = c.sync ? daysAgo(c.sync) : null;
     const ac = c.accts || { linked: 0, live: 0 };
     if (c.connected && ac.linked && !ac.live) {
-      out.push({ k: 'reconnect', text: 'Reconnect your bank', sub: 'Your bank stopped sending new transactions' + (c.dataDay ? ' after ' + niceDate(c.dataDay) : '') + ', so the figures below stop there. Sync now can’t bring more in. Reconnecting is read only.', label: 'Reconnect',
+      // Build 805: one line; the explanation is behind ⓘ.
+      out.push({ k: 'reconnect', text: 'Reconnect your bank', sub: c.dataDay ? 'No new bank data since ' + niceDate(c.dataDay) + '.' : 'No new bank data is coming in.',
+        why: 'Your bank stopped sending new transactions, so the figures below stop there. Sync now can’t bring more in. Reconnecting is read only.', label: 'Reconnect',
         run: () => { if (has('bankConnect')) bankConnect(); } });
     } else if ((L && L.action === 'sync' && (L.tone === 'red' || !c.syncedToday)) || (n != null && n > 2)) {
       out.push({ k: 'sync', text: n != null && n > 0 ? 'Bank data is ' + n + ' day' + (n === 1 ? '' : 's') + ' old' : 'Bank data is behind',
@@ -165,7 +168,8 @@
     if (stepI >= list.length) stepI = 0;
     const s = list[stepI];
     return '<div class="vn-cmd-next' + (s.k === 'signin' || s.late ? ' late' : '') + '"><div class="vn-cmd-next-t"><span>' + (stepI === 0 ? 'Next step' : 'Also (' + (stepI + 1) + ' of ' + list.length + ')') + '</span><b>' + esc(s.text) + '</b>'
-      + (s.sub ? '<small>' + esc(s.sub) + '</small>' : '') + '</div>'
+      + (s.sub ? '<small>' + esc(s.sub) + (s.why ? ' <button type="button" class="vn-cmd-i" data-act="why-step" aria-label="Why" aria-expanded="' + whyOpen.step + '">ⓘ</button>' : '') + '</small>' : '')
+      + (s.why && whyOpen.step ? '<small class="vn-cmd-why2">' + esc(s.why) + '</small>' : '') + '</div>'
       + '<div class="vn-cmd-next-a"><button type="button" class="vn-cmd-next-b" data-act="step"' + (s.disabled ? ' disabled' : '') + '>' + esc(s.label) + '</button>'
       + (list.length > 1 ? '<button type="button" class="vn-cmd-link vn-cmd-next-n" data-act="stepnext">' + (stepI + 1 < list.length ? 'Next (' + (stepI + 2) + ' of ' + list.length + ')' : 'Back to the first') + '</button>' : '')
       + '</div></div>';
@@ -196,9 +200,12 @@
     else if (neg >= 0) later = 'Over 90 days the lowest point is ' + money(lo90.endCash) + ', ' + weekOf(lo90) + '.';
     else if (c.cal90 && c.cal90.floorBreach && !(floor > 0 && lo.endCash < floor)) later = 'Further out, cash falls under your floor the week of ' + shortDate(c.cal90.floorBreach.start) + '.';
     else if (lo90) later = 'Over 90 days the lowest point is ' + money(lo90.endCash) + ', ' + weekOf(lo90) + '.';
-    const note = ['Bills and payments with dates, plus costs estimated from your bank history.', c.unfiled ? c.unfiled.toLocaleString() + ' transactions aren’t sorted yet, so spending is a guess.' : ''].filter(Boolean).join(' ');
+    // Build 805: said once. Unsorted spending is the Next step's to say; the
+    // rest of the note is behind ⓘ by the question.
+    const note = 'Bills and payments with dates, plus costs estimated from your bank history.';
     return '<section class="vn-cmd-ans">'
-      + '<span class="vn-cmd-hl">Next 30 days: can you pay what’s due?</span>'
+      + '<span class="vn-cmd-hl">Next 30 days: can you pay what’s due? <button type="button" class="vn-cmd-i" data-act="why-fine" aria-label="How this is worked out" aria-expanded="' + whyOpen.fine + '">ⓘ</button></span>'
+      + (whyOpen.fine ? '<small class="vn-cmd-fine">' + esc(note) + (c.sync ? ' Bank as of ' + esc(niceDate(c.sync)) + '.' : '') + ' Read-only: nothing here can move money.</small>' : '')
       + '<b class="vn-cmd-verdict' + (tone ? ' ' + tone : '') + '">' + esc(verdict) + '</b>'
       + '<span class="vn-cmd-why">' + esc(why) + '</span>'
       + '<div class="vn-cmd-figs">'
@@ -208,7 +215,6 @@
       + fig('Lowest point', money(lo.endCash), lo.i < 0 ? 'today' : cap(weekOf(lo)), lo.endCash < 0 ? 'neg' : (floor > 0 && lo.endCash < floor) ? 'warn' : '')
       + '</div>'
       + (later ? '<div class="vn-cmd-later"><span>' + esc(later) + '</span> <button type="button" class="vn-cmd-link" data-act="cal">See the cash calendar</button></div>' : '')
-      + '<small class="vn-cmd-fine">' + esc(note) + (c.sync ? ' Bank as of ' + esc(niceDate(c.sync)) + '.' : '') + ' Read-only: nothing here can move money.</small>'
       + '</section>';
   }
 
@@ -254,7 +260,9 @@
     const yr = [];
     if (ops && !(zero(ops) && !c.connected)) {
       const l = /before/i.test(ops.l) ? 'Profit or loss this year, before cost of goods' : 'Profit or loss this year';
-      const s = plain(ops.s).replace(/^on (\S+) revenue/i, 'On $1 of sales').replace(/(\S+) not sorted/, '$1 of spending not sorted yet').replace(/no cost of goods without Product/i, 'no product costs yet');
+      // Build 805: unsorted spending is said once, in the Next step.
+      const s = plain(ops.s).replace(/^on (\S+) revenue/i, 'On $1 of sales').replace(/no cost of goods without Product/i, 'no product costs yet')
+        .split(/\s*·\s*/).filter(x => !/not sorted/i.test(x)).join(' · ');
       yr.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-go="cmd-money"><div class="vn-cmd-main">' + esc(l) + '<small>' + esc(s) + '</small></div><span class="vn-cmd-amt' + (ops.neg ? ' vn-late' : '') + '">' + esc(ops.v) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
     }
     if (po && !(zero(po) && !c.connected)) yr.push('<div class="vn-row vn-cmd-row" role="button" tabindex="0" data-go="cmd-plan"><div class="vn-cmd-main">' + esc(plain(po.l)) + '<small>' + esc(cap(plain(po.s))) + '</small></div><span class="vn-cmd-amt">' + esc(po.v) + '</span><span class="vn-cmd-chev" aria-hidden="true">›</span></div>');
@@ -286,10 +294,11 @@
         ev.stopPropagation();
         const k = a.dataset.act;
         if (k === 'step') { const s = (p.__steps || [])[stepI]; if (s && s.run) s.run(); }
-        else if (k === 'stepnext') { stepI = stepI + 1 < (p.__steps || []).length ? stepI + 1 : 0; p.__html = ''; }
+        else if (k === 'stepnext') { stepI = stepI + 1 < (p.__steps || []).length ? stepI + 1 : 0; whyOpen.step = false; p.__html = ''; }
         else if (k === 'chase') { const c = chaseCard(); if (c) c.click(); }
         else if (k === 'connect') connectBank();
         else if (k === 'cal') openCalendar();
+        else if (k === 'why-step' || k === 'why-fine') { const w = k.slice(4); whyOpen[w] = !whyOpen[w]; p.__html = ''; }
         VN.schedule(); return;
       }
       const g = t.closest('[data-go]'); if (g) { show(g.dataset.go); return; }
@@ -310,7 +319,7 @@
     p.__steps = steps(cache);
     // A new warning on top (signed out, say) shows first again.
     const sig = p.__steps.map(x => x.k).join('|');
-    if (p.__sig !== sig) { if (p.__sig != null) stepI = 0; p.__sig = sig; }
+    if (p.__sig !== sig) { if (p.__sig != null) stepI = 0; p.__sig = sig; whyOpen.step = false; }
     const html = overviewHTML(cache);
     if (p.__html !== html) { p.__html = html; p.innerHTML = html; }
   }
