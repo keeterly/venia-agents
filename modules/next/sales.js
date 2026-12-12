@@ -65,7 +65,7 @@
     const oOpen = orders().filter(o => norm(o.account) === norm(b.name) && !['delivered', 'cancelled'].includes(o.status));
     const base = { new: ['Make the first approach', 'log'], approached: ['Follow up if they have not replied', 'log'],
       warm: ['Send them a quote', 'quote'], quoted: ['Follow up on the quote', qOpen.length ? 'openquote' : 'log'],
-      active: [oOpen.length ? 'Deliver their order' : 'Plan their next order', oOpen.length ? 'openorder' : 'quote'],
+      active: [oOpen.length ? 'Deliver their order' : orders().some(o => norm(o.account) === norm(b.name)) ? 'Plan their next order' : 'Write up their order', oOpen.length ? 'openorder' : 'quote'],
       inactive: ['Check back later', 'date'] }[st] || ['Make the first approach', 'log'];
     const planned = String(b.nextAction || '').trim();
     // Build 816: one short line, the same on the list and the sheet. A long
@@ -366,8 +366,18 @@
     if (!b) return;
     $$('.ag-pill', m).forEach(el => { const w = SHEET_STAGE[(el.textContent || '').trim()]; if (w) setTxt(el, w); });
     const n = buyerNext(b);
-    const btn = n.act === 'log' ? { label: 'Log a touch', run: focusIn(m, '#sl-acct-log') }
-      : n.act === 'date' ? { label: 'Set a date', run: focusIn(m, '#sl-acct-next') }
+    // Build 847: while a follow-up is due (or a touch is the move), the one
+    // black button asks what happened, so the step and its button match.
+    const stg = safe(() => slBuyerStage(b), '');
+    const due = n.date && n.date <= today() && stg !== 'active';
+    // Not now with a try-again date still ahead: nothing to do yet, so no button.
+    if (stg === 'inactive' && n.date && !due) n.act = '';
+    // A planned move that isn't a quote ("Follow up") gets the same button.
+    const planned = String(b.nextAction || '').trim();
+    if (due || n.act === 'log' || (n.act === 'quote' && planned && !/quote/i.test(planned))) n.act = 'happened';
+    const btn = n.act === 'happened' ? { label: 'Log what happened', run: () => happenedSheet(b.id, '') }
+      : n.act === 'log' ? { label: 'Log a touch', run: focusIn(m, '#sl-acct-log') }
+      : n.act === 'date' ? { label: 'Set a date', run: () => followSheet(m, b) }
       : n.act === 'quote' ? { label: 'New quote', run: clickIn(m, '.sheet-foot button[onclick*="slOpenQuoteModal"]') }
       : n.act === 'openquote' && n.quoteId && has('slOpenQuoteDetail') ? { label: 'Open the quote', run: closeThen(m, () => slOpenQuoteDetail(n.quoteId)) }
       : n.act === 'openorder' && n.orderId ? { label: 'Open the order', run: clickIn(m, '[onclick*="slOpenOrderDetail(\'' + n.orderId + '\')"]') || (has('slOpenOrderDetail') ? closeThen(m, () => slOpenOrderDetail(n.orderId)) : null) }
@@ -378,6 +388,176 @@
     // Said once: the notes repeat the line under the name when they start with it.
     dedupeNotes(m);
     isoDates(m);
+    buyer847(m, b, n);
+  }
+  /* ── Build 847: the buyer sheet as a follow-up workflow ─────────────────
+     After a call, email or a no, one sheet asks what happened and what's
+     next; the follow-up lives in the Next step card only; the stage is one
+     line; Edit, New quote and Ask Enigma sit behind one "…". Every write
+     goes through the classic functions (slBuyerStageSet, slLogTouch,
+     slBuyerSetNext), and only when you press Save. */
+  const isoPlus = (n) => { const d = new Date(today() + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const OUTCOMES = [
+    { k: 'interested', label: 'Interested', stage: 'warm', plan: 'Send them a quote',
+      when: [['In 3 days', 3], ['In a week', 7], ['In 2 weeks', 14]], def: 7, ask: 'When to follow up' },
+    { k: 'noreply', label: 'No reply yet', stage: '', plan: 'Follow up',
+      when: [['In a week', 7], ['In 2 weeks', 14], ['In a month', 30]], def: 7, ask: 'When to try them again' },
+    { k: 'notnow', label: 'Not now', stage: 'inactive', plan: 'Try again',
+      when: [['In 3 months', 91], ['In 6 months', 182], ['In a year', 365]], def: 91, ask: 'When to try again' },
+    { k: 'ordered', label: 'Ordered', stage: 'active', plan: '', when: [], def: 0, ask: '' }
+  ];
+  const STAGE_RANK = { new: 0, approached: 1, warm: 2, quoted: 3, active: 4, inactive: 1 };
+  function happenedSheet(id, text){
+    const b = ((window.STATE && STATE.slBuyers) || []).find(x => x && x.id === id); if (!b) return;
+    let pick = null, when = '';
+    const el = document.createElement('div'); el.className = 'vn-sl-hap';
+    el.innerHTML = '<textarea class="vn-sl-hap-t" rows="3" placeholder="What happened? A call, an email, a DM…"></textarea>'
+      + '<div class="vn-sl-hap-h">How did it go?</div><div class="vn-sl-hap-o">'
+      + OUTCOMES.map(o => '<button type="button" class="vn-chip" data-k="' + o.k + '">' + esc(o.label) + '</button>').join('') + '</div>'
+      + '<div class="vn-sl-hap-w" hidden><div class="vn-sl-hap-h"></div><div class="vn-sl-hap-d"></div>'
+      + '<input type="date" class="vn-sl-hap-date"></div><p class="vn-sl-hap-n"></p>';
+    const ta = $('.vn-sl-hap-t', el); ta.value = text || '';
+    const W = $('.vn-sl-hap-w', el), D = $('.vn-sl-hap-d', el), din = $('.vn-sl-hap-date', el), note = $('.vn-sl-hap-n', el);
+    const paint = () => {
+      $$('.vn-sl-hap-o .vn-chip', el).forEach(c => c.classList.toggle('on', !!pick && c.dataset.k === pick.k));
+      if (!pick || !pick.when.length) { W.hidden = true; } else {
+        W.hidden = false; $('.vn-sl-hap-h', W).textContent = pick.ask;
+        D.innerHTML = pick.when.map(w => '<button type="button" class="vn-chip' + (isoPlus(w[1]) === when ? ' on' : '') + '" data-n="' + w[1] + '">' + esc(w[0]) + '</button>').join('');
+        din.value = when;
+      }
+      const st = pick && pick.stage && pick.stage !== slBuyerStage(b) && !(pick.k === 'interested' && STAGE_RANK[slBuyerStage(b)] >= 2 && slBuyerStage(b) !== 'inactive') ? pick.stage : '';
+      const sw = st ? safe(() => SL_STAGES[st], st) : '';
+      note.textContent = !pick ? '' : (st ? 'Moves them to ' + (STAGE_WORD[sw] || sw) + '. ' : '')
+        + (when ? 'Next: ' + (pick.plan || 'Follow up') + ' on ' + date(when) + '.' : pick.k === 'ordered' ? 'Next: write up their order.' : '');
+      const a = $('.vn-sheet-act .vn-pri'); if (a) a.disabled = !pick;
+    };
+    el.addEventListener('click', ev => {
+      const o = ev.target.closest('.vn-sl-hap-o .vn-chip');
+      if (o) { pick = OUTCOMES.find(x => x.k === o.dataset.k); when = pick.def ? isoPlus(pick.def) : ''; paint(); return; }
+      const w = ev.target.closest('.vn-sl-hap-d .vn-chip');
+      if (w) { when = isoPlus(+w.dataset.n); paint(); }
+    });
+    din.addEventListener('change', () => { when = din.value || ''; paint(); });
+    VN.sheet('What happened', el, { action: { label: 'Save', run: () => {
+      if (!pick) return;
+      const t = String(ta.value || '').replace(/\s+/g, ' ').trim() || pick.label;
+      saveHappened(b.id, t, pick, when);
+    } } });
+    paint();
+    setTimeout(() => { try { ta.focus(); } catch(e){} }, 60);
+  }
+  function saveHappened(id, text, o, when){
+    const b = ((window.STATE && STATE.slBuyers) || []).find(x => x && x.id === id); if (!b) return;
+    const prev = JSON.parse(JSON.stringify(b));
+    const cur = safe(() => slBuyerStage(b), 'new');
+    // Interested never moves a quoted or ordering shop back to Talking.
+    let st = o.stage;
+    if (o.k === 'interested' && STAGE_RANK[cur] >= 2 && cur !== 'inactive') st = '';
+    if (st && st !== cur && has('slBuyerStageSet')) slBuyerStageSet(id, st);
+    if (has('slLogTouch')) slLogTouch(id, { note: text });
+    if (has('slBuyerSetNext')) slBuyerSetNext(id, when || '', when ? o.plan : '');
+    VN.closeSheet();
+    window.__vnBuyerUndo = { id, prev, at: Date.now(), text: 'Saved' + (when ? ': next ' + date(when) : '') };
+    try { slOpenBuyerDetail(id); } catch(e){}
+    try { if (has('slRefreshBuyers')) slRefreshBuyers(); } catch(e){}
+  }
+  function undoBuyer(){
+    const u = window.__vnBuyerUndo; if (!u) return;
+    const i = ((window.STATE && STATE.slBuyers) || []).findIndex(x => x && x.id === u.id); if (i < 0) return;
+    const prev = Object.assign({}, u.prev, { updatedAt: new Date().toISOString() });
+    STATE.slBuyers[i] = prev; window.__vnBuyerUndo = null;
+    try { save(); } catch(e){}
+    try { slOpenBuyerDetail(u.id); } catch(e){}
+    try { if (has('slRefreshBuyers')) slRefreshBuyers(); } catch(e){}
+  }
+  function followSheet(m, b){
+    const el = document.createElement('div'); el.className = 'vn-sl-hap';
+    el.innerHTML = '<div class="vn-sl-hap-h">Date</div><input type="date" class="vn-sl-hap-date">'
+      + '<div class="vn-sl-hap-h">The move</div><input type="text" class="vn-sl-hap-a" placeholder="e.g. send the FW27 line sheet">';
+    $('.vn-sl-hap-date', el).value = b.nextDate || '';
+    $('.vn-sl-hap-a', el).value = b.nextAction || '';
+    const set = (d, a) => {
+      const di = $('#sl-acct-next', m), ai = $('#sl-acct-nexta', m), go = $('button[onclick^="slSetBuyerNext("]', m);
+      if (!di || !ai || !go) return;
+      di.value = d; ai.value = a; VN.closeSheet(); go.click();
+    };
+    VN.sheet('Next follow-up', el, { action: { label: 'Save', run: () => set($('.vn-sl-hap-date', el).value || '', $('.vn-sl-hap-a', el).value || '') },
+      more: b.nextDate || b.nextAction ? [{ label: 'Clear the follow-up', danger: true, run: () => set('', '') }] : null });
+  }
+  function buyer847(m, b, n){
+    const body = $('.modal-body', m); if (!body) return;
+    // The next step's date opens its own sheet; the classic follow-up block hides.
+    const nx = $(':scope > .vn-sl-next', body);
+    const sm = nx && $('.vn-sl-next-t small', nx);
+    if (nx && !$('.vn-sl-next-d', nx)) {
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'vn-sl-next-d' + (sm && sm.classList.contains('vn-late') ? ' vn-late' : '');
+      d.textContent = sm ? sm.textContent + ' ›' : 'Set a follow-up date ›';
+      d.addEventListener('click', () => followSheet(m, b));
+      if (sm) sm.replaceWith(d); else { const t = $('.vn-sl-next-t', nx); if (t) t.appendChild(d); }
+    }
+    const fu = $('#sl-acct-next', m), fuBox = fu && fu.closest('.sl-acct-nextrow');
+    if (fuBox && fuBox.parentElement) fuBox.parentElement.classList.add('vn-sl-gone');
+    // Said once: "Madrid, Spain · Spain" reads "Madrid, Spain".
+    const c = String(b.country || '').trim(), loc = String(b.location || '').trim();
+    const info = nx ? nx.nextElementSibling : body.firstElementChild;
+    if (info && c && loc && norm(loc).endsWith(norm(c))) {
+      const w = document.createTreeWalker(info, NodeFilter.SHOW_TEXT, null);
+      while (w.nextNode()) { const t = w.currentNode; const v = t.nodeValue.replace(' · ' + c + ' · ', ' · ').replace(new RegExp(' · ' + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$'), ''); if (v !== t.nodeValue) { t.nodeValue = v; break; } }
+    }
+    // The stage is one line; tap it for the six choices.
+    const pills = $$('.ag-pill', m);
+    const pillBox = pills[0] && pills[0].parentElement && pills[0].parentElement.parentElement;
+    if (pillBox && !pillBox.classList.contains('vn-sl-gone')) {
+      pillBox.classList.add('vn-sl-gone');
+      const r = document.createElement('button'); r.type = 'button'; r.className = 'vn-row vn-sl-stage';
+      r.innerHTML = '<span>Stage</span><b>' + esc(stageName(b)) + '</b><i aria-hidden="true">›</i>';
+      r.addEventListener('click', () => {
+        const list = document.createElement('div'); list.className = 'vn-sl-stages';
+        pills.forEach(p => {
+          const x = document.createElement('button'); x.type = 'button'; x.className = 'vn-row' + (p.classList.contains('ag-pill-active') ? ' on' : '');
+          x.innerHTML = '<span>' + esc((p.textContent || '').trim()) + '</span>' + (p.classList.contains('ag-pill-active') ? '<i aria-hidden="true">✓</i>' : '');
+          x.addEventListener('click', () => { VN.closeSheet(); if (!p.classList.contains('ag-pill-active')) p.click(); });
+          list.appendChild(x);
+        });
+        VN.sheet('Stage', list);
+      });
+      pillBox.insertAdjacentElement('afterend', r);
+    }
+    // The log box asks the plain question, and Log opens the What happened sheet.
+    const lg = $('#sl-acct-log', m), lb = $('button[onclick^="slLogTouchUI("]', m);
+    if (lg) { lg.placeholder = 'What happened?'; lg.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); happenedSheet(b.id, lg.value); } }; }
+    if (lb) lb.onclick = (ev) => { ev.preventDefault(); happenedSheet(b.id, lg ? lg.value : ''); };
+    // Edit, New quote and Ask Enigma behind one "…" in the head.
+    const foot = $('.sheet-foot', m), head = $('.modal-head', m);
+    if (foot) foot.classList.add('vn-sl-gone');
+    if (foot && head && !$('.vn-sl-dots', head)) {
+      const fb = $$('button', foot);
+      const quoteIsNext = n && n.act === 'quote';
+      const items = fb.filter(x => !(quoteIsNext && /slOpenQuoteModal/.test(x.getAttribute('onclick') || ''))).map(x => {
+        const oc = x.getAttribute('onclick') || '';
+        const lab = /slOpenBuyerModal/.test(oc) ? 'Edit' : /slOpenQuoteModal/.test(oc) ? 'New quote' : /slAskEniBuyer/.test(oc) ? 'Ask Enigma for the next move' : (x.textContent || '').replace(/^[^A-Za-z]+/, '').trim();
+        return { label: lab, run: () => x.click() };
+      });
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'vn-dots vn-sl-dots'; d.setAttribute('aria-label', 'More'); d.textContent = '…';
+      d.addEventListener('click', ev => { ev.stopPropagation(); VN.menu(d, items); });
+      const x = $('.modal-close', head); if (x) head.insertBefore(d, x); else head.appendChild(d);
+    }
+    // The log says stages in the same words as the rest of the sheet.
+    const lgBox = lg && lg.parentElement && lg.parentElement.parentElement;
+    if (lgBox) {
+      const w = document.createTreeWalker(lgBox, NodeFilter.SHOW_TEXT, null);
+      while (w.nextNode()) { const t = w.currentNode; if (!/^\s*Stage:/.test(t.nodeValue)) continue;
+        const v = t.nodeValue.replace(/\bDormant\b/g, 'Not now').replace(/\bStockists?\b/g, 'Stocks us').replace(/\bTo Reach\b/g, 'To reach');
+        if (v !== t.nodeValue) t.nodeValue = v; }
+    }
+    // A save just made on this buyer can be undone from the top of the sheet.
+    const u = window.__vnBuyerUndo;
+    if (u && u.id === b.id && Date.now() - u.at < 120000 && !$('.vn-sl-undo', body)) {
+      const bar = document.createElement('div'); bar.className = 'vn-sl-undo';
+      bar.innerHTML = '<span>' + esc(u.text) + '</span><button type="button">Undo</button>';
+      $('button', bar).addEventListener('click', undoBuyer);
+      body.insertBefore(bar, body.firstChild);
+    }
   }
   function dedupeNotes(m){
     const body = $('.modal-body', m); if (!body) return;
