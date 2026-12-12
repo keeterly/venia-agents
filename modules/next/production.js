@@ -116,7 +116,7 @@
     const sub = [col, x.units + ' unit' + (x.units === 1 ? '' : 's'), x.who, code].filter(Boolean).join(' · ');
     // Build 820: one next step per run; the rest to settle is on its run page.
     const why = st === 'bad' ? (x.dc.short || ST_L.bad) : '';
-    return '<button type="button" class="vn-row vn-pp-run" data-run="' + esc(x.po.id) + '"><span class="vn-pp-dot ' + st + '" aria-hidden="true"></span>'
+    return '<button type="button" class="vn-row vn-pp-run vn-g-row" data-run="' + esc(x.po.id) + '"><span class="vn-pp-dot ' + st + '" aria-hidden="true"></span>'
       + '<span class="vn-pp-sn"><b>' + esc(nm) + '</b><small>' + esc(sub) + '</small></span>'
       + '<span class="vn-pp-nx"><b class="' + st + '">' + esc(x.next) + '</b>' + (why ? '<small>' + esc(why) + '</small>' : '') + '</span><i aria-hidden="true">›</i></button>';
   }
@@ -204,7 +204,7 @@
       h += secH('Needs a run', needs.length, 'warn') + '<div class="vn-list">' + needs.map(r => {
         const del = r.deliverBy ? 'deliver by ' + vDate(r.deliverBy) : '';
         const sub = ['Make ' + r.toPlan, rowSizes(r), del].filter(Boolean).join(' · ');
-        return '<button type="button" class="vn-row vn-pp-run" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot warn" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || 'Untitled') + '</b><small>' + esc(sub) + '</small></span>'
+        return '<button type="button" class="vn-row vn-pp-run vn-pp-need vn-g-row" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot warn" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || 'Untitled') + '</b><small>' + esc(sub) + '</small></span>'
           + '<span class="vn-pp-nx"><b class="warn">Start run</b></span><i aria-hidden="true">›</i></button>';
       }).join('') + '</div>';
     }
@@ -342,6 +342,7 @@
   }
 
   function paint(root, fresh){
+    wireGestures();
     if (!root) return;
     if (fresh) memo = null;
     const d = data();
@@ -822,6 +823,62 @@
     if (lst.__h !== h2) { lst.__h = h2; lst.innerHTML = h2; }
     const h3 = '<div class="vn-list vn-tl-tools"><button type="button" class="vn-row vn-pp-allrow" data-a="sk-full"><span class="vn-pp-sn"><b>Every SKU, one by one</b><small>The full table, and adding a SKU by hand</small></span><span class="vn-rt">' + (SK.open ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button></div>';
     if (foot.__h !== h3) { foot.__h = h3; foot.innerHTML = h3; }
+  }
+
+  /* ── Build 868: Production's lists take the coreOS gestures (rule 6) ───
+     A run in progress: hold opens Open the run and its next step; swipe
+     right marks that next step done (poMsSet, the run card's own setter).
+     Steps that follow an order (placing the PO, fabric and trims ordered or
+     in, the lab dip / TOP flag) are left to the run page, so a swipe never
+     stands in for an order. A product that needs a run: hold opens Open,
+     Start run and Hold; swipe left puts it on hold (ppSetHold). Undo puts
+     back what the swipe changed. */
+  const NO_SWIPE_STEP = { poPlaced: 1, fabricOrd: 1, fabricIn: 1, trimsOrd: 1, approval: 1 };
+  function poOf(id){ try { return (window.poList() || []).find(p => p && p.id === id) || null; } catch(e){ return null; } }
+  function nextStep(po){
+    if (!po) return '';
+    let ks = []; try { ks = window.rsSteps(po) || []; } catch(e){ return ''; }
+    const k = ks.find(x => { try { return !window.rsMsDone(po, x); } catch(e){ return false; } }) || '';
+    return k && !NO_SWIPE_STEP[k] ? k : '';
+  }
+  const stepWord = (po, k) => { try { return window.rsStepLabel(po, k) || k; } catch(e){ return k; } };
+  function stepDone(id){
+    const po = poOf(id), k = nextStep(po); if (!k) return;
+    const was = VN.keep(po);
+    if (!VN.quiet(() => call('poMsSet', id, k, { done: true }))) return;
+    call('renderProduction'); VN.schedule();
+    VN.undoBar('Done: ' + stepWord(po, k), () => { VN.putBack(window.poList(), was); call('renderProduction'); });
+  }
+  function holdOn(id){
+    const s = ((window.STATE && STATE.styles) || []).find(x => x && x.id === id); if (!s || s.ppHold) return;
+    VN.quiet(() => call('ppSetHold', id, true)); VN.schedule();
+    VN.undoBar('On hold: ' + (s.name || 'product'), () => { VN.quiet(() => call('ppSetHold', id, false)); });
+  }
+  function wireGestures(){
+    const G = VN.gestures; if (!G || wireGestures.done) return; wireGestures.done = true;
+    G.register({
+      row: el => el.closest('.vn-pp-run.vn-g-row[data-run]'),
+      id: t => t.dataset.run,
+      menu: t => {
+        const id = t.dataset.run, po = poOf(id), k = nextStep(po);
+        const items = [{ label: 'Open the run', run: () => call('rsOpen', id) }];
+        if (k) items.push({ label: 'Mark done: ' + stepWord(po, k), run: () => stepDone(id) });
+        return items;
+      },
+      swipe: t => nextStep(poOf(t.dataset.run)) ? { right: 'Done' } : null,
+      onSwipe: (t, dir) => { if (dir === 'right') stepDone(t.dataset.run); }
+    });
+    G.register({
+      row: el => el.closest('.vn-pp-run.vn-pp-need[data-prod]'),
+      id: t => t.dataset.prod,
+      menu: t => {
+        const id = t.dataset.prod;
+        return [{ label: 'Open', run: () => prodSheet(id) },
+          { label: 'Put on hold', run: () => holdOn(id) }];
+      },
+      swipe: () => ({ left: 'Hold' }),
+      onSwipe: (t, dir) => { if (dir === 'left') holdOn(t.dataset.prod); }
+    });
   }
 
   VN.production = { paint, primary, timeline, inventory, stock };
