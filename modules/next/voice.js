@@ -636,7 +636,9 @@
     const todo = pl.planned.filter(trouble).length;
     const b = n ? plural(n, 'post') + ' planned' + (last ? ' through ' + socShort(last) : '') : 'Nothing planned yet';
     const bits = [pl.camp ? 'In ' + pl.camp : '', n ? (todo ? todo + ' still need' + (todo === 1 ? 's' : '') + ' something' : 'All ready to go') : '', pl.posted ? pl.posted + ' posted' : ''].filter(Boolean);
-    return '<div class="vn-pr-head vn-mk-head"><b>' + esc(b) + '</b><span' + (todo ? ' class="vn-mk-todo"' : '') + '>' + esc(bits.join(' · '))
+    // Build 805/806: one line ("7 posts planned through Dec 11 · 7 still need something").
+    const more = bits.length || pl.loose.length;
+    return '<div class="vn-pr-head vn-mk-head vn-mk-one"><b>' + esc(b) + '</b>' + (more ? '<span class="vn-mk-sep" aria-hidden="true"> · </span>' : '') + '<span' + (todo ? ' class="vn-mk-todo"' : '') + '>' + esc(bits.join(' · '))
       + (pl.loose.length ? (bits.length ? ' · ' : '') + '<button type="button" class="vn-pr-link" data-act="drafts">' + esc(plural(pl.loose.length, 'draft') + ' with no date') + '</button>' : '') + '</span></div>';
   }
   function postRow(x){
@@ -668,7 +670,7 @@
     // day and what it needs), so the rows wait in Calendar.
     const max = VN.isPhone() ? 0 : 6, rows = pl.planned.slice(0, max);
     if (rows.length) h += '<div class="vn-list vn-mk-list">' + rows.map(postRow).join('') + '</div>';
-    if (pl.planned.length > max) h += '<div class="vn-pr-tools"><button type="button" class="vn-pr-link" data-act="cal">See all ' + pl.planned.length + ' in Calendar</button></div>';
+    // Build 806: no "See all N in Calendar" here; Calendar is the tab beside Grid.
     return h;
   }
   function wireSoc(p){
@@ -706,7 +708,8 @@
      the "!" and "⚠" chips; the calendar's rows say it too, and past days
      step back. Attributes and our own small spans only. */
   function tileWord(x){
-    if (x.late) return 'Late';
+    // Build 806: a late post's date turns red (data-vn-late) instead of a "Late" badge.
+    if (x.late) return '';
     const f = x.n[0];
     if (f && f.k === 'photo') return 'No photo';
     if (f && f.k === 'caption') return 'No caption';
@@ -722,6 +725,8 @@
     $$('.soc-grid .soc-tile[data-plan="1"]', sc).forEach(t => {
       const x = m[t.dataset.id], w = x ? tileWord(x) : '';
       if ((t.getAttribute('data-vn-miss') || '') !== w) { if (w) t.setAttribute('data-vn-miss', w); else t.removeAttribute('data-vn-miss'); }
+      const lt = !!(x && x.late);
+      if (t.hasAttribute('data-vn-late') !== lt) { if (lt) t.setAttribute('data-vn-late', ''); else t.removeAttribute('data-vn-late'); }
       const k = $('.soc-tile-bot > .soc-chip:first-child', t);
       if (k && !k.children.length) {
         const g = k.textContent.trim(), word = TYPE_WORD[g];
@@ -1066,7 +1071,13 @@
       { get label(){ return 'Drafts with no date (' + socPlan().loose.length + ')'; }, when: () => has('socDraftsOpen') && socPlan().loose.length > 0, go: () => socDraftsOpen() },
       { label: 'Plan a launch', nav: 'mkShowLaunch' },
       { label: 'Write a pitch or email', nav: 'mkShowWriter', when: () => !!$('#cp-screen-mk .ag-nav-item[onclick*="mkShowWriter"]') },
-      { label: 'Social settings', nav: "'mk-prefs'" }
+      { label: 'Social settings', nav: "'mk-prefs'" },
+      // Build 806: the tile shape switch lives here, not above the grid.
+      { head: 'Tile shape', when: () => socIs('feed')() && has('socSetRatio') },
+      ...['1:1', '4:5', '3:4'].map(r => ({ label: r === '1:1' ? 'Square (1:1)' : r === '4:5' ? 'Portrait (4:5)' : 'Tall (3:4)',
+        when: () => socIs('feed')() && has('socSetRatio'),
+        is: () => { const on = $('#cp-screen-mk .soc-ratio.on'); return !!on && on.textContent.trim() === r; },
+        go: () => { socSetRatio(r); VN.schedule(); } }))
     ],
     primary: (act, btns) => btns.find(b => /new post/i.test(txt(b))) || btns.find(b => b.classList.contains('ag-btn-primary')) || null,
     home(){ setTimeout(() => { if (section('mk') !== 'social') VN.clickNav('mk', "'social'"); VN.schedule(); }, 80); },
