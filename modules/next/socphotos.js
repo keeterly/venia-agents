@@ -111,35 +111,101 @@
   }
 
   /* ── choosing from the Photos library ───────────────────────────────── */
+  /* Build 807: Choose from Photos lists what is already in the workspace and
+     every photo in the linked Drive folder, however deep, with a row of
+     folders to narrow it and 120 at a time. A Drive photo gets its record only
+     when it is added, in the same change as the add, so one Undo takes both. */
+  const LIB_STEP = 120;
+  function libItems(have){
+    const drive = (typeof window.socDrivePhotos === 'function' ? window.socDrivePhotos() : [])
+      .filter(x => !have.has(x.aid))
+      .map(x => ({ aid: x.aid, name: x.name, src: String(x.thumb || '').replace(/=s\d+(-[a-z0-9-]+)?$/i, '=s400'), top: x.top || '', path: x.path || '' }));
+    const inDrive = new Set(drive.map(d => d.aid));
+    const own = (STATE.mkAssets || []).filter(a => a && a.status !== 'archived' && !have.has(a.id) && !inDrive.has(a.id) && pic(a))
+      .map(a => ({ aid: a.id, name: a.filename || 'Photo', src: pic(a), top: '\u0000own', path: '' }));
+    return own.concat(drive);
+  }
   function library(id){
     const p = post(id); if (!p) return;
+    try { if (typeof window.socDriveEnsure === 'function') window.socDriveEnsure(); } catch(e){}
     const have = new Set(p.assetIds || []);
-    const all = (STATE.mkAssets || []).filter(a => a && a.status !== 'archived' && !have.has(a.id) && pic(a));
     const picked = [];
+    const st = { top: '', show: LIB_STEP };
+    const folder = () => { try { return (STATE.mkSocialPrefs && STATE.mkSocialPrefs.driveFolder) || null; } catch(e){ return null; } };
+    const reading = () => { try { return !!(SOC_DRIVE && SOC_DRIVE.reading); } catch(e){ return false; } };
     const body = document.createElement('div');
     body.className = 'vn-sp-lib';
-    body.innerHTML = all.length
-      ? '<p class="vn-sp-libp">Tap photos to add them in the order you tap.</p><div class="vn-sp-libg">'
-        + all.slice(0, 240).map(a => '<button type="button" class="vn-sp-libt" data-aid="' + esc(a.id) + '" aria-label="' + esc(a.filename || 'Photo') + '"><img src="' + esc(pic(a)) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vn-sp-libn"></span></button>').join('')
-        + '</div>'
-      : '<p class="vn-sp-libp">Nothing else in Photos yet. Upload from your device instead.</p>';
+    let items = [];
+    function render(){
+      items = libItems(have);
+      const tops = [];
+      const n = {};
+      items.forEach(x => { if (!(x.top in n)) { n[x.top] = 0; tops.push(x.top); } n[x.top]++; });
+      if (st.top && !(st.top in n)) st.top = '';
+      const list = st.top ? items.filter(x => x.top === st.top) : items;
+      const shown = list.slice(0, st.show);
+      const label = t => t === '\u0000own' ? 'Uploaded and imported' : (t || (folder() || {}).name || 'Drive');
+      let h = '';
+      if (!items.length) {
+        h = reading() ? '<p class="vn-sp-libp">Reading your Drive folder…</p>'
+          : '<p class="vn-sp-libp">Nothing else in Photos yet. Upload from your device instead.</p>';
+        body.innerHTML = h; return;
+      }
+      h += '<p class="vn-sp-libp">Tap photos to add them in the order you tap.' + (reading() ? ' Still reading your Drive folder…' : '') + '</p>';
+      if (tops.length > 1) {
+        h += '<div class="vn-sp-tops"><button type="button" class="vn-sp-top' + (!st.top ? ' on' : '') + '" data-top="">All <span>' + items.length + '</span></button>'
+          + tops.map(t => '<button type="button" class="vn-sp-top' + (st.top === t ? ' on' : '') + '" data-top="' + esc(t) + '">' + esc(label(t)) + ' <span>' + n[t] + '</span></button>').join('')
+          + '</div>';
+      }
+      let path = null, open = false;
+      shown.forEach(x => {
+        const g = x.top === '\u0000own' ? '\u0000own' : x.path;
+        if (g !== path) {
+          if (open) h += '</div>';
+          path = g;
+          const sub = x.top === '\u0000own' ? 'Uploaded and imported' : (st.top ? x.path.slice(st.top.length).replace(/^ \/ /, '') : x.path) || (st.top ? '' : label(''));
+          if (sub) h += '<div class="vn-sp-libh">' + esc(sub) + '</div>';
+          h += '<div class="vn-sp-libg">'; open = true;
+        }
+        const k = picked.indexOf(x.aid);
+        h += '<button type="button" class="vn-sp-libt' + (k >= 0 ? ' on' : '') + '" data-aid="' + esc(x.aid) + '" aria-label="' + esc(x.name) + '"><img src="' + esc(x.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vn-sp-libn">' + (k >= 0 ? k + 1 : '') + '</span></button>';
+      });
+      if (open) h += '</div>';
+      if (list.length > shown.length) h += '<div class="vn-sp-libmore"><button type="button" class="vn-sp-more" data-more="1">Show more (' + (list.length - shown.length) + ' left)</button></div>';
+      body.innerHTML = h;
+    }
     const add = () => {
       if (!picked.length) { toast('Tap the photos to add'); return; }
       const q = post(id); if (!q) return;
-      const ids = (q.assetIds || []).filter(a => asset(a)).concat(picked);
-      if (setPhotos(id, ids, 'Add ' + plural(picked.length, 'photo'))) {
+      const added = [];
+      picked.forEach(a => {
+        if (asset(a)) return;
+        const f = typeof window.socDriveFile === 'function' ? window.socDriveFile(a) : null;
+        const r = f && typeof window.socDriveRecord === 'function' ? window.socDriveRecord(f) : null;
+        if (r) added.push(r);
+      });
+      const ok = new Set(added.map(r => r.id));
+      const ids = (q.assetIds || []).filter(a => asset(a)).concat(picked.filter(a => asset(a) || ok.has(a)));
+      if (setPhotos(id, ids, 'Add ' + plural(picked.length, 'photo'), added)) {
         const x = $('.vn-sheet-wrap .vn-sheet-x'); if (x) x.click();
         toast(picked.length === 1 ? 'Photo added' : picked.length + ' photos added');
       }
     };
     body.addEventListener('click', ev => {
+      const tp = ev.target.closest('.vn-sp-top');
+      if (tp) { st.top = tp.dataset.top || ''; st.show = LIB_STEP; render(); return; }
+      if (ev.target.closest('[data-more]')) { st.show += LIB_STEP; render(); return; }
       const t = ev.target.closest('.vn-sp-libt'); if (!t) return;
       const a = t.dataset.aid, n = picked.indexOf(a);
       if (n >= 0) picked.splice(n, 1); else picked.push(a);
       $$('.vn-sp-libt', body).forEach(b => { const k = picked.indexOf(b.dataset.aid); b.classList.toggle('on', k >= 0); $('.vn-sp-libn', b).textContent = k >= 0 ? String(k + 1) : ''; });
       const btn = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (btn) btn.textContent = picked.length ? 'Add ' + picked.length : 'Add';
     });
-    if (window.VN && VN.sheet) VN.sheet('Choose from Photos', body, all.length ? { action: { label: 'Add', run: add } } : {});
+    render();
+    // The folder may still be being read: fill the sheet in when it finishes.
+    const later = () => { if (body.isConnected) render(); else window.removeEventListener('soc-drive', later); };
+    window.addEventListener('soc-drive', later);
+    if (window.VN && VN.sheet) VN.sheet('Choose from Photos', body, { action: { label: 'Add', run: add } });
   }
 
   /* ── preview: the post as it will swipe ─────────────────────────────── */
