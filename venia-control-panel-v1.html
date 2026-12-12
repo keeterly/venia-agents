@@ -4477,11 +4477,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=871';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=874';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=871'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=874'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4615,8 +4615,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=871">
-<script src="/modules/goods/goods.js?b=871" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=874">
+<script src="/modules/goods/goods.js?b=874" defer></script>
 </head>
 <body>
 <script>
@@ -4774,7 +4774,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '871';
+  const BUILD = '874';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -10275,6 +10275,71 @@ function veniaTombKeys() {
   return o;
 }
 window.veniaTombKeys = veniaTombKeys;
+// ══ A REFUSED SAVE THAT EMPTIES A SECTION (Build 874) ═══════════════════════
+//
+// Dec 12: a Mac window held the care label settings (careDefaults) blank while
+// the cloud held them, so the database refused every Product save it sent
+// ("VENIA refused a save that would empty careDefaults in product") for 17
+// hours. Each refusal kept the edit on the device and retried, and the retry
+// sent the same blank section and was refused again, with nothing on screen
+// to say why.
+//
+// The wipe guard is right to refuse: only a person may empty a section. What
+// was missing is the next step. On that refusal, each section the database
+// named that is empty here and still held in the cloud is taken back from the
+// cloud copy this push just read, any stale "a person emptied it" mark for it
+// is dropped (the database has just said it does not count), and the push is
+// tried again with everything else this device changed. A section refilled
+// twice within 30 minutes is not refilled again, and the person is told in
+// plain words what is not saving and what to do.
+var VENIA_SECTION_NAMES = { careDefaults: 'the care label settings' };
+function veniaRefusedSections(msg) {
+  const m = /refused a save that would empty (.+?) in ([A-Za-z0-9_]+)/.exec(String(msg || ''));
+  if (!m) return null;
+  return { keys: m[1].split(/\s*,\s*/).filter(Boolean), module: m[2] };
+}
+window.veniaRefusedSections = veniaRefusedSections;
+function veniaRefillRefused(msg, cloud) {
+  const r = veniaRefusedSections(msg);
+  const out = { refilled: [], stuck: [], module: r ? r.module : '' };
+  if (!r) return out;
+  const keys = window.SYNC_KEYS || [];
+  const now = Date.now();
+  const tries = window.__vRefillTries = window.__vRefillTries || {};
+  let marks = null;
+  r.keys.forEach(function (k) {
+    if (keys.indexOf(k) < 0) { out.stuck.push(k); return; }
+    const here = (typeof STATE !== 'undefined' && STATE) ? STATE[k] : undefined;
+    const there = cloud && typeof cloud === 'object' ? cloud[k] : undefined;
+    const t = (tries[k] || []).filter(function (x) { return now - x < 30 * 60000; });
+    if (veniaCount(here) > 0 || veniaCount(there) === 0 || t.length >= 2) { out.stuck.push(k); tries[k] = t; return; }
+    try { STATE[k] = JSON.parse(JSON.stringify(there)); } catch (e) { out.stuck.push(k); return; }
+    t.push(now); tries[k] = t;
+    if (!marks) marks = veniaEmptyOkMap();
+    delete marks[k];
+    out.refilled.push(k);
+  });
+  if (marks) { try { localStorage.setItem('venia-empty-ok', JSON.stringify(marks)); } catch (e) {} }
+  if (out.refilled.length) {
+    try { save(); } catch (e) {}
+    try { if (typeof veniaNoteEmptied === 'function') veniaNoteEmptied(true); } catch (e) {}
+  }
+  try {
+    window.__syncStat = window.__syncStat || {};
+    window.__syncStat.refusedSave = { t: new Date().toISOString(), module: out.module, refilled: out.refilled.slice(), stuck: out.stuck.slice() };
+    if (out.refilled.length) console.warn('[VENIA] refused save: took ' + out.refilled.join(', ') + ' back from the cloud and will try again');
+  } catch (e) {}
+  return out;
+}
+window.veniaRefillRefused = veniaRefillRefused;
+// What the person reads when a save keeps being refused.
+function veniaRefusedMessage(r) {
+  const mod = (typeof MODULES !== 'undefined' && MODULES[r.module] && MODULES[r.module].label) || r.module || 'This section';
+  const what = (r.stuck.length ? r.stuck : r.refilled).map(function (k) { return VENIA_SECTION_NAMES[k] || ('"' + k + '"'); }).join(' and ');
+  return mod + ' changes aren\'t saving: this window\'s copy has ' + what
+    + ' empty, and VENIA OS won\'t let a save wipe them. Reload this page to fix it. Your changes stay on this computer.';
+}
+window.veniaRefusedMessage = veniaRefusedMessage;
 // ══ end WIPE GUARD ══════════════════════════════════════════════════════════
 // ══ ANOTHER TAB WROTE FIRST (Build 767) ═════════════════════════════════════
 // Every tab keeps the whole workspace in memory and save() wrote all of it to
@@ -72125,6 +72190,24 @@ window.veniaModulesRender = async function(){
         pauseForSignIn('module write refused: ' + modErr);
         return;
       }
+      // Build 874: refused because it would empty a section. Take the named
+      // sections back from the cloud copy read above and try again; tell the
+      // person plainly when that is not enough.
+      if (modErr && ids.length && veniaRefusedSections(modErr)) {
+        var rf = veniaRefillRefused(modErr, cloudRow && cloudRow.data);
+        window.__syncStat.push = { t: new Date().toISOString(), ok: false, err: syncReason(modErr),
+          raw: String(modErr).slice(0, 140), via: rf.refilled.length ? 'refused, sections taken back from the cloud, retrying' : 'refused — base NOT advanced' };
+        if (rf.refilled.length && !rf.stuck.length) { pushFailed('refused, refilled ' + rf.refilled.join(', '), true); return; }
+        try {
+          var lastSaid = window.__vRefusedSaidAt || 0;
+          if (Date.now() - lastSaid > 10 * 60000 && document.visibilityState !== 'hidden' && typeof showToast === 'function') {
+            window.__vRefusedSaidAt = Date.now();
+            showToast(veniaRefusedMessage(rf), 'error');
+          }
+        } catch (e) {}
+        pushFailed('modules: ' + modErr);
+        return;
+      }
       if (modErr && ids.length) {
         syncFail('push', 'module write failed (' + modErr + ') — your last change is still only on '
           + 'this device. It will be retried; do not clear the app until the next sync succeeds.');
@@ -81414,6 +81497,85 @@ document.addEventListener('keydown', function(e){
     showUpdatePrompt(w);
   }
 
+  // ── A NEW VERSION LOADS ITSELF WHEN NOBODY IS AT THE WINDOW (Build 874) ──
+  // Keeter, Dec 12: "Add it to 874". A Mac window left open for days kept
+  // running a build from before Dec 10, and its Product saves were refused for
+  // a day over a bug that had long been fixed. The ribbon was up the whole
+  // time; nobody was at that window to tap it.
+  //
+  // So a waiting new version now loads by itself once nobody is using the
+  // window: no tap, key, scroll or typing here for IDLE_MS, or the tab has
+  // been in the background for HIDDEN_MS. Coming back to the tab counts as
+  // using it, so it never reloads under someone who has just returned.
+  //
+  // It never reloads over a change that has not reached the cloud. An editor
+  // or form open, unsaved cost sheet figures, Boards or Dr4ft on screen (they
+  // run in a frame whose taps this page cannot see), a save still under way,
+  // owed, refused or waiting for sign-in, or no network: each keeps the page
+  // as it is, and the ribbon stays up for a tap. A refused save is the save
+  // fix's job below, which keeps its own rules.
+  var IDLE_MS = 3 * 60 * 1000, HIDDEN_MS = 60 * 1000, SETTLE_MS = 45000;
+  var lastActive = Date.now(), hiddenAt = document.hidden ? Date.now() : 0;
+  ['pointerdown', 'keydown', 'wheel', 'touchstart', 'input', 'scroll'].forEach(function (ev) {
+    try { document.addEventListener(ev, function () { lastActive = Date.now(); }, { capture: true, passive: true }); } catch (e) {}
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) hiddenAt = Date.now();
+    else { hiddenAt = 0; lastActive = Date.now(); }
+  });
+  function nobodyHere() {
+    var now = Date.now();
+    if (document.hidden) return !!hiddenAt && (now - hiddenAt) >= HIDDEN_MS;
+    return (now - lastActive) >= IDLE_MS;
+  }
+  function inUse() {
+    try {
+      if (typeof window.veniaMidEdit === 'function' && window.veniaMidEdit()) return true;
+      if (typeof window.veniaHasUnsavedWork === 'function' && window.veniaHasUnsavedWork()) return true;
+      var a = document.activeElement;
+      if (a && a.tagName === 'IFRAME') return true;
+      var frames = document.querySelectorAll('iframe');
+      for (var i = 0; i < frames.length; i++) if (frames[i].getClientRects().length) return true;
+      return false;
+    } catch (e) { return true; }
+  }
+  function allSaved() {
+    try {
+      if (typeof window.__syncSaving !== 'function') return false;   // sync not loaded: no way to know
+      if (typeof window.__syncFailing === 'function' && window.__syncFailing()) return false;
+      if (typeof window.__syncAuthPaused === 'function' && window.__syncAuthPaused()) return false;
+      if (typeof window.__syncPending === 'function' && window.__syncPending()) return false;
+      return !window.__syncSaving();
+    } catch (e) { return false; }
+  }
+  var idleTried = null, idleBusy = false;
+  function autoUpdateWhenIdle(reg) {
+    var w = reg && reg.waiting;
+    if (!w || w === idleTried || idleBusy || refreshing || !navigator.serviceWorker.controller) return;
+    if (navigator.onLine === false || !nobodyHere() || inUse()) return;
+    idleBusy = true;
+    // Write what is on screen to this device; a change it owes the cloud is
+    // then sent by the usual save, and the page waits for it to land.
+    try { if (typeof window.save === 'function') window.save(); } catch (e) {}
+    var waited = 0;
+    (function settle() {
+      setTimeout(function () {
+        waited += 2000;
+        if (reg.waiting !== w || !nobodyHere() || inUse()) { idleBusy = false; return; }   // next check
+        if (!allSaved()) {
+          if (waited >= SETTLE_MS) { idleBusy = false; return; }                     // next check
+          return settle();
+        }
+        idleTried = w;
+        window.__veniaAutoUpdate = { t: new Date().toISOString(), from: window.VENIA_BUILD || '' };
+        userAccepted = true;
+        w.postMessage({ type: 'SKIP_WAITING' });
+        setTimeout(swReload, 3500);
+      }, 2000);
+    })();
+  }
+  window.__veniaAutoUpdateCheck = function () { if (swReg) autoUpdateWhenIdle(swReg); };
+
   // ── SAVE FIXES LOAD THEMSELVES ──
   // The ribbon waits for a tap, which is right for an ordinary build: nobody
   // should have their screen reloaded under them for a new feature. It is wrong
@@ -81498,9 +81660,10 @@ document.addEventListener('keydown', function(e){
 
       // Poll for a fresh deploy: on tab focus and every 60s. iOS PWAs resume the
       // same page for days, so without this a new build would never be noticed.
-      // Each check also re-offers a dismissed ribbon once its snooze is up, and
-      // loads a save fix by itself where saves are failing (see above).
-      var check = function () { offerWaiting(reg); autoLoadSaveFix(reg); };
+      // Each check also re-offers a dismissed ribbon once its snooze is up,
+      // loads a save fix by itself where saves are failing, and loads any new
+      // version by itself once nobody is at the window (Build 874, see above).
+      var check = function () { offerWaiting(reg); autoLoadSaveFix(reg); autoUpdateWhenIdle(reg); };
       var poll = function () { reg.update().catch(function () {}).then(check); };
       setInterval(poll, 60000);
       document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
