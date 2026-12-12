@@ -710,6 +710,8 @@ td{padding:13px 16px;font-size:12px;color:var(--silver);vertical-align:middle}
 #pr-cart-modal .pr-cart-scroll{ min-height:min(62vh, 560px); }
 @media (max-width:768px){ #pr-cart-modal .pr-cart-scroll{ min-height:0; } }
 #pr-cart-modal .modal-tabs{ margin:0; padding:0 12px; }   /* body padding is 0 — drop the negative-margin hack */
+/* Build 846: all four steps fit a phone, so Review is not hidden off the edge. */
+@media (max-width:480px){ #pr-cart-modal .modal-tabs{ padding:0 4px; } #pr-cart-modal .modal-tab{ padding:12px 7px; letter-spacing:1px; } }
 .fi[type="date"], .fs[type="date"]{ text-align:left; }
 .pr-cart-foot{ display:flex; gap:8px; justify-content:flex-end; }
 @media (max-width:560px){
@@ -4758,7 +4760,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '845';
+  const BUILD = '846';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -8353,10 +8355,10 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
     </div>
     <div class="modal-body pr-cart-body" style="padding:0;display:flex;flex-direction:column;overflow:hidden">
       <div class="modal-tabs">
-        <button class="modal-tab active" onclick="prCartTab('client',this)">① Client Info</button>
+        <button class="modal-tab active" onclick="prCartTab('client',this)">① Client</button>
         <button class="modal-tab" id="pr-cart-tab-styles" onclick="prCartTab('styles',this)">② Items</button>
-        <button class="modal-tab" onclick="prCartTab('pricing',this)">③ Pricing & Terms</button>
-        <button class="modal-tab" onclick="prCartTab('review',this);prBuildReview()">④ Review & Send</button>
+        <button class="modal-tab" onclick="prCartTab('pricing',this)">③ Fee &amp; terms</button>
+        <button class="modal-tab" onclick="prCartTab('review',this);prBuildReview()">④ Review</button>
       </div>
       <div class="pr-cart-scroll" style="overflow-y:auto;flex:1;padding:20px 24px">
 
@@ -8470,8 +8472,8 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
     </div>
     <div class="modal-foot pr-cart-foot">
       <button class="btn btn-ghost btn-sm" onclick="closeModal('pr-cart-modal')">Cancel</button>
-      <button class="btn btn-ghost btn-sm" onclick="prSaveDraft()">↓ Save Draft</button>
-      <button class="btn btn-gold" onclick="prFinalizePull()">✓ Finalize Pull</button>
+      <button class="btn btn-ghost btn-sm" id="pr-cart-draft-btn" onclick="prSaveDraft()">↓ Save Draft</button>
+      <button class="btn btn-gold" id="pr-cart-final-btn" onclick="prFinalizePull()">✓ Finalize Pull</button>
     </div>
   </div>
 </div>
@@ -9955,7 +9957,7 @@ function moduleBrandFold(snap, growthRow, brandRow, base, ctx){
   const seen = (ctx && ctx.seen) || null;
   const next = { g: {}, b: {} };
   const prevTombs = _MERGE_TOMBS;
-  _MERGE_TOMBS = Object.assign({}, (base && base._tomb) || {}, snap._tomb || {},
+  _MERGE_TOMBS = tombUnion((base && base._tomb) || {}, snap._tomb || {},
                                ((typeof STATE !== 'undefined' && STATE && STATE._tomb) || {}));
   const pub = d => !brandRowPrivateDoc(d);
   try {
@@ -10089,6 +10091,13 @@ window.__recHash = window.__recHash || {};
 // updatedAt. Top-level fields only.
 const STAMP_IGNORE = { styles: { shopifyStock: 1, shopifyAt: 1, shopifyVariants: 1, shopifyUntracked: 1 } };
 window.STAMP_IGNORE = STAMP_IGNORE;
+// Build 846: the same for fields one level down. Asking Stripe about a pull's
+// payment stamps payment.checkedAt every few minutes on every open device;
+// counting that as an edit made a deleted pull (Landon Barker) come back,
+// because an edit beats a delete. A real answer (paid, released) still moves
+// updatedAt, because the status itself changes.
+const STAMP_IGNORE_IN = { prPulls: { payment: { checkedAt: 1 } } };
+window.STAMP_IGNORE_IN = STAMP_IGNORE_IN;
 function veniaStampUpdated(refreshOnly) {
   const now = new Date().toISOString();
   const keys = window.SYNC_KEYS || [];
@@ -10097,14 +10106,19 @@ function veniaStampUpdated(refreshOnly) {
     if (!Array.isArray(v)) continue;
     let cache = window.__recHash[k]; if (!cache) cache = window.__recHash[k] = Object.create(null);
     const present = Object.create(null);
-    const ign = STAMP_IGNORE[k] || null;
+    const ign = STAMP_IGNORE[k] || null, ignIn = STAMP_IGNORE_IN[k] || null;
     for (let i = 0; i < v.length; i++) {
       const rec = v[i];
       if (!rec || typeof rec !== 'object' || Array.isArray(rec) || rec.id == null) continue;
       const id = rec.id; present[id] = 1;
       const savedUA = rec.updatedAt;
       if (savedUA !== undefined) rec.updatedAt = undefined;         // exclude from the hash
-      let h; try { h = ign ? JSON.stringify(rec, function (f, val) { return (this === rec && ign[f]) ? undefined : val; })
+      let h; try { h = (ign || ignIn) ? JSON.stringify(rec, function (f, val) {
+                             if (this === rec && ign && ign[f]) return undefined;
+                             if (ignIn && this !== rec && rec && ignIn) {
+                               for (const pf in ignIn) if (this === rec[pf] && ignIn[pf][f]) return undefined;
+                             }
+                             return val; })
                            : JSON.stringify(rec); } catch (e) { h = null; }
       if (savedUA !== undefined) rec.updatedAt = savedUA;
       if (h == null) continue;
@@ -10369,12 +10383,28 @@ function tombMap(){
   }
   return STATE._tomb;
 }
-function tombMark(id, at){
+function tombMark(id, at, refresh){
   if (id == null || id === '') return;
-  var m = tombMap(), k = String(id);
-  if (!m[k]) m[k] = at || Date.now();
+  var m = tombMap(), k = String(id), t = at || Date.now();
+  // Build 846: a person deleting a record again (because it came back) moves
+  // the stone's time to NOW. The time is what lets a later delete beat an
+  // earlier edit (see _mArray's tombTime), so an old stone from the first
+  // delete must not hide the second one.
+  if (!m[k] || (refresh && Number(m[k]) < t)) m[k] = t;
 }
 window.tombMark = tombMark;
+// Union of tombstone maps, newest time per id. Object.assign let whichever map
+// came last win, so a device holding an old stone overwrote a newer delete.
+function tombUnion(){
+  var out = {};
+  for (var i = 0; i < arguments.length; i++) {
+    var m = arguments[i];
+    if (!m || typeof m !== 'object') continue;
+    for (var k in m) { var v = Number(m[k]) || 0; if (!(k in out) || v > (Number(out[k]) || 0)) out[k] = m[k]; }
+  }
+  return out;
+}
+window.tombUnion = tombUnion;
 
 // EVERY DELETE PATH, WITHOUT TOUCHING A SINGLE CALL SITE. A record the BASELINE
 // carried and this device's own state no longer has is a record this device
@@ -10415,8 +10445,20 @@ window.tombPrune = tombPrune;
 function _tombed(id){
   return !!(_MERGE_TOMBS && _MERGE_TOMBS[String(id)]);
 }
+// Build 846: was this record deleted AFTER its last real edit? A pull (Landon
+// Barker) kept coming back because an open tab re-checked its old Stripe link
+// every five minutes, which counted as an edit, and "an edit beats a delete".
+// Where a section opts in, the delete stands unless the record was edited
+// after the delete was made.
+function _tombAfter(id, rec){
+  var t = _MERGE_TOMBS ? Number(_MERGE_TOMBS[String(id)]) || 0 : 0;
+  if (!t) return false;
+  var e = Date.parse((rec && (rec.updatedAt || rec.createdAt)) || '') || 0;
+  return t > e;
+}
 
-function _mArray(base, local, cloud, conflict) {
+function _mArray(base, local, cloud, conflict, opts) {
+  const tombTime = !!(opts && opts.tombTime);
   const B = _mById(base).m, L = _mById(local), C = _mById(cloud);
   const out = [], seen = Object.create(null);
   Object.keys(L.m).forEach(function (id) { seen[id] = 1; });
@@ -10431,12 +10473,12 @@ function _mArray(base, local, cloud, conflict) {
                              : _mNewer(L.m[id], C.m[id]));        // both changed
     } else if (inL && !inC) {
       if (!inB) out.push(L.m[id]);                                // local added (cloud never had it)
-      else if (!_mEq(L.m[id], B[id])) out.push(L.m[id]);          // cloud deleted BUT local edited → edit wins (never lose work)
+      else if (!_mEq(L.m[id], B[id])) { if (!(tombTime && _tombAfter(id, L.m[id]))) out.push(L.m[id]); } // cloud deleted BUT local edited → edit wins (never lose work), unless deleted after that edit
       else if (!_tombed(id)) out.push(L.m[id]);                   // NOT declared deleted → the cloud never received it; keep
       // else: a real, declared delete → drop
     } else if (!inL && inC) {
       if (!inB) out.push(C.m[id]);                                // cloud added
-      else if (!_mEq(C.m[id], B[id])) out.push(C.m[id]);          // local deleted BUT cloud edited → edit wins
+      else if (!_mEq(C.m[id], B[id])) { if (!(tombTime && _tombAfter(id, C.m[id]))) out.push(C.m[id]); } // local deleted BUT cloud edited → edit wins, unless deleted after that edit
       else if (!_tombed(id)) out.push(C.m[id]);                   // NOT declared deleted → this device never received it; keep
       // else: a real, declared delete → drop
     }
@@ -10689,7 +10731,7 @@ function mergeSnapshots(base, local, cloud) {
   // and a merge that throws loses the whole sync, not one record. A merge that consulted only the three snapshots would
   // forget a delete made since the last snapshot was taken and hand the record
   // straight back.
-  _MERGE_TOMBS = Object.assign({}, (base && base._tomb) || {},
+  _MERGE_TOMBS = tombUnion((base && base._tomb) || {},
                                    (cloud && cloud._tomb) || {},
                                    (local && local._tomb) || {},
                                    ((typeof STATE !== 'undefined' && STATE
@@ -10808,7 +10850,7 @@ function mergeSnapshots(base, local, cloud) {
     // restoring by index would mark the wrong sample returned.
     if (k === 'prPulls' && (_mRecArray(l) || _mRecArray(c))) {
       const mergedPulls = _mArray(Array.isArray(b) ? b : [], Array.isArray(l) ? l : [],
-                                  Array.isArray(c) ? c : []);
+                                  Array.isArray(c) ? c : [], undefined, { tombTime: true });
       const lPulls = Object.create(null);
       (Array.isArray(l) ? l : []).forEach(function (x) { if (x && x.id != null) lPulls[x.id] = x; });
       const itemKey = function (it) {
@@ -31260,6 +31302,10 @@ function pullIsOverdue(p){
   return left !== null && left < 0;
 }
 window.pullIsOverdue = pullIsOverdue; window.pullDaysLeft = pullDaysLeft;
+const PR_TYPE_LABEL = { editorial: 'Editorial', celebrity: 'Celebrity / Talent', campaign: 'Campaign',
+  showroom: 'Showroom visit', loan: 'Extended loan', gifting: 'Gifting' };
+function prTypeLabel(t){ return PR_TYPE_LABEL[String(t || 'editorial')] || String(t || 'Editorial'); }
+window.prTypeLabel = prTypeLabel;
 function prPullCard(p, now) {
   const isOverdue = pullIsOverdue(p);
   const daysUntil = pullDaysLeft(p);
@@ -31283,7 +31329,7 @@ function prPullCard(p, now) {
     <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;flex-wrap:wrap;gap:8px">
       <div>
         <div style="font-family:'Archivo',Helvetica,Arial,sans-serif;font-size:16px;text-transform:uppercase;letter-spacing:1px;color:var(--ink)">${p.client}</div>
-        <div style="font-size:10px;color:var(--muted);margin-top:2px">${p.contact} · ${p.pullType||'Editorial'} · <span style="font-family:'DM Mono',monospace">${p.invoiceNo||p.id}</span></div>
+        <div style="font-size:10px;color:var(--muted);margin-top:2px">${[p.contact, prTypeLabel(p.pullType)].filter(Boolean).join(' · ')} · <span style="font-family:'DM Mono',monospace">${p.invoiceNo||p.id}</span></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">${workingCtl}${badge}${p.status==='draft'?`<button onclick="event.stopPropagation();prDeletePull('${p.id}')" title="Delete this draft" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;padding:2px">🗑</button>`:''}</div>
     </div>
@@ -31352,7 +31398,9 @@ function openPrCart(pullId=null) {
           if (el) el.value = val || '';
         });
         const typeEl = document.getElementById('pr-pull-type');
-        if (typeEl && pull.pullType) typeEl.value = pull.pullType;
+        if (typeEl) typeEl.value = pull.pullType || 'editorial';
+        const ptEl = document.getElementById('pr-payment-terms');
+        if (ptEl) ptEl.value = pull.paymentTerms || 'due-on-receipt';
         // THE FEE AND THE TERMS ARE PART OF THE PULL TOO. Only the text inputs
         // were being restored, so opening a pull to fix a typo re-saved it with
         // fee type "none", $0, and every term unticked — the money and the
@@ -31389,6 +31437,17 @@ function openPrCart(pullId=null) {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
+    // Build 846: a new pull starts clean. Only the text boxes were cleared, so
+    // a new pull kept the last pull's fee, deposit, terms and pull type.
+    try {
+      const none = document.getElementById('pr-fee-none'); if (none) none.checked = true;
+      ['pr-fee-pct-val','pr-fee-flat-val','pr-fee-deposit-val'].forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; });
+      [['pr-term-damage',true],['pr-term-credit',true],['pr-term-alteration',false],['pr-term-tearsheet',true]].forEach(([id,v]) => {
+        const e = document.getElementById(id); if (e) e.checked = v; });
+      const typeEl = document.getElementById('pr-pull-type'); if (typeEl) typeEl.value = 'editorial';
+      const ptEl = document.getElementById('pr-payment-terms'); if (ptEl) ptEl.value = 'due-on-receipt';
+      prFeeTypeChanged();
+    } catch(e){}
     // Default pull date to today
     const today = veniaYmd();
     const pullDateEl = document.getElementById('pr-pull-date');
@@ -31407,6 +31466,20 @@ function openPrCart(pullId=null) {
   // New pull starts on ① Client Info (you must name the client anyway).
   // EDITING an existing pull starts on ② Items — you opened it to see what's
   // in the pull, and the client details are already filled.
+  try {
+    const se = document.getElementById('pr-style-search'); if (se) se.value = '';
+    const sr = document.getElementById('pr-style-results'); if (sr) sr.innerHTML = '';
+  } catch(e){}
+  // Build 846: editing a pull that already went out SAVES it. "Save Draft"
+  // turned a sent pull back into a draft, and "Finalize" re-emailed the stylist
+  // and asked for a new signature on every edit.
+  try {
+    const ex = pullId ? STATE.prPulls.find(p => p.id === pullId) : null;
+    const sent = !!(ex && ex.status && ex.status !== 'draft');
+    const dBtn = document.getElementById('pr-cart-draft-btn'), fBtn = document.getElementById('pr-cart-final-btn');
+    if (dBtn) dBtn.style.display = sent ? 'none' : '';
+    if (fBtn) fBtn.textContent = sent ? '✓ Save changes' : '✓ Finalize Pull';
+  } catch(e){}
   const startTab = pullId ? 1 : 0;
   document.querySelectorAll('#pr-cart-modal .modal-tab').forEach((t,i) => t.classList.toggle('active', i===startTab));
   document.querySelectorAll('#pr-cart-modal .modal-tab-panel').forEach((p,i) => p.classList.toggle('active', i===startTab));
@@ -31588,8 +31661,14 @@ function prCartValueGate(){
 
 function prItemStyle(item){
   if (!item) return null;
-  return (VeniaOS.get('core.catalog')||[]).find(x => x.id === item.styleId)
-      || (VeniaOS.get('core.catalog')||[]).find(x => String(x.styleId||'') === String(item.styleCode||'')) || null;
+  const cat = VeniaOS.get('core.catalog') || [];
+  if (item.styleId) { const s = cat.find(x => x.id === item.styleId); if (s) return s; }
+  // Build 846: only a real code can match. An empty code matched the first
+  // style without one (31 of them), so a one-off like SLASH BLAZER showed
+  // HEATHCLIFF PANTS' photo and fabric on the cart, the pull and the PDF.
+  const code = String(item.styleCode || '').trim();
+  if (!code) return null;
+  return cat.find(x => String(x.styleId || '').trim() === code) || null;
 }
 
 function prAddToCart(styleId, nfcTag='', size='', color='') {
@@ -31661,6 +31740,10 @@ function prDeletePull(pullId, opts) {
   if (!(opts && opts.skipConfirm) && !confirm(msg)) return;
   STATE.prPulls.splice(idx, 1);
   if (STATE.workingPullId === pullId) STATE.workingPullId = null;   // don't strand tag taps
+  // Build 846: declare the delete now, with now's time, so a copy of this pull
+  // that another device touched before it heard of the delete cannot bring it
+  // back (see _tombAfter). An older stone for the same pull is moved forward.
+  try { tombMark(pullId, Date.now(), true); } catch (e) {}
   save();
   logActivity(`PR Pull deleted: ${p.client} (${p.invoiceNo||p.id})`);
   try { closeModal('pr-detail-modal'); } catch(e) {}
@@ -31850,6 +31933,8 @@ function prTagFinish(pullId) {
       ? `<span style="color:var(--green);font-weight:700">✓ Hold authorized — $${pay.amount}</span>`
       : st === 'released'
       ? `<span style="color:var(--muted)">Hold released</span>`
+      : st === 'expired'
+      ? `<span style="color:var(--muted)">The link expired before anyone paid — start a new one</span>`
       : `<span style="color:var(--amber);font-weight:700">⏳ ${pay.type === 'hold' ? 'Hold' : 'Payment'} pending — $${pay.amount}</span>`;
     payHtml = `
       <div style="font-size:11px;margin-bottom:10px">${stChip}</div>
@@ -31859,10 +31944,10 @@ function prTagFinish(pullId) {
       </div>` : ''}
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${st === 'pending' ? `<button class="btn btn-ghost btn-sm" style="flex:1" onclick="window.open('${pay.url}','_blank')">Open link</button>` : ''}
-        ${st !== 'captured' && st !== 'released' ? `<button class="btn btn-ghost btn-sm" style="flex:1" onclick="prStripeCheck('${pullId}')">↻ Check status</button>` : ''}
+        ${st !== 'captured' && st !== 'released' && st !== 'expired' ? `<button class="btn btn-ghost btn-sm" style="flex:1" onclick="prStripeCheck('${pullId}')">↻ Check status</button>` : ''}
         ${pay.type === 'hold' && st === 'authorized' ? `<button class="btn btn-gold btn-sm" style="flex:1" onclick="prStripeCapture('${pullId}')">◈ Capture $${pay.amount}</button>` : ''}
         ${pay.type === 'hold' && st === 'authorized' ? `<button class="btn btn-ghost btn-sm" style="flex:1" onclick="prStripeRelease('${pullId}')">Release hold</button>` : ''}
-        ${st === 'pending' ? `<button class="btn btn-ghost btn-sm" style="flex-shrink:0;color:var(--red)" onclick="delete STATE.prPulls.find(p=>p.id==='${pullId}').payment;save();prTagFinish('${pullId}')" title="Discard this link and start over">✕</button>` : ''}
+        ${st === 'pending' || st === 'expired' ? `<button class="btn btn-ghost btn-sm" style="flex-shrink:0;color:var(--red)" onclick="delete STATE.prPulls.find(p=>p.id==='${pullId}').payment;save();prTagFinish('${pullId}')" title="Discard this link and start over">✕</button>` : ''}
       </div>`;
   } else {
     payHtml = `
@@ -32466,6 +32551,10 @@ window.prStripeCheck = async function(pullId, quiet){
     const was = pay.status;
     if (pay.type === 'hold') pay.status = res.payment_status === 'paid' ? 'captured' : (res.status === 'complete' ? 'authorized' : 'pending');
     else pay.status = res.payment_status === 'paid' ? 'paid' : 'pending';
+    // Build 846: a checkout link Stripe has expired can never be paid. Left
+    // "pending" it was asked about every five minutes, forever, on every
+    // device — and each answer re-saved the pull.
+    if (pay.status === 'pending' && res.status === 'expired') pay.status = 'expired';
     if (pay.status === 'paid' && !pay.paidAt) pay.paidAt = new Date().toISOString();
     // Stamped on every answer, not only on a change — the sweep uses it to
     // decide what to ask about next, and without it every pull looks equally
@@ -32914,7 +33003,7 @@ function prRenderCart() {
                  style="width:100%;min-height:auto;padding:3px 0;font-size:12px;font-weight:600" title="Name of this piece">
              <div style="font-size:9px;letter-spacing:.8px;text-transform:uppercase;color:var(--amber);margin-top:3px" title="This piece lives on this pull only — it is not added to your Styles library">Not in Styles</div>`
           : `<div style="font-size:12px;font-weight:600;color:var(--ink)">${item.styleName}</div>
-             <div style="font-size:10px;color:var(--muted);font-family:'DM Mono',monospace;margin-top:2px">${item.styleCode} · ${item.season}</div>
+             <div style="font-size:10px;color:var(--muted);font-family:'DM Mono',monospace;margin-top:2px">${[item.styleCode, item.season].filter(Boolean).join(' · ')}</div>
              <div style="font-size:10px;color:var(--soft);margin-top:2px;display:flex;align-items:center;gap:5px;min-width:0">${prFabLine(prItemStyle(item))}</div>`}
       </div>
       <input class="fi fi-mono" style="width:70px;min-height:auto;padding:4px 6px;font-size:11px" placeholder="Size" value="${item.size}" oninput="PR_CART[${idx}].size=this.value" title="Size">
@@ -33075,7 +33164,9 @@ function prBuildReview() {
 
 function prSaveDraft() {
   prInit();
-  const pull = prBuildPullObj('draft');
+  const prevPull = PR_CURRENT_ID ? STATE.prPulls.find(p => p.id === PR_CURRENT_ID) : null;
+  // A pull that already went out keeps its status: saving is not un-sending.
+  const pull = prBuildPullObj(prevPull && prevPull.status && prevPull.status !== 'draft' ? prevPull.status : 'draft');
   if (!pull.client) { toast('Add client name first'); return; }
   const existingIdx = STATE.prPulls.findIndex(p => p.id === pull.id);
   if (existingIdx >= 0) STATE.prPulls[existingIdx] = prMergePull(STATE.prPulls[existingIdx], pull);
@@ -33086,7 +33177,7 @@ function prSaveDraft() {
   PR_CURRENT_ID = pull.id;
   toast('Draft saved — tag taps log to this pull');
   logActivity(`PR Draft saved: ${pull.client}`);
-  renderPR();
+  prRepaintLists();
 }
 
 function prFinalizePull() {
@@ -33098,9 +33189,22 @@ function prFinalizePull() {
   // A piece with no value is asked about here, once, before the sheet exists.
   if (!prCartValueGate()) return;
 
-  const built = prBuildPullObj('active');
+  const prevPull = PR_CURRENT_ID ? STATE.prPulls.find(p => p.id === PR_CURRENT_ID) : null;
+  const wasSent = !!(prevPull && prevPull.status && prevPull.status !== 'draft');
+  const built = prBuildPullObj(wasSent ? prevPull.status : 'active');
   const existingIdx = STATE.prPulls.findIndex(p => p.id === built.id);
   const pull = existingIdx >= 0 ? prMergePull(STATE.prPulls[existingIdx], built) : built;
+  if (wasSent) {
+    // Editing a pull that already went out: save it, and leave the sending
+    // and the signing to the buttons that say so.
+    if (existingIdx >= 0) STATE.prPulls[existingIdx] = pull;
+    save();
+    logActivity(`PR Pull edited: ${pull.client} (${pull.invoiceNo || pull.id})`);
+    closeModal('pr-cart-modal');
+    prRepaintLists();
+    toast(pull.emailedAt ? 'Changes saved — re-send the sheet if they need the new version' : 'Changes saved');
+    return;
+  }
   if (existingIdx >= 0) STATE.prPulls[existingIdx] = pull;
   else STATE.prPulls.unshift(pull);
   // The pull you just finalized is the one you're handing garments to —
@@ -33110,7 +33214,7 @@ function prFinalizePull() {
   logActivity(`PR Pull finalized: ${pull.client} — ${pull.items.length} items, $${pull.totalRetail} retail`);
 
   closeModal('pr-cart-modal');
-  agRenderPrPullsList();
+  prRepaintLists();
   toast(email ? `✓ Pull finalized — emailing ${email}` : `✓ Pull ${pull.invoiceNo} finalized`);
 
   // Email the pull sheet automatically when a contact email is on file (optional).
@@ -33160,6 +33264,7 @@ function prBuildPullObj(status='active') {
     notes: document.getElementById('pr-notes')?.value.trim() || '',
     invoiceNo: prSafeInvoiceNo(document.getElementById('pr-invoice-no')?.value || '', id),
     termsNotes: document.getElementById('pr-terms-notes')?.value.trim() || '',
+    paymentTerms: document.getElementById('pr-payment-terms')?.value || '',
     feeType, feeAmount: feeAmt, totalRetail: total,
     // The RATE, not just the dollars it produced — re-opening a percentage pull
     // had to divide back out of the total to guess it.
@@ -33193,12 +33298,12 @@ function prOpenDetail(pullId) {
         <div>
           <div style="font-family:'Archivo',Helvetica,Arial,sans-serif;font-size:18px;text-transform:uppercase;letter-spacing:1px">${pull.client}</div>
           <div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.7">${[pull.contact, pull.email].filter(Boolean).join(' · ')}</div>
-          <div style="font-size:10px;color:var(--muted);line-height:1.7">${[pull.publication, pull.pullType||'Editorial'].filter(Boolean).join(' · ')}</div>
+          <div style="font-size:10px;color:var(--muted);line-height:1.7">${[pull.publication, prTypeLabel(pull.pullType)].filter(Boolean).join(' · ')}</div>
         </div>
         <div style="text-align:right">
           <div style="font-family:'DM Mono',monospace;font-size:13px;font-weight:700">${pull.invoiceNo}</div>
           <div style="font-size:10px;color:var(--muted);margin-top:2px">Return by: <strong style="color:${isOverdue?'var(--red)':'var(--ink)'}">${pull.returnDate||'—'}</strong></div>
-          <div style="font-size:10px;color:var(--muted)">${veniaMoney((pull.totalRetail||0), { cents: 'auto' })} retail · ${pull.feeType!=='none'?'Fee: $'+(pull.feeAmount||0).toFixed(2):'Complimentary'}</div>
+          <div style="font-size:10px;color:var(--muted)">${veniaMoney((pull.totalRetail||0), { cents: 'auto' })} retail · ${(!pull.feeType||pull.feeType==='none')?'Complimentary':(pull.feeType==='deposit'?'Deposit: ':'Fee: ')+veniaMoney(Number(pull.feeAmount||0),{cents:'auto'})}</div>
         </div>
       </div>
 
@@ -33241,8 +33346,8 @@ function prOpenDetail(pullId) {
           ${drift ? `<div style="font-size:10px;color:var(--amber);margin-top:7px;line-height:1.6">⚠ ${escHtml(drift)}. The signature covers what it covered — re-sign if they have accepted the change.</div>` : ''}
         </div>`;
       })()}
-      <!-- Progress bar -->
-      ${total > 0 ? `
+      <!-- Progress bar (not on a draft: nothing has gone out to come back) -->
+      ${total > 0 && pull.status !== 'draft' ? `
       <div style="margin-bottom:20px">
         <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-bottom:6px">
           <span>Sample Returns</span><span>${returned}/${total} returned</span>
@@ -33273,7 +33378,7 @@ function prOpenDetail(pullId) {
             </div>
             ${item.returned
               ? `<div style="font-size:10px;color:var(--green);margin-top:8px">✓ Returned ${item.returnedAt?veniaDate(item.returnedAt):''}${item.returnCondition?' · '+item.returnCondition:''}</div>`
-              : (pull.status !== 'returned' ? `
+              : (pull.status === 'active' ? `
               <div style="display:flex;gap:8px;margin-top:12px">
                 <select id="cond-${idx}" class="fs" style="flex:1;min-height:auto;padding:8px 10px;font-size:11px">
                   <option value="good">Good</option><option value="minor-wear">Minor wear</option>
@@ -33323,6 +33428,7 @@ function prOpenDetail(pullId) {
       ? (payStatus === 'authorized' ? `<span style="color:var(--green);font-weight:700">✓ $${pay.amount} held on their card</span> <span style="color:var(--muted)">— release it when the samples are back</span>`
         : payStatus === 'captured' ? `<span style="color:var(--green);font-weight:700">✓ Hold captured — $${pay.amount} charged</span>`
         : payStatus === 'released' ? `<span style="color:var(--muted)">Hold released — nothing was charged</span>`
+        : payStatus === 'expired' ? `<span style="color:var(--muted)">The hold link expired before a card was entered — nothing is held</span>`
         : `<span style="color:var(--amber)">⏳ Hold link sent — $${pay.amount}, no card entered yet</span>`)
       : payStatus === 'paid' ? `<span style="color:var(--green);font-weight:700">✓ Paid $${pay.amountPaid != null ? Number(pay.amountPaid).toLocaleString() : (pay.amount||pull.feeAmount)}</span>${pay.paidAt ? ` <span style="color:var(--muted)">· confirmed by Stripe</span>` : ''}`
       : payStatus === 'void' ? `<span style="color:var(--muted)">Invoice voided in Stripe</span>`
@@ -33378,29 +33484,41 @@ function prOpenDetail(pullId) {
   // wrapped raggedly on phones). The primary action, when available, gets its
   // own full-width row on top. NFC Return only shows where Web NFC exists
   // (Android Chrome) — on iPhone you just tap the garment tag.
+  // Build 846: one next step, the rest one tap away. The footer was nine
+  // buttons, two of them black, and on a phone it covered half the pull. The
+  // signature buttons live in the signature box above, so they are not
+  // repeated here, and the ✕ already closes.
+  const outN = (pull.items||[]).filter(i => !i.returned).length;
+  const primary = pull.status === 'draft'
+      ? `<button class="btn btn-gold btn-sm" style="flex:1 1 100%" onclick="prFinishDraft('${pullId}')">✓ Finish and send out</button>`
+    : pull.status === 'active' && (pull.items||[]).length
+      ? `<button class="btn btn-gold btn-sm" style="flex:1 1 100%" onclick="prMarkAllReturned('${pullId}')">${outN ? '✓ Check in all ' + outN + ' piece' + (outN === 1 ? '' : 's') + ' &amp; close' : '✓ Mark pull complete'}</button>`
+    : '';
+  const more = [
+    (pull.feeAmount && pull.feeType !== 'none') || pull.totalRetail > 0
+      ? `<button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="prOpenPayment('${pullId}')">◈ ${pull.feeAmount && pull.feeType !== 'none' ? 'Charge or hold' : 'Hold a card'}</button>` : '',
+    pull.status === 'active' && ('NDEFReader' in window) ? `<button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="prScanForReturn('${pullId}')">◎ NFC Return</button>` : '',
+    `<button class="btn btn-ghost btn-sm" style="flex:1 1 42%;color:var(--red);border-color:var(--red)" onclick="prDeletePull('${pullId}')">Delete pull</button>`
+  ].filter(Boolean).join('');
   document.getElementById('pr-detail-foot').innerHTML = `
     <div style="display:flex;gap:8px;flex-wrap:wrap;width:100%">
-      ${(pull.status === 'active' || pull.status === 'draft') && (pull.items||[]).length
-        ? ((pull.items||[]).some(i=>!i.returned)
-            ? `<button class="btn btn-gold btn-sm" style="flex:1 1 100%" onclick="prMarkAllReturned('${pullId}')">✓ Return all remaining &amp; close</button>`
-            : `<button class="btn btn-gold btn-sm" style="flex:1 1 100%" onclick="prMarkAllReturned('${pullId}')">✓ Mark pull complete</button>`)
-        : ''}
-      <button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="closeModal('pr-detail-modal');openPrCart('${pullId}')"><svg class="ico ico-i" width="11" height="11" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 19.4v-3.5L15.5 5a2 2 0 0 1 2.83 2.83L7.4 19.4H4.6Z"/><path d="M13.9 6.6l3.5 3.5"/></svg> Edit Pull</button>
-      <button class="btn btn-${pull.signature ? 'ghost' : 'gold'} btn-sm" style="flex:1 1 42%" onclick="prSignOpen('${pullId}')"><svg class="ico ico-i" width="11" height="11" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 19.4v-3.5L15.5 5a2 2 0 0 1 2.83 2.83L7.4 19.4H4.6Z"/><path d="M13.9 6.6l3.5 3.5"/></svg> ${pull.signature ? 'Re-sign' : 'Sign here'}</button>
-      ${pull.signature ? '' : `<button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="prSignSend('${pullId}')" title="Email a link the stylist signs on their own phone">✉ Send to sign</button>`}
-      ${!pull.signature && pull.signRequest ? `<button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="prSignCheck('${pullId}')">↻ Signed yet?</button>` : ''}
-      <button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="prSendEmail(STATE.prPulls.find(p=>p.id==='${pullId}'))">✉ Re-send Sheet</button>
-      ${pull.status === 'active' ? `<button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="prPrintPullSheet('${pullId}')">↓ Pull Sheet PDF</button>` : ''}
-      ${(pull.feeAmount && pull.feeType !== 'none') || pull.totalRetail > 0
-          ? `<button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="prOpenPayment('${pullId}')">◈ ${pull.feeAmount && pull.feeType !== 'none' ? 'Charge or hold' : 'Hold a card'}</button>` : ''}
-      ${pull.status === 'active' && ('NDEFReader' in window) ? `<button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="prScanForReturn('${pullId}')">◎ NFC Return</button>` : ''}
-      <button class="btn btn-ghost btn-sm" style="flex:1 1 42%" onclick="closeModal('pr-detail-modal')">Close</button>
-      <button class="btn btn-ghost btn-sm" style="flex:1 1 100%;color:var(--red);border-color:var(--red)" onclick="prDeletePull('${pullId}')">Delete Pull</button>
+      ${primary}
+      <button class="btn btn-ghost btn-sm" style="flex:1 1 22%" onclick="closeModal('pr-detail-modal');openPrCart('${pullId}')">Edit</button>
+      <button class="btn btn-ghost btn-sm" style="flex:1 1 22%" onclick="prPrintPullSheet('${pullId}')">↓ PDF</button>
+      <button class="btn btn-ghost btn-sm" style="flex:1 1 22%" onclick="prSendEmail(STATE.prPulls.find(p=>p.id==='${pullId}'))">✉ ${pull.emailedAt ? 'Re-send' : 'Email'}</button>
+      <button class="btn btn-ghost btn-sm" style="flex:0 0 46px" aria-label="More" title="More" onclick="var m=document.getElementById('pr-detail-more');m.style.display=m.style.display==='none'?'flex':'none'">…</button>
+      <div id="pr-detail-more" style="display:none;gap:8px;flex-wrap:wrap;width:100%">${more}</div>
     </div>`;
 
   openModal('pr-detail-modal');
 }
 
+// A draft's next step: open it on Review, where Finalize Pull sends it out.
+window.prFinishDraft = function(pullId){
+  try { closeModal('pr-detail-modal'); } catch(e){}
+  openPrCart(pullId);
+  setTimeout(() => { try { prCartTab('review', document.querySelectorAll('#pr-cart-modal .modal-tab')[3]); } catch(e){} }, 120);
+};
 // PR radar: mark a pull as watched so Enigma links matching press & photos to it.
 function prToggleWatch(pullId) {
   const pull = STATE.prPulls.find(p => p.id === pullId);
@@ -33464,7 +33582,7 @@ function prReturnItem(pullId, itemIdx) {
   const condEl = document.getElementById(`cond-${itemIdx}`);
   if (!prReturnItemCore(pullId, itemIdx, condEl?.value || 'good')) return;
   prOpenDetail(pullId);
-  renderPR();
+  prRepaintLists();
 }
 
 function prMarkAllReturned(pullId) {
@@ -33500,7 +33618,7 @@ function prPaySummary(pullId){
   if (!pull || !box) return;
   const fee = pull.feeAmount || 0;
   const feeLabel = pull.feeType === 'deposit' ? 'Hold Deposit'
-    : pull.feeType === 'percent' ? `Fee (${pull.feeType}% of retail)`
+    : pull.feeType === 'percent' ? `Fee (${pull.feePct != null ? pull.feePct : (Number(pull.totalRetail) > 0 ? Math.round(Number(pull.feeAmount || 0) / Number(pull.totalRetail) * 1000) / 10 : 0)}% of retail)`
     : pull.feeType === 'flat' ? 'Flat Pull Fee'
     : 'Pull Fee';
   box.innerHTML = `
@@ -39877,7 +39995,7 @@ function cmdLogPull() {
             entry.clients   ? 'Clients: ' + entry.clients     : '',
             entry.clientIGs ? 'Client IGs: ' + entry.clientIGs : '',
             entry.ig        ? 'IG: ' + entry.ig               : ''].filter(Boolean).join('\n'),
-    invoiceNo: `PR-${new Date().getFullYear()}-${String((STATE.prPulls||[]).length+1).padStart(3,'0')}`,
+    invoiceNo: prNextInvoiceNo(),   // Build 846: was the list's length + 1, which repeats numbers
     termsNotes: '', feeType: 'none', feeAmount: 0, totalRetail: 0,
     items: [],   // explicit: several readers walk pull.items unguarded
     createdAt: new Date().toISOString(),
@@ -42869,27 +42987,28 @@ function prPrintPullSheet(pullId) {
       <td style="padding:8px 10px;border-bottom:1px solid #e0e0e0;width:64px">${st && st.photoUrl
         ? '<img src="' + esc(st.photoUrl) + '" alt="" style="width:56px;height:70px;object-fit:cover;border:1px solid #e0e0e0;display:block">'
         : '<div style="width:56px;height:70px;border:1px solid #e0e0e0;background:repeating-linear-gradient(45deg,#f4f4f4 0 4px,#e6e6e6 4px 8px)"></div>'}</td>
-      <td style="padding:10px 14px;border-bottom:1px solid #e0e0e0;font-size:11px;font-weight:600">${item.styleName}${st && st.fabric ? '<div style="font-size:9px;font-weight:400;color:#666;margin-top:3px">' + esc(st.fabric) + '</div>' : ''}</td>
+      <td style="padding:10px 14px;border-bottom:1px solid #e0e0e0;font-size:11px;font-weight:600">${esc(item.styleName || '')}${st && st.fabric ? '<div style="font-size:9px;font-weight:400;color:#666;margin-top:3px">' + esc(st.fabric) + '</div>' : ''}</td>
       <td style="padding:10px 14px;border-bottom:1px solid #e0e0e0;font-size:10px;font-family:monospace">${item.styleCode||'—'}</td>
       <td style="padding:10px 14px;border-bottom:1px solid #e0e0e0;font-size:10px">${item.size||'—'}</td>
       <td style="padding:10px 14px;border-bottom:1px solid #e0e0e0;font-size:10px">${item.color||'—'}</td>
       <td style="padding:10px 14px;border-bottom:1px solid #e0e0e0;font-size:10px;font-family:monospace">${item.nfcTag||'—'}</td>
-      <td style="padding:10px 14px;border-bottom:1px solid #e0e0e0;font-size:10px;text-align:right;font-family:monospace">${item.retail?'$'+item.retail:''}</td>
+      <td style="padding:10px 14px;border-bottom:1px solid #e0e0e0;font-size:10px;text-align:right;font-family:monospace">${Number(item.retail) > 0 ? veniaMoney(Number(item.retail), { cents: 'auto' }) : ''}</td>
       <td style="padding:10px 14px;border-bottom:1px solid #e0e0e0;font-size:10px;color:var(--muted)">${item.returned?'✓ Returned':''}</td>
     </tr>`;
   }).join('');
 
-  const termsLines = [];
-  if (pull.terms && pull.terms.damage)    termsLines.push('Borrower is liable for any damage or loss during the pull period.');
-  if (pull.terms && pull.terms.credit)    termsLines.push('VENIA credit is required in all publications, captions, and credits.');
-  if (pull.terms && pull.terms.alteration) termsLines.push('No alterations, pinning, or modifications are permitted.');
-  if (pull.terms && pull.terms.tearsheet)  termsLines.push('A tearsheet, scan, or digital link of published coverage must be provided.');
-  if (pull.termsNotes) termsLines.push(pull.termsNotes);
-
-  const feeText = pull.feeType === 'none' ? 'Complimentary press loan'
-    : pull.feeType === 'deposit' ? 'Damage deposit: $' + pull.feeAmount
-    : pull.feeType === 'percent' ? 'Pull fee: $' + pull.feeAmount + ' (% of retail value)'
-    : 'Pull fee: $' + pull.feeAmount;
+  // Build 846: the same terms the email and the signature carry (return date and
+  // deposit included), so the printed sheet never says less than what was signed.
+  const termsLines = prTermsLines(pull).map(t => esc(t));
+  const m$ = (x) => veniaMoney(Number(x || 0), { cents: 'auto' });
+  const pct = pull.feePct != null ? pull.feePct
+    : (Number(pull.totalRetail) > 0 ? Math.round(Number(pull.feeAmount || 0) / Number(pull.totalRetail) * 1000) / 10 : 0);
+  const PT = { 'due-on-receipt': 'Due on receipt', 'net-7': 'Net 7', 'net-15': 'Net 15', 'net-30': 'Net 30', 'on-return': 'Due on return', 'complimentary': 'Complimentary' };
+  const feeText = (!pull.feeType || pull.feeType === 'none') ? 'Complimentary press loan'
+    : pull.feeType === 'deposit' ? 'Refundable damage deposit: ' + m$(pull.feeAmount)
+    : pull.feeType === 'percent' ? 'Pull fee: ' + m$(pull.feeAmount) + ' (' + pct + '% of retail value)'
+    : 'Pull fee: ' + m$(pull.feeAmount);
+  const payTerms = pull.feeType && pull.feeType !== 'none' && PT[pull.paymentTerms] ? PT[pull.paymentTerms] : '';
 
   const html = '<!DOCTYPE html><html><head>'
     + '<meta charset="utf-8"><title>Pull Sheet — ' + pull.invoiceNo + '</title>'
@@ -42898,6 +43017,7 @@ function prPrintPullSheet(pullId) {
     + '.page{max-width:780px;margin:0 auto;padding:32px}'
     + '.header{display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:20px;border-bottom:2px solid #000;margin-bottom:24px}'
     + '.brand{font-size:22px;font-weight:900;letter-spacing:3px;text-transform:uppercase}'
+    + ':root{--muted:#777}'
     + '.brand-sub{font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);margin-top:3px}'
     + '.invoice-no{font-family:monospace;font-size:14px;font-weight:700;text-align:right}'
     + '.info-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:20px;margin-bottom:24px;padding-bottom:20px;border-bottom:1px solid #e0e0e0}'
@@ -42919,29 +43039,30 @@ function prPrintPullSheet(pullId) {
     + '<div class="invoice-no">' + pull.invoiceNo + '</div>'
     + '<div style="font-size:10px;color:var(--muted);margin-top:4px;text-align:right">Created ' + new Date(pull.createdAt||Date.now()).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}) + '</div></div></div>'
     + '<div class="info-grid">'
-    + '<div><div class="info-label">Client / Publication</div><div class="info-val">' + pull.client + '</div><div class="info-sub">' + (pull.publication||'') + '</div></div>'
-    + '<div><div class="info-label">Stylist / Contact</div><div class="info-val">' + pull.contact + '</div><div class="info-sub">' + (pull.email||'') + (pull.phone?' · '+pull.phone:'') + '</div></div>'
+    + '<div><div class="info-label">Client / Publication</div><div class="info-val">' + esc(pull.client || '') + '</div><div class="info-sub">' + esc(pull.publication||'') + '</div></div>'
+    + '<div><div class="info-label">Stylist / Contact</div><div class="info-val">' + esc(pull.contact || '') + '</div><div class="info-sub">' + esc([pull.email, pull.phone].filter(Boolean).join(' · ')) + '</div></div>'
     + '<div><div class="info-label">Pull Dates</div><div class="info-val" style="font-size:11px">Out: ' + (pull.pullDate||'—') + '</div><div class="info-sub">Return by: <strong>' + (pull.returnDate||'—') + '</strong></div>' + (pull.shootDate?'<div class="info-sub">Shoot: '+pull.shootDate+'</div>':'') + '</div>'
     + (pull.address ? '<div style="grid-column:span 3"><div class="info-label">Delivery Address</div><div class="info-val" style="font-size:10px;font-weight:400">' + pull.address + '</div></div>' : '')
     + '</div>'
     + '<div class="section-title">Sample Items — ' + (pull.items||[]).length + ' pieces</div>'
     + '<table><thead><tr><td></td><td>Style Name</td><td>Style ID</td><td>Size</td><td>Color</td><td>NFC Tag</td><td style="text-align:right">Retail</td><td>Return</td></tr></thead>'
     + '<tbody>' + items + '</tbody>'
-    + '<tfoot><tr class="total-row"><td colspan="6">Total Retail Value</td><td style="text-align:right">$' + (pull.totalRetail||0).toLocaleString() + '</td><td></td></tr></tfoot></table>'
-    + '<div class="fee-box"><div><div class="info-label">Fee Structure</div><div style="font-size:12px;font-weight:600">' + feeText + '</div></div>'
-    + (pull.feeType !== 'none' && pull.feeAmount ? '<div style="text-align:right"><div class="info-label">Amount Due</div><div style="font-size:18px;font-weight:900;font-family:monospace">$' + pull.feeAmount + '</div></div>' : '') + '</div>'
+    + '<tfoot><tr class="total-row"><td colspan="6">Total Retail Value</td><td style="text-align:right">' + m$(pull.totalRetail) + '</td><td></td></tr></tfoot></table>'
+    + '<div class="fee-box"><div><div class="info-label">Fee Structure</div><div style="font-size:12px;font-weight:600">' + feeText + '</div>'
+    + (payTerms ? '<div class="info-sub">Payment terms: ' + payTerms + '</div>' : '') + '</div>'
+    + (pull.feeType && pull.feeType !== 'none' && pull.feeAmount ? '<div style="text-align:right"><div class="info-label">' + (pull.feeType === 'deposit' ? 'Deposit' : 'Amount Due') + '</div><div style="font-size:18px;font-weight:900;font-family:monospace">' + m$(pull.feeAmount) + '</div></div>' : '') + '</div>'
     + (termsLines.length ? '<div class="section-title">Terms &amp; Conditions</div><div class="terms"><ul style="padding-left:16px">' + termsLines.map(t=>'<li>'+t+'</li>').join('') + '</ul></div>' : '')
-    + (pull.notes ? '<div class="section-title">Notes</div><div style="font-size:10px;color:#444;padding:12px;border:1px solid #e0e0e0;margin-bottom:20px">' + pull.notes + '</div>' : '')
+    + (pull.notes ? '<div class="section-title">Notes</div><div style="font-size:10px;color:#444;padding:12px;border:1px solid #e0e0e0;margin-bottom:20px;white-space:pre-wrap">' + esc(pull.notes) + '</div>' : '')
     + '<div class="sig-grid">'
     + '<div>' + (pull.signature && pull.signature.image
         ? '<div style="height:36px;margin-bottom:6px;border-bottom:1px solid #000;display:flex;align-items:flex-end"><img src="' + esc(pull.signature.image) + '" alt="signature" style="max-height:36px;max-width:100%;display:block"></div>'
           + '<div class="sig-label">Stylist / Borrower Signature + Date</div>'
           + '<div style="font-size:10px;color:#444;margin-top:6px">' + esc(pull.signature.name) + ' — accepted ' + new Date(pull.signature.at).toLocaleString() + '</div>'
         : '<div class="sig-line"></div><div class="sig-label">Stylist / Borrower Signature + Date</div>'
-          + '<div style="font-size:10px;color:var(--muted);margin-top:6px">' + pull.contact + ' — ' + (pull.publication||'') + '</div>') + '</div>'
+          + '<div style="font-size:10px;color:var(--muted);margin-top:6px">' + esc([pull.contact, pull.publication].filter(Boolean).join(' — ')) + '</div>') + '</div>'
     + '<div><div class="sig-line"></div><div class="sig-label">VENIA Authorized Signature + Date</div><div style="font-size:10px;color:var(--muted);margin-top:6px">VENIA Collection — veniacollection.com</div></div>'
     + '</div>'
-    + '<div class="footer">VENIA Collection · veniacollection.com · @veniacollection · ' + pull.invoiceNo + ' · Samples must be returned by ' + (pull.returnDate||'—') + '</div>'
+    + '<div class="footer">VENIA Collection · veniacollection.com · @veniacollection · ' + esc(pull.invoiceNo || '') + (pull.returnDate ? ' · Samples must be returned by ' + pull.returnDate : '') + '</div>'
     + '</div><script>window.onload=function(){window.print();}<' + '/script></body></html>';
 
   const w = window.open('', '_blank', 'width=900,height=700');
