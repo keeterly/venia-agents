@@ -81497,6 +81497,85 @@ document.addEventListener('keydown', function(e){
     showUpdatePrompt(w);
   }
 
+  // ── A NEW VERSION LOADS ITSELF WHEN NOBODY IS AT THE WINDOW (Build 874) ──
+  // Keeter, Dec 12: "Add it to 874". A Mac window left open for days kept
+  // running a build from before Dec 10, and its Product saves were refused for
+  // a day over a bug that had long been fixed. The ribbon was up the whole
+  // time; nobody was at that window to tap it.
+  //
+  // So a waiting new version now loads by itself once nobody is using the
+  // window: no tap, key, scroll or typing here for IDLE_MS, or the tab has
+  // been in the background for HIDDEN_MS. Coming back to the tab counts as
+  // using it, so it never reloads under someone who has just returned.
+  //
+  // It never reloads over a change that has not reached the cloud. An editor
+  // or form open, unsaved cost sheet figures, Boards or Dr4ft on screen (they
+  // run in a frame whose taps this page cannot see), a save still under way,
+  // owed, refused or waiting for sign-in, or no network: each keeps the page
+  // as it is, and the ribbon stays up for a tap. A refused save is the save
+  // fix's job below, which keeps its own rules.
+  var IDLE_MS = 3 * 60 * 1000, HIDDEN_MS = 60 * 1000, SETTLE_MS = 45000;
+  var lastActive = Date.now(), hiddenAt = document.hidden ? Date.now() : 0;
+  ['pointerdown', 'keydown', 'wheel', 'touchstart', 'input', 'scroll'].forEach(function (ev) {
+    try { document.addEventListener(ev, function () { lastActive = Date.now(); }, { capture: true, passive: true }); } catch (e) {}
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) hiddenAt = Date.now();
+    else { hiddenAt = 0; lastActive = Date.now(); }
+  });
+  function nobodyHere() {
+    var now = Date.now();
+    if (document.hidden) return !!hiddenAt && (now - hiddenAt) >= HIDDEN_MS;
+    return (now - lastActive) >= IDLE_MS;
+  }
+  function inUse() {
+    try {
+      if (typeof window.veniaMidEdit === 'function' && window.veniaMidEdit()) return true;
+      if (typeof window.veniaHasUnsavedWork === 'function' && window.veniaHasUnsavedWork()) return true;
+      var a = document.activeElement;
+      if (a && a.tagName === 'IFRAME') return true;
+      var frames = document.querySelectorAll('iframe');
+      for (var i = 0; i < frames.length; i++) if (frames[i].getClientRects().length) return true;
+      return false;
+    } catch (e) { return true; }
+  }
+  function allSaved() {
+    try {
+      if (typeof window.__syncSaving !== 'function') return false;   // sync not loaded: no way to know
+      if (typeof window.__syncFailing === 'function' && window.__syncFailing()) return false;
+      if (typeof window.__syncAuthPaused === 'function' && window.__syncAuthPaused()) return false;
+      if (typeof window.__syncPending === 'function' && window.__syncPending()) return false;
+      return !window.__syncSaving();
+    } catch (e) { return false; }
+  }
+  var idleTried = null, idleBusy = false;
+  function autoUpdateWhenIdle(reg) {
+    var w = reg && reg.waiting;
+    if (!w || w === idleTried || idleBusy || refreshing || !navigator.serviceWorker.controller) return;
+    if (navigator.onLine === false || !nobodyHere() || inUse()) return;
+    idleBusy = true;
+    // Write what is on screen to this device; a change it owes the cloud is
+    // then sent by the usual save, and the page waits for it to land.
+    try { if (typeof window.save === 'function') window.save(); } catch (e) {}
+    var waited = 0;
+    (function settle() {
+      setTimeout(function () {
+        waited += 2000;
+        if (reg.waiting !== w || !nobodyHere() || inUse()) { idleBusy = false; return; }   // next check
+        if (!allSaved()) {
+          if (waited >= SETTLE_MS) { idleBusy = false; return; }                     // next check
+          return settle();
+        }
+        idleTried = w;
+        window.__veniaAutoUpdate = { t: new Date().toISOString(), from: window.VENIA_BUILD || '' };
+        userAccepted = true;
+        w.postMessage({ type: 'SKIP_WAITING' });
+        setTimeout(swReload, 3500);
+      }, 2000);
+    })();
+  }
+  window.__veniaAutoUpdateCheck = function () { if (swReg) autoUpdateWhenIdle(swReg); };
+
   // ── SAVE FIXES LOAD THEMSELVES ──
   // The ribbon waits for a tap, which is right for an ordinary build: nobody
   // should have their screen reloaded under them for a new feature. It is wrong
@@ -81581,9 +81660,10 @@ document.addEventListener('keydown', function(e){
 
       // Poll for a fresh deploy: on tab focus and every 60s. iOS PWAs resume the
       // same page for days, so without this a new build would never be noticed.
-      // Each check also re-offers a dismissed ribbon once its snooze is up, and
-      // loads a save fix by itself where saves are failing (see above).
-      var check = function () { offerWaiting(reg); autoLoadSaveFix(reg); };
+      // Each check also re-offers a dismissed ribbon once its snooze is up,
+      // loads a save fix by itself where saves are failing, and loads any new
+      // version by itself once nobody is at the window (Build 874, see above).
+      var check = function () { offerWaiting(reg); autoLoadSaveFix(reg); autoUpdateWhenIdle(reg); };
       var poll = function () { reg.update().catch(function () {}).then(check); };
       setInterval(poll, 60000);
       document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
