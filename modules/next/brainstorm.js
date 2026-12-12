@@ -274,7 +274,7 @@
      dumpDelegate, dumpChildNestPick, dumpDeleteChild), only on a tap. */
   const goalOf = (id) => ((window.STATE && STATE.dump) || []).find(i => i && i.id === id) || null;
 
-  /* ── Build 840: yours and the team's ──────────────────────────────────────
+  /* ── Build 842: yours and the team's ──────────────────────────────────────
      Mine shows what is yours plus what the team shared that you shared or
      that is for you; Team shows everything shared with the team. The choice
      is per device. Who a team goal, step or task is for is picked from the

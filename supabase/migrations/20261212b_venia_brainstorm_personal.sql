@@ -6,7 +6,7 @@
 -- starts as his, and that he shares with the team what Christine should see.
 --
 -- 1. A backup of the brainstorm row as it stood, kept in Keeter's own private
---    space (venia_personal, module 'brainstorm__backup_20261212_before_840'),
+--    space (venia_personal, module 'brainstorm__backup_20261212_before_842'),
 --    so only he can read it.
 -- 2. Keeter's own row: every item (marked private) and his personal keys.
 -- 3. The company's row keeps everything else (the old Board, for Boards) with
@@ -38,7 +38,7 @@ begin
   end if;
 
   insert into public.venia_personal (workspace_id, email, module, data, rev, updated_at)
-  values ('main', owner_email, 'brainstorm__backup_20261212_before_840', row_data, coalesce(row_rev, 0), now())
+  values ('main', owner_email, 'brainstorm__backup_20261212_before_842', row_data, coalesce(row_rev, 0), now())
   on conflict (workspace_id, email, module) do nothing;
 
   insert into public.venia_personal (workspace_id, email, module, data, rev, updated_at)
@@ -51,12 +51,12 @@ begin
 
   update public.venia_module_data
      set data = (data - k) || jsonb_build_object('dump', '[]'::jsonb),
-         rev = stamp, updated_at = now(), updated_by = 'build-840-personal-split'
+         rev = stamp, updated_at = now(), updated_by = 'build-842-personal-split'
    where workspace_id = 'main' and module = 'brainstorm';
 
   update public.venia_workspace
      set data = (data - k) || jsonb_build_object('dump', '[]'::jsonb),
-         rev = stamp, updated_at = now(), updated_by = 'build-840-personal-split'
+         rev = stamp, updated_at = now(), updated_by = 'build-842-personal-split'
    where id = 'main';
 end $$;
 
