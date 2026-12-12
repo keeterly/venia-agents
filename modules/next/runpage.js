@@ -10,6 +10,15 @@
        is behind ⓘ. "Holding it up" moves into the list below.
      · What's left: one checklist ("To settle · 3"), every item with its own
        button, the run page's own rsGuide and rsGo.
+   Build 804: Keeter on a phone, the Antigone run: "This pages UI is still
+   broken". The step strip ran off the right edge, the facts wrapped over
+   four lines and Save sat beside the main button. Now:
+     · The facts are one line ("We run it (LA) · 6 units · 0 in stock"),
+       and "No in-stock date" is said once, by the "Not dated yet" pill.
+     · Save shows only once something has been changed, so a run that is
+       ready shows one button.
+     · On a phone the strip is one button, "Step 1 of 9 · Style and tech
+       pack", that opens the steps as a list (list, tap, one sheet).
    Presentation only: the page is the classic rsRender; every button calls
    the classic handler it called before. The classic design is unchanged. */
 (function(){
@@ -26,7 +35,7 @@
     if (!on()) return;
     const m = document.getElementById('rs-modal'); if (!m || m.__vnRp === m.innerHTML.length) return;
     const d = rsd(); if (!d) return;
-    head(m, d); late(m); todo(m, d); steps(m);
+    head(m, d); late(m); todo(m, d); steps(m); saveState(m, d);
     m.__vnRp = m.innerHTML.length;
   }
 
@@ -45,7 +54,13 @@
     if (place && save) { save.classList.add('vn-rp-ghost'); place.classList.add('vn-rp-pri'); acts.insertBefore(save, place); }
     else if (save) save.classList.add('vn-rp-pri');
     const pill = $('span', acts);
-    if (pill) { pill.classList.add('vn-rp-pill'); const meta = hd.children[0]; if (meta) meta.appendChild(pill); }
+    const meta = hd.children[0];
+    const facts = meta && Array.from(meta.children).find(el => el.tagName === 'DIV' && el.children.length >= 2 && Array.from(el.children).every(c => c.tagName === 'SPAN'));
+    if (facts) {
+      facts.classList.add('vn-rp-facts');
+      if (pill && /not dated/i.test(pill.textContent || '')) $$('span', facts).forEach(sp => { if (/^No in-stock date$/i.test((sp.textContent || '').trim())) sp.classList.add('vn-rp-hide'); });
+    }
+    if (pill) { pill.classList.add('vn-rp-pill'); if (facts) facts.after(pill); else if (meta) meta.appendChild(pill); }
     const x = document.createElement('button'); x.type = 'button'; x.className = 'vn-rp-x'; x.setAttribute('aria-label', 'Close'); x.textContent = '✕';
     x.addEventListener('click', () => { try { closeModal('rs-modal'); } catch(e){} });
     hd.appendChild(x);
@@ -114,6 +129,75 @@
       const st = $('.rs-sts', b); const col = st ? (st.style.color || '') : '';
       if (st && !$('.vn-rp-dot', b)) { const dot = document.createElement('span'); dot.className = 'vn-rp-dot'; dot.style.background = col || '#c9c9c4'; b.insertBefore(dot, b.firstChild); }
     });
+    // Build 804: on a phone the strip is one button that opens the steps.
+    const bar = document.createElement('button');
+    bar.type = 'button'; bar.className = 'vn-rp-stepbar'; bar.setAttribute('aria-haspopup', 'dialog');
+    rail.parentNode.insertBefore(bar, rail);
+    // Which step is on screen: the last section whose top has reached the bar.
+    const curIdx = () => {
+      const all = $$('.rs-stage', rail); let k = -1;
+      const lim = bar.getBoundingClientRect().bottom + 24;
+      all.forEach((b, i) => { const sec = document.getElementById('rs-st-' + b.dataset.go); if (sec && sec.getClientRects().length && sec.getBoundingClientRect().top <= lim) k = i; });
+      if (k < 0) k = Math.max(0, all.findIndex(b => b.getAttribute('aria-current') === 'true'));
+      return k;
+    };
+    const label = () => {
+      if (!bar.isConnected) return;
+      const all = $$('.rs-stage', rail);
+      const cur = all[curIdx()]; if (!cur) return;
+      const dot = $('.vn-rp-dot', cur), t = $('.rs-stt', cur);
+      bar.innerHTML = '<span class="vn-rp-dot" style="background:' + esc(dot ? dot.style.background : '#c9c9c4') + '"></span>'
+        + '<span class="vn-rp-sbn">Step ' + (all.indexOf(cur) + 1) + ' of ' + all.length + '</span>'
+        + '<span class="vn-rp-sbt">' + esc(t ? t.textContent : '') + '</span><span class="vn-rp-sbc" aria-hidden="true">⌄</span>';
+    };
+    label();
+    try { new MutationObserver(label).observe(rail, { subtree: true, attributes: true, attributeFilter: ['aria-current'] }); } catch(e){}
+    if (!m.__vnStepScroll) {
+      m.__vnStepScroll = true; let raf = 0;
+      m.addEventListener('scroll', () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; const b = $('.vn-rp-stepbar', m); if (b && b.__label) b.__label(); }); }, { capture: true, passive: true });
+    }
+    bar.__label = label;
+    bar.addEventListener('click', () => {
+      const VN = window.VN, all = $$('.rs-stage', rail);
+      if (!VN || !VN.sheet) { rail.classList.toggle('vn-rp-railopen'); return; }
+      const now = curIdx();
+      const rows = all.map((b, i) => {
+        const dot = $('.vn-rp-dot', b), t = $('.rs-stt', b), st = $('.rs-sts', b);
+        return '<button type="button" class="vn-row vn-rp-srow' + (i === now ? ' on' : '') + '" data-i="' + i + '">'
+          + '<span class="vn-rp-dot" style="background:' + esc(dot ? dot.style.background : '#c9c9c4') + '"></span>'
+          + '<span class="vn-rp-st"><b>' + (i + 1) + '  ' + esc(t ? t.textContent : '') + '</b><small>' + esc(st ? st.textContent : '') + '</small></span></button>';
+      }).join('');
+      const body = VN.sheet('Steps', '<div class="vn-list vn-rp-slist">' + rows + '</div>');
+      body.addEventListener('click', ev => {
+        const r = ev.target.closest('[data-i]'); if (!r) return;
+        const b = all[+r.dataset.i]; VN.closeSheet();
+        if (b) setTimeout(() => b.click(), 60);
+      });
+    });
+  }
+
+  /* Save shows once something has changed (Build 804). The page reads its
+     fields when you save, so "changed" is the fields and the draft together,
+     compared with how they stood when the run opened or was last saved. */
+  let justSaved = false;
+  function snap(m, d){
+    let v = '';
+    try { v = $$('input, select, textarea', m).map(el => (el.type === 'checkbox' || el.type === 'radio') ? (el.checked ? '1' : '0') : String(el.value)).join('\u0001'); } catch(e){}
+    let j = ''; try { j = JSON.stringify(d); } catch(e){}
+    return v + '\u0002' + j;
+  }
+  function saveState(m, d){
+    const place = $('#rs-place', m), save = $('#rs-save', m);
+    if (!place || !save) { if (save) save.classList.remove('vn-rp-saveoff'); return; }
+    const saved = d.id && (fn('poList') ? window.poList().some(p => p && p.id === d.id) : true);
+    if (m.__vnBaseId !== d.id || justSaved || m.__vnBase == null) { m.__vnBaseId = d.id; m.__vnBase = snap(m, d); justSaved = false; }
+    const dirty = !saved || snap(m, d) !== m.__vnBase;
+    save.classList.toggle('vn-rp-saveoff', !dirty);
+    if (!m.__vnWatch) {
+      m.__vnWatch = true;
+      const re = () => setTimeout(() => { const dd = rsd(); if (dd && on()) saveState(m, dd); }, 0);
+      m.addEventListener('input', re, true); m.addEventListener('change', re, true); m.addEventListener('click', re, true);
+    }
   }
 
   function wrap(name, after){
@@ -121,7 +205,13 @@
     const g = function(){ const r = f.apply(this, arguments); try { after(); } catch(e){ console.warn('[VN runpage]', e); } return r; };
     g.__vnRp = true; window[name] = g;
   }
-  function hook(){ wrap('rsRender', () => { const m = document.getElementById('rs-modal'); if (m) m.__vnRp = 0; paint(); }); }
+  function hook(){
+    wrap('rsRender', () => { const m = document.getElementById('rs-modal'); if (m) m.__vnRp = 0; paint(); });
+    const sv = window.rsSave;
+    if (typeof sv === 'function' && !sv.__vnRpSave) { const g = function(){ justSaved = true; return sv.apply(this, arguments); }; g.__vnRpSave = true; window.rsSave = g; }
+    const op = window.rsOpen;
+    if (typeof op === 'function' && !op.__vnRpOpen) { const g = function(){ const m = document.getElementById('rs-modal'); if (m) m.__vnBase = null; return op.apply(this, arguments); }; g.__vnRpOpen = true; window.rsOpen = g; }
+  }
   hook();
   if (document.readyState !== 'complete') window.addEventListener('load', hook);
 })();
