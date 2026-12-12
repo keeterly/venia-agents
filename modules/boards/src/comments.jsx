@@ -165,6 +165,8 @@ export function CommentsLayer({ api, threads, adding, setAdding, openId, setOpen
     const bw = Math.min(300, W - 40);
     let left = pos.left + 22;
     if (left + bw > W - 8) left = pos.left - bw - 8 >= 8 ? pos.left - bw - 8 : Math.max(8, W - bw - 8);
+    // Build 830: a pin past the left edge put the box off screen there too.
+    left = Math.max(8, Math.min(left, W - bw - 8));
     return { left, top: Math.max(8, Math.min(pos.top - 6, H - 240)) };
   };
   function place(e) {

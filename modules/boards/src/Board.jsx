@@ -2210,10 +2210,9 @@ export default function Board({ boardId, commentId, find }) {
                   <span className="vn-menu-sep" />
                   <button onClick={() => { saveImage(api, meta && meta.title).catch(() => setStatus('Couldn\u2019t make the image')); }}><Ico d="M4 5h16v14H4z M4 15l5-5 4 4 3-3 4 4 M15 9h.01" />Save as image</button>
                   <button onClick={() => { printBoard(api, meta && meta.title).catch(() => setStatus('Couldn\u2019t make the PDF')); }}><Ico d="M7 8V3h10v5 M7 17H4V8h16v9h-3 M7 14h10v7H7z" />Print or save as PDF</button>
-                  <button onClick={() => { printDeck(api, meta && meta.title).then(ok => { if (!ok) setStatus('Add a slide first: open Present, then Add a slide'); }).catch(() => setStatus('Couldn\u2019t make the PDF')); }}><Ico d="M7 8V3h10v5 M7 17H4V8h16v9h-3 M7 14h10v7H7z" />Save slides as PDF</button>
-                  <span className="vn-menu-sep" />
+                  {/* Build 830: said once. Save slides as PDF is in Slides; the back arrow is All boards. */}
+                  <span className="vn-menu-sep vn-menu-keys" />
                   <button className="vn-menu-keys" onClick={() => { try { api.updateScene({ appState: { openDialog: { name: 'help' } } }); } catch (e) {} }}><Ico d="M3 7h18v11H3z M7 11h.01 M11 11h.01 M15 11h.01 M8 15h8" />Keyboard shortcuts</button>
-                  <button onClick={() => { save(); go('/'); }}><Ico d="M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z" />All boards</button>
                 </div>
               </>}
             </div>
