@@ -723,8 +723,10 @@
     const goals = data().goals;
     const rows = goals.map(g => '<button type="button" class="vn-row vn-bs-who" data-gid="' + esc(g.id) + '"><span>' + esc(g.t || 'Goal') + '</span><small>' + esc(goalWords(g)) + '</small></button>').join('');
     const body = VN.sheet('Add to a goal', '<p class="vn-bs-p">' + esc(KINDS[kind].label + ': ' + String(title || '').slice(0, 80)) + '</p>'
-      + (rows ? '<div class="vn-list">' + rows + '</div>' : '<p class="vn-bs-p">No open goals yet. Set one in Brainstorm first.</p>'));
+      + '<button type="button" class="vn-bs-kadd" data-newtask="1">+ Add a task for it</button>'   // Build 855
+      + (rows ? '<h3 class="vn-bs-h">Or link it to a goal</h3><div class="vn-list">' + rows + '</div>' : '<p class="vn-bs-p">No open goals yet. Set one in Brainstorm first.</p>'));
     body.addEventListener('click', ev => {
+      if (ev.target.closest('[data-newtask]')) { try { VN.closeSheet(); } catch(e){} setTimeout(() => addTaskSheet({ mod: kind, id: String(rid), t: String(title || '') }), 0); return; }
       const b = ev.target.closest('[data-gid]'); if (!b) return;
       try { VN.closeSheet(); } catch(e){}
       call('dumpLinkAdd', b.getAttribute('data-gid'), '', { mod: kind, id: String(rid), t: String(title || '') });
@@ -760,7 +762,7 @@
     h += '<h3 class="vn-bs-h">Tasks</h3>';
     const row = (c) => '<div class="vn-bs-krow' + (c.done ? ' done' : '') + '">'
       + '<button type="button" class="vn-bs-tk' + (c.done ? ' on' : '') + '" data-ktick="' + esc(c.id) + '" aria-pressed="' + !!c.done + '" aria-label="' + (c.done ? 'Not done' : 'Mark done') + '"></button>'
-      + '<span class="vn-bs-kt">' + esc(c.t || 'Untitled task') + (g.team && c.to ? '<small>For ' + esc(nameOf(c.to)) + '</small>' : '') + (c.work ? '<small>Enigma has finished work on this</small>' : '') + linksOf(c).map(linkChip).join('') + '</span>'
+      + '<span class="vn-bs-kt">' + esc(c.t || 'Untitled task') + (g.team && c.to ? '<small>For ' + esc(nameOf(c.to)) + '</small>' : '') + (c.work ? '<small>Enigma has finished work on this</small>' : '') + linksOf(c).map(linkChip).join('') + (dwWords(c) ? '<small>' + esc(dwWords(c)) + '</small>' : '') + '</span>'
       + '<button type="button" class="vn-bs-kdots" data-kdots="' + esc(c.id) + '" aria-label="Task options" aria-haspopup="menu">…</button></div>';
     h += kids.length ? '<div class="vn-bs-klist">' + open.concat(kids.filter(c => c.done)).map(row).join('') + '</div>' : '';
     h += '<button type="button" class="vn-bs-kadd" data-gadd="1">+ Add a task</button>';
@@ -781,6 +783,7 @@
     else if (!st.done) items.push({ label: 'Have Enigma do it', run: () => { close(); call('dumpDelegate', 'step', cid, gid); } });
     if (g.team) items.push({ label: st.to ? 'For ' + nameOf(st.to) + ': change' : 'Who is this task for?', run: () => assignSheet(gid, cid) });
     linkMenuItems(gid, cid).forEach(x => items.push(x));
+    dwMenu(gid, cid, st, () => redrawGoal(gid)).forEach(x => items.push(x));   // Build 855
     items.push('-');
     items.push({ label: 'Delete task', danger: true, run: () => { call('dumpDeleteChild', gid, cid); redrawGoal(gid); } });
     VN.menu(btn, items);
@@ -875,6 +878,7 @@
     if (due) body += '<p class="vn-bs-tsub' + (daysUntil(it.due) < 0 ? ' late' : '') + '">' + esc(due) + '</p>';
     if (it.work) body += '<p class="vn-bs-tsub">Enigma has finished work on this.</p>';
     if (linksOf(it).length) body += '<div class="vn-bs-tlinks">' + linksOf(it).map(linkChip).join('') + '</div>';
+    if (dwWords(it)) body += '<p class="vn-bs-tsub">' + esc(dwWords(it)) + '</p>';   // Build 855
     const more = [];
     if (it.inbox && !it.done) more.push({ label: 'Mark done', run: run('dumpToggle', id) });
     more.push({ label: 'Edit', run: () => { close(); startUntil(); paint(); call('dumpStartEdit', id); } });
@@ -887,6 +891,7 @@
     more.push({ label: it.img ? 'Remove photo' : 'Add photo', run: run(it.img ? 'dumpClearPhoto' : 'dumpAttachPhoto', id) });
     shareItems(id).forEach(x => more.push(x));
     linkMenuItems(id, '').forEach(x => more.push(x));
+    dwMenu(id, '', it, () => { lastHome = ''; paint(); }).forEach(x => more.push(x));
     if (!it.done) {
       more.push('-');
       more.push({ label: 'Later: tomorrow', run: run('dumpSnooze', id, '1d') });
@@ -940,6 +945,173 @@
     const pm = $('#dump-scroll button.dump-map-btn', s), box = pm && pm.parentElement;
     if (box && !box.classList.contains('vn-bs-off') && $$('button', box).every(b => /dumpMapsInBoards|dumpPlanView\('today'\)|dumpTab\('map'\)/.test(b.getAttribute('onclick') || ''))) box.classList.add('vn-bs-off');
   }
+
+
+  /* ── Build 855: tasks that know their record ─────────────────────────────
+     1. Done when the record is done. A task linked to a run, an order, a
+        pull, a post or a buyer can tick itself when that record gets there
+        (run received, order shipped, pull back, post up, buyer a stockist).
+        Off until you switch it on for that task. It ticks once: untick it
+        and it stays open. The check runs when Brainstorm draws and a few
+        seconds after the app opens (dumpAutoDone, classic).
+     2. The pencil knows where you are. Open Brainstorm over a run, a style,
+        a buyer, an order or a material and the top of the list offers "Add
+        a task for it"; what you write in the composer is a task linked to
+        it (✕ on the chip writes it unlinked).
+     3. Every record's "Add to a goal" starts with "Add a task for it". */
+  const DONE = {
+    run:   { test: (po) => safeRun(po) === 'received', when: 'the run is received', did: 'the run was received' },
+    order: { test: (o) => /^(shipped|delivered)$/.test(String(o.status || '')), when: 'the order ships', did: 'the order shipped' },
+    pull:  { test: (p) => !!p.returnedAt || String(p.status || '') === 'returned', when: 'the pull is back', did: 'the pull came back' },
+    post:  { test: (e) => !!e.publishedAt || String(e.status || '') === 'published', when: 'the post is up', did: 'the post went up' },
+    buyer: { test: (b) => { let k = b.stage; try { if (typeof window.slBuyerStage === 'function') k = window.slBuyerStage(b); } catch(e){} try { if (typeof window.slStageKey === 'function') k = window.slStageKey(k); } catch(e){} return k === 'active'; },
+             when: 'the buyer becomes a stockist', did: 'the buyer became a stockist' }
+  };
+  function dwLink(x){
+    const k = x && x.doneWhen; if (!k) return null;
+    const p = String(k).split('|'), m = p[0], id = p.slice(1).join('|');
+    const l = linksOf(x).find(o => o.mod === m && o.id === id);
+    return l && DONE[m] ? l : null;
+  }
+  const dwCan = (x) => linksOf(x).find(l => DONE[l.mod] && kindOn(l.mod)) || null;
+  function dwWords(x){
+    if (!x) return '';
+    if (x.done && x.autoDoneAt) return 'Ticked by itself: ' + (x.autoDone || 'its record was done');
+    const l = !x.done && dwLink(x); return l ? 'Ticks itself when ' + DONE[l.mod].when : '';
+  }
+  function dwMenu(id, cid, x, after){
+    if (!x || x.done) return [];
+    const go = (key) => () => { call('dumpSetDoneWhen', id, cid || '', key); if (after) after(); };
+    if (dwLink(x)) return [{ label: 'Stop ticking it by itself', run: go('') }];
+    const l = dwCan(x); if (!l) return [];
+    return [{ label: 'Tick it when ' + DONE[l.mod].when, run: go(l.mod + '|' + l.id) }];
+  }
+  let sweptAt = 0;
+  function sweepDone(force){
+    if (!on() || !window.STATE || !Array.isArray(STATE.dump) || !fn('dumpAutoDone')) return;
+    if (!force && Date.now() - sweptAt < 20000) return;
+    sweptAt = Date.now();
+    const hits = [];
+    const check = (x, id, cid) => {
+      if (!x || x.done || x.autoDoneAt) return;
+      const l = dwLink(x); if (!l || !kindOn(l.mod)) return;
+      let r = null; try { r = KINDS[l.mod].find(l.id); } catch(e){}
+      if (!r) return;
+      let ok = false; try { ok = !!DONE[l.mod].test(r); } catch(e){}
+      if (ok) hits.push({ id, cid, why: DONE[l.mod].did, t: firstLine(x.t) });
+    };
+    STATE.dump.forEach(i => { if (!i || i.done) return; if (isGroup(i)) i.children.forEach(c => check(c, i.id, c && c.id)); else check(i, i.id, ''); });
+    let n = 0;
+    hits.forEach(h => { try { if (fn('dumpAutoDone')(h.id, h.cid, h.why)) n++; } catch(e){} });
+    if (n) { try { showToast(n === 1 ? 'Ticked “' + hits[0].t.slice(0, 40) + '”: ' + hits[0].why : 'Ticked ' + n + ' tasks: their records are done', 'success'); } catch(e){} }
+  }
+  window.vnBsSweepDone = () => sweepDone(true);
+
+  // Which record is on screen. Each opener notes what it opened; the newest
+  // one that is still open is "here". Display state only, nothing is saved.
+  const heres = [];
+  function noteHere(kind, id, t, live){
+    if (!KINDS[kind] || id == null || id === '') return;
+    const i = heres.findIndex(h => h.kind === kind && h.id === String(id)); if (i >= 0) heres.splice(i, 1);
+    heres.push({ kind, id: String(id), t: t || '', live });
+    if (heres.length > 8) heres.shift();
+  }
+  const modalOpen = (mid) => () => { const m = document.getElementById(mid); return !!(m && m.classList.contains('open')); };
+  function hereNow(){
+    for (let i = heres.length - 1; i >= 0; i--) {
+      const h = heres[i]; let ok = false; try { ok = !!h.live(h.id); } catch(e){}
+      if (!ok || !kindOn(h.kind)) continue;
+      let t = h.t; try { const L = KINDS[h.kind].list().find(x => x.id === h.id); if (L && L.t) t = L.t; } catch(e){}
+      return { mod: h.kind, id: h.id, t: t || KINDS[h.kind].label };
+    }
+    return null;
+  }
+  // For a sheet drawn by the new design (Sourcing's material sheet): it is
+  // "here" while that sheet is on the page.
+  window.vnBsHere = function(kind, id, t, el){ noteHere(kind, id, t, () => !!(el && el.isConnected)); };
+  function hookOpen(name, kind, live){
+    const f = window[name]; if (typeof f !== 'function' || f.__vnBsHere) return;
+    const w = function(){ const r = f.apply(this, arguments); try { noteHere(kind, arguments[0], '', live); } catch(e){} return r; };
+    w.__vnBsHere = true; window[name] = w;
+  }
+  function hookHeres(){
+    hookOpen('rsOpen', 'run', modalOpen('rs-modal'));
+    hookOpen('openDp', 'style', (id) => { const p = document.getElementById('dpanel'); return !!(p && p.classList.contains('open')) && String((window.STATE || {}).currentStyleId) === id; });
+    hookOpen('slOpenBuyerDetail', 'buyer', modalOpen('sl-acct-modal'));
+    hookOpen('slOpenOrderDetail', 'order', modalOpen('sl-ord-modal'));
+  }
+  let capHere = null, capOff = false;   // the record Brainstorm was opened over
+  function hookCapture(){
+    const o = window.dumpOpen;
+    if (typeof o === 'function' && !o.__vnBsCap) {
+      const w = function(){ const was = !!sheet(); if (!was) { capHere = on() ? hereNow() : null; capOff = false; } return o.apply(this, arguments); };
+      w.__vnBsCap = true; if (o.__vn) w.__vn = true; window.dumpOpen = w;
+    }
+    const c = window.dumpClose;
+    if (typeof c === 'function' && !c.__vnBsCap) {
+      const w = function(){ capHere = null; capOff = false; return c.apply(this, arguments); };
+      w.__vnBsCap = true; if (c.__vn) w.__vn = true; window.dumpClose = w;
+    }
+    // What you write over a record is a task linked to it.
+    const a = window.dumpAdd;
+    if (typeof a === 'function' && !a.__vnBsCap) {
+      const w = function(){
+        const l = on() && !capOff ? capHere : null;
+        const before = l ? new Set(arr(S0().dump).map(i => i && i.id)) : null;
+        const r = a.apply(this, arguments);
+        if (l) {
+          const fresh = arr(S0().dump).filter(i => i && !before.has(i.id));
+          fresh.forEach(i => { if (!isGroup(i)) delete i.inbox; call('dumpLinkAdd', i.id, '', l); });
+        }
+        return r;
+      };
+      w.__vnBsCap = true; window.dumpAdd = w;
+    }
+  }
+  const linkName = (l) => (KINDS[l.mod] ? KINDS[l.mod].label : 'Record') + ' · ' + (l.t || '');
+  function paintHereChip(s){
+    const inp = $('#dump-input', s); if (!inp) return;
+    let chip = $('.vn-bs-here', s);
+    if (!capHere || capOff) { if (chip) chip.remove(); return; }
+    const words = 'Links to ' + linkName(capHere);
+    if (chip && chip.dataset.w === words) return;
+    if (chip) chip.remove();
+    chip = document.createElement('div'); chip.className = 'vn-bs-here'; chip.dataset.w = words;
+    chip.innerHTML = '<span>' + esc(words) + '</span><button type="button" aria-label="Don’t link it">✕</button>';
+    chip.querySelector('button').addEventListener('click', () => { capOff = true; chip.remove(); lastHome = ''; });
+    inp.parentElement.insertBefore(chip, inp);
+  }
+  // One task, written in a sheet: its words, which goal (or none), a date,
+  // and for a run, order, pull, post or buyer whether it ticks itself.
+  function addTaskSheet(link, gid0){
+    const goals = data().goals;
+    let gid = gid0 && goals.some(g => g.id === gid0) ? gid0 : '';
+    const dw = link && DONE[link.mod];
+    const html = (link ? '<p class="vn-bs-p">' + esc(linkName(link)) + '</p>' : '')
+      + '<label class="vn-bs-fl">Task<input class="vn-bs-in vn-bs-at" placeholder="What needs doing?"></label>'
+      + '<label class="vn-bs-fl">Due (optional)<input class="vn-bs-in vn-bs-ad" type="date"></label>'
+      + (dw ? '<label class="vn-bs-sw"><input type="checkbox" class="vn-bs-adw"><span>Tick it when ' + esc(dw.when) + '</span></label>' : '')
+      + '<h3 class="vn-bs-h">Goal</h3><div class="vn-list vn-bs-agl">'
+      + '<button type="button" class="vn-row vn-bs-who" data-ag=""><span>No goal, a task on its own</span></button>'
+      + goals.map(g => '<button type="button" class="vn-row vn-bs-who" data-ag="' + esc(g.id) + '"><span>' + esc(g.t || 'Goal') + '</span><small>' + esc(goalWords(g)) + '</small></button>').join('') + '</div>';
+    let body = null;
+    const mark = () => { if (body) $$('[data-ag]', body).forEach(b => b.classList.toggle('on', b.getAttribute('data-ag') === gid)); };
+    const save = () => {
+      const t = String(($('.vn-bs-at', body) || {}).value || '').trim(); if (!t) { try { showToast('Give the task a few words'); } catch(e){} return; }
+      const f = fn('dumpAddTask'); if (!f) return;
+      const r = f({ t, gid, due: ($('.vn-bs-ad', body) || {}).value || '', link: link || null, doneWhen: !!($('.vn-bs-adw', body) || {}).checked });
+      if (!r) { try { showToast('That task didn’t save'); } catch(e){} return; }
+      try { VN.closeSheet(); } catch(e){}
+      try { showToast(gid ? 'Added to the goal' : 'Task added', 'success'); } catch(e){}
+      lastHome = ''; if (gid) redrawGoal(gid); else paint();
+    };
+    body = VN.sheet('Add a task', html, { action: { label: 'Add', run: save } });
+    if (!body) return;
+    mark();
+    body.addEventListener('click', ev => { const b = ev.target.closest('[data-ag]'); if (b) { gid = b.getAttribute('data-ag'); mark(); } });
+    const inp = $('.vn-bs-at', body); if (inp) { inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); save(); } }); setTimeout(() => { try { inp.focus(); } catch(e){} }, 60); }
+  }
+  window.vnBsAddTaskFor = function(kind, rid, title){ if (!KINDS[kind] || !rid) return; addTaskSheet({ mod: kind, id: String(rid), t: String(title || '') }); };
 
   /* ── paint after each redraw ──────────────────────────────────────────── */
   let lastTop = '';
@@ -1099,6 +1271,7 @@
       homeSel = nx ? nx.id : (goals[0] ? goals[0].id : null);
     }
     let L = topHtml(D);
+    if (capHere && !capOff) L = '<button type="button" class="vn-bs-hererow" data-here="1"><span>' + esc(linkName(capHere)) + '</span><b>+ Add a task for it</b></button>' + L;   // Build 855
     if (D.inbox.length) L += '<button type="button" class="vn-bs-inbox" data-inbox="1"><b>Inbox</b><span>' + D.inbox.length + (D.inbox.length === 1 ? ' idea' : ' ideas') + ' to sort</span><i aria-hidden="true">›</i></button>';
     if (goals.length) L += '<h3 class="vn-bs-h">Goals</h3><div class="vn-bs-glist">' + goals.map(goalRow).join('') + '</div>';
     if (week.length) L += '<h3 class="vn-bs-h">This week</h3><div class="vn-bs-tlist">' + week.map(i => taskRow(i)).join('') + '</div>';
@@ -1126,6 +1299,7 @@
     const tt = t.closest('[data-task]');
     if (tt) { const it = goalOf(tt.getAttribute('data-task')); if (it) { if (isGroup(it)) openGoal(it.id); else taskSheet(it.id); } return; }
     if (t.closest('[data-inbox]')) { inboxSheet(); return; }
+    if (t.closest('[data-here]') && capHere) { addTaskSheet(capHere); return; }
     const mo = t.closest('[data-more]');
     if (mo) { const k = mo.getAttribute('data-more'); homeOpen[k] = !homeOpen[k]; lastHome = ''; paint(); }
   }
@@ -1160,7 +1334,8 @@
     if (t === 'goals') planOK = false;
     if (s.classList.contains('vn-bs-plan') !== (t === 'plan')) s.classList.toggle('vn-bs-plan', t === 'plan');
     if (s.dataset.vnBs !== t) s.dataset.vnBs = t;
-    if (t === 'write') { paintWords(s); return; }
+    if (t === 'write') { paintWords(s); paintHereChip(s); return; }
+    if (t === 'goals') sweepDone(false);   // Build 855
     paintHead(s);
     paintWords(s);
     const sc = $('#dump-scroll', s); if (!sc) return;
@@ -1217,6 +1392,9 @@
   }
   function boot(){
     wrapTicks();
+    hookHeres(); hookCapture();
+    setTimeout(() => { hookHeres(); hookCapture(); }, 1500);   // openers defined later still get noted
+    setTimeout(() => sweepDone(true), 6000);
     new MutationObserver(attach).observe(document.body, { childList: true });
     attach();
   }

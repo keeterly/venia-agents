@@ -89,7 +89,8 @@
     save_brand_doc: 'Save to the brand library', log_sample_round: 'Log a sample round', set_forecast: 'Set a forecast', save_season_calendar: 'Save the season calendar',
     add_pitch: 'Add a pitch', set_budget: 'Set a budget', set_revenue_goal: 'Set a revenue goal', set_txn_category: 'Sort bank lines', record_payment: 'Record a payment',
     set_po_terms: 'Set payment terms', set_money_watch: 'Change what Money watches', set_order_status: 'Change an order’s status', set_cost_sheet: 'Update a cost sheet',
-    price_from_retail: 'Set prices from retail', create_pull: 'Create a sample pull'
+    price_from_retail: 'Set prices from retail', create_pull: 'Create a sample pull',
+    track_tasks: 'Update Brainstorm'   // Build 855
   };
   const human = (k) => String(k).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
   function summary(action, spec){

@@ -4466,11 +4466,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     if (localStorage.getItem('venia_next') === '0') return;
     document.documentElement.classList.add('vn');
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=854';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=855';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=854'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=855'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4604,8 +4604,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=854">
-<script src="/modules/goods/goods.js?b=854" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=855">
+<script src="/modules/goods/goods.js?b=855" defer></script>
 </head>
 <body>
 <script>
@@ -4763,7 +4763,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '854';
+  const BUILD = '855';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -43323,6 +43323,7 @@ const ACTION_MODULE = {
   set_order_status: 'sales',
   propose_social_plan: 'growth',
   add_to_brainstorm: 'brainstorm',
+  track_tasks: 'brainstorm',   // Build 855
   // Writes nothing — it opens a screen and asks a colleague. Always allowed,
   // because the colleague it opens is bound by exactly these same rules.
   handoff: null,
@@ -44037,7 +44038,25 @@ function agentBrainstormActionSpec() {
     + '```venia:action\n'
     + '{"type":"add_to_brainstorm","kind":"note","title":"","text":"the thought, in the USER\'S OWN WORDS","steps":[],"due":""}\n'
     + '```\n'
-    + 'Rules: PRESERVE the user\'s wording verbatim for a note — do not rewrite, summarize, or add your own polish. "kind" is "note" (a single thought — the default), "goal" (a titled plan: put the heading in "title" and checkable steps in "steps"), or "task" (a single to-do). Set "due" to an ISO date (YYYY-MM-DD) only if the user gave a deadline, else "". Emit the block ONLY when the user wants something stored in Brainstorm.';
+    + 'Rules: PRESERVE the user\'s wording verbatim for a note — do not rewrite, summarize, or add your own polish. "kind" is "note" (a single thought — the default), "goal" (a titled plan: put the heading in "title" and checkable steps in "steps"), or "task" (a single to-do). Set "due" to an ISO date (YYYY-MM-DD) only if the user gave a deadline, else "". Emit the block ONLY when the user wants something stored in Brainstorm.'
+    + agentTrackTasksSpec();
+}
+// Build 855: Brainstorm tasks tied to real records. Enigma can add tasks to a
+// goal, link a record to a goal or task, and tick a task, all on one card
+// the user approves. It gets the open goals and their open tasks by name.
+function agentTrackTasksSpec(){
+  let goals = '';
+  try {
+    const open = (STATE.dump || []).filter(i => i && !i.done && Array.isArray(i.children)).slice(0, 15);
+    goals = open.map(g => '• ' + String(g.t || '').split('\n')[0].slice(0, 80) + (g.due ? ' (due ' + g.due + ')' : '')
+      + ((g.children || []).filter(c => c && !c.done).length ? ': ' + g.children.filter(c => c && !c.done).slice(0, 8).map(c => '“' + String(c.t || '').slice(0, 60) + '”').join(', ') : '')).join('\n');
+  } catch(e){}
+  return '\n\nBRAINSTORM GOALS AND TASKS LINKED TO RECORDS — use track_tasks (not add_to_brainstorm) when the user wants tasks added to a goal, a record (style, production run, material, buyer, order, press pull, post) tracked on a goal or task, a task ticked off, or asks you to suggest tasks for a goal and then says to add them. One fenced block, one row per change:\n'
+    + '```venia:action\n'
+    + '{"type":"track_tasks","tasks":[{"do":"add","title":"Finish the Lewis tech pack","goal":"exact goal name","record":{"kind":"style","name":"exact style name or code"},"due":"","doneWhen":false},{"do":"link","goal":"exact goal name","record":{"kind":"run","name":"style name or run id"}},{"do":"tick","task":"exact task words","goal":"exact goal name"}]}\n'
+    + '```\n'
+    + 'Rules: "goal" must be one of the open goals below, word for word; leave it "" for a loose task. "record.kind" is style, run, material, buyer, order, pull or post, and "record.name" the name exactly as it appears in VENIA. Leave out "record" when there is none. "doneWhen": true only when the user asks for the task to tick itself when the record is done (a run received, an order shipped, a pull returned, a post published, a buyer becoming a stockist). "due" is YYYY-MM-DD only if the user gave a date. Never invent a goal, task or record name. When you suggest tasks for a goal (say, one for each linked style missing a tech pack), say why in one sentence and emit the block straight away: the card is the question, each row can be unticked, and nothing is written until the user taps Do it.'
+    + (goals ? '\nOpen goals and their open tasks:\n' + goals : '\nThere are no open goals yet.');
 }
 
 // Vision: parse an attached photo. Only present as guidance — the specific write
@@ -44693,6 +44712,7 @@ function agentRunAction(key, action, chatBody) {
   if (action.type === 'update_styles') return agentRunUpdateStyles(action, chatBody);
   if (action.type === 'apply_style_specs') return agentRunApplyStyleSpecs(action, chatBody);
   if (action.type === 'add_to_brainstorm') return agentRunAddToBrainstorm(action, chatBody);
+  if (action.type === 'track_tasks') return agentRunTrackTasks(action, chatBody);   // Build 855
   if (action.type === 'log_coverage') return agentRunLogCoverage(action, chatBody);
   if (action.type === 'generate_care_label') return agentRunGenerateCareLabel(action, chatBody);
   if (action.type === 'save_brand_doc') return agentRunSaveBrandDoc(action, chatBody);
@@ -45559,6 +45579,9 @@ const ACTION_LIST = {
   order_fabric:   { field: 'items', verb: 'Draft', always: true, label: function(x){
                       const po = agRunFind(x && x.run, x && x.style);
                       return 'Fabric orders for ' + (po ? po.id + ' ' + rsTitle(po) : String((x && (x.run || x.style)) || 'a run')) + ' (drafts, not sent)'; } },
+  // Build 855: Brainstorm tasks Enigma adds, links or ticks wait for Do it,
+  // one row each, saying what each row matched.
+  track_tasks:    { field: 'tasks', verb: 'Brainstorm', always: true, label: function(x){ return agTrackPlan(x).words; } },
   create_pull:    { single: true, verb: 'Log', always: true, label: function(x){
                       const its = Array.isArray(x.items) ? x.items.map(function(i){ return i && (i.style || i.styleName); }).filter(Boolean) : [];
                       return 'Pull for ' + (x.client || x.publication || 'a client')
@@ -46405,6 +46428,161 @@ function agentRunAddToBrainstorm(action, chatBody) {
 window.agentUndoBrainstorm = function(id, btn){
   if (typeof window.dumpRemoveById === 'function') window.dumpRemoveById(id);
   if (btn) { const b = btn.closest('.ag-msg-bubble'); if (b) b.innerHTML = '<div style="font-size:11px;color:var(--muted)">Removed from Brainstorm.</div>'; }
+};
+
+// ── Build 855: Enigma adds, links and ticks Brainstorm tasks ──────────────
+// track_tasks carries a list; each item is one of:
+//   add  { title, goal?, record?: { kind, name }, due?, doneWhen? }
+//   link { goal or task, record }   (links a record to a goal or a task)
+//   tick { task, goal? }            (marks an open task done)
+// Goals, tasks and records are matched by name against what is saved, and
+// the card shows what each one matched BEFORE anything is written, so what
+// you tick is what happens. Nothing is matched loosely: no match, no row.
+const AG_TRACK_KINDS = { style: 'Style', run: 'Production run', material: 'Material', buyer: 'Buyer', order: 'Order', pull: 'Press pull', post: 'Post' };
+function agTrackNorm(v){ return String(v == null ? '' : v).trim().toLowerCase().replace(/\s+/g, ' '); }
+function agTrackOne(list, name, keys){
+  const n = agTrackNorm(name); if (!n) return null;
+  const byId = list.find(x => x && String(x.id) === String(name).trim()); if (byId) return byId;
+  // Two records with one name (CORA PANT is three styles) is a question,
+  // not a pick: the row says so and links nothing.
+  const exact = list.filter(x => x && keys(x).some(k => agTrackNorm(k) === n));
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) { agTrackOne.many = true; return null; }
+  const part = list.filter(x => x && keys(x).some(k => { const v = agTrackNorm(k); return v && v.indexOf(n) >= 0; }));
+  if (part.length > 1) agTrackOne.many = true;
+  return part.length === 1 ? part[0] : null;
+}
+function agTrackRecord(rec){
+  if (!rec || typeof rec !== 'object') return null;
+  agTrackOne.many = false;
+  const r = agTrackRecord1(rec);
+  try { Object.defineProperty(rec, '__many', { value: !r && !!agTrackOne.many, configurable: true, enumerable: false, writable: true }); } catch(e){}
+  return r;
+}
+function agTrackRecord1(rec){
+  const kind = String(rec.kind || '').toLowerCase().replace(/^production\s*/, '');
+  const name = rec.name || rec.id || '';
+  const S = STATE || {};
+  let hit = null, t = '';
+  try {
+    if (kind === 'style') { hit = agTrackOne((S.styles || []).filter(x => x.status !== 'archived'), name, x => [x.name, x.styleId]); t = hit && hit.name; }
+    else if (kind === 'run') {
+      const runs = typeof rsRuns === 'function' ? rsRuns() : (S.pos || []);
+      hit = agTrackOne(runs, name, po => [po.id]);
+      if (!hit) {   // a run named by its style: only when one open run fits
+        const open = runs.filter(po => { const st = typeof rsStatusFor === 'function' ? rsStatusFor(po) : po.status; return st !== 'received' && st !== 'cancelled'; });
+        const by = open.filter(po => { const s2 = typeof rsStyle === 'function' ? rsStyle(po) : null; return s2 && agTrackNorm(s2.name) === agTrackNorm(name); });
+        if (by.length === 1) hit = by[0];
+      }
+      t = hit && (typeof rsTitle === 'function' ? rsTitle(hit) : hit.id);
+    }
+    else if (kind === 'material') { hit = agTrackOne(S.materials || [], name, x => [x.name]); t = hit && hit.name; }
+    else if (kind === 'buyer') { hit = agTrackOne(S.slBuyers || [], name, x => [x.name]); t = hit && hit.name; }
+    else if (kind === 'order') { hit = agTrackOne(S.slOrders || [], name, x => [x.id, x.account ? x.account + ' order' : '']); t = hit && (hit.account ? hit.account + ' order' : 'Order ' + hit.id); }
+    else if (kind === 'pull') { hit = agTrackOne(S.prPulls || [], name, x => [x.client, x.contact]); t = hit && (hit.client || hit.contact || 'Pull'); }
+    else if (kind === 'post') { hit = agTrackOne(S.mkCalendar || [], name, x => [x.title]); t = hit && String(hit.title || 'Post').slice(0, 90); }
+  } catch(e){ hit = null; }
+  return hit ? { mod: kind, id: String(hit.id), t: String(t || '') } : null;
+}
+function agTrackGoal(name){
+  const goals = (STATE.dump || []).filter(i => i && !i.done && Array.isArray(i.children));
+  return agTrackOne(goals, name, g => [String(g.t || '').split('\n')[0]]);
+}
+// An open task by its words: loose, or inside the named goal (or any goal).
+function agTrackTask(name, goalName){
+  const n = agTrackNorm(name); if (!n) return null;
+  const out = [];
+  const g0 = goalName ? agTrackGoal(goalName) : null;
+  (STATE.dump || []).forEach(i => {
+    if (!i || i.done) return;
+    if (Array.isArray(i.children)) { if (g0 && g0.id !== i.id) return; i.children.forEach(c => { if (c && !c.done) out.push({ id: i.id, cid: c.id, t: String(c.t || ''), g: i }); }); }
+    else if (!g0) out.push({ id: i.id, cid: '', t: String(i.t || '').split('\n')[0] });
+  });
+  const exact = out.filter(x => agTrackNorm(x.t) === n); if (exact.length === 1) return exact[0];
+  const part = out.filter(x => agTrackNorm(x.t).indexOf(n) >= 0); return part.length === 1 ? part[0] : null;
+}
+// What one row will do, worked out once for the card and again on Do it.
+function agTrackPlan(x){
+  x = x || {};
+  const kind = String(x.do || x.action || 'add').toLowerCase();
+  const rec = x.record ? agTrackRecord(x.record) : null;
+  const recWords = x.record ? (rec ? (AG_TRACK_KINDS[rec.mod] || 'Record') + ' ' + rec.t
+    : (x.record.__many ? 'more than one record is called “' + String(x.record.name || '') + '”, so no link (name it by its code)' : 'no record named “' + String(x.record.name || '') + '” found, so no link')) : '';
+  if (kind === 'tick') {
+    const tk = agTrackTask(x.task || x.title, x.goal);
+    return tk ? { ok: true, kind, tk, words: 'Tick “' + tk.t.slice(0, 70) + '”' + (tk.g ? ' in ' + String(tk.g.t || '').split('\n')[0].slice(0, 50) : '') }
+              : { ok: false, kind, words: 'No open task named “' + String(x.task || x.title || '').slice(0, 60) + '”, nothing to tick' };
+  }
+  if (kind === 'link') {
+    if (!rec) return { ok: false, kind, words: 'Link: ' + recWords };
+    const tk = (x.task) ? agTrackTask(x.task, x.goal) : null;
+    const g = !tk && x.goal ? agTrackGoal(x.goal) : null;
+    if (tk) return { ok: true, kind, rec, id: tk.id, cid: tk.cid, words: 'Link ' + recWords + ' to the task “' + tk.t.slice(0, 60) + '”' };
+    if (g) return { ok: true, kind, rec, id: g.id, cid: '', words: 'Link ' + recWords + ' to the goal ' + String(g.t || '').split('\n')[0].slice(0, 60) };
+    return { ok: false, kind, words: 'No goal or task named “' + String(x.task || x.goal || '').slice(0, 60) + '” to link to' };
+  }
+  const title = String(x.title || x.task || '').trim();
+  if (!title) return { ok: false, kind: 'add', words: 'A task with no words, skipped' };
+  const g = x.goal ? agTrackGoal(x.goal) : null;
+  const due = /^\d{4}-\d{2}-\d{2}$/.test(String(x.due || '')) ? x.due : '';
+  const dw = !!(x.doneWhen && rec && ['run', 'order', 'pull', 'post', 'buyer'].indexOf(rec.mod) >= 0);
+  const bits = [g ? 'in ' + String(g.t || '').split('\n')[0].slice(0, 50) : (x.goal ? 'no goal named “' + String(x.goal).slice(0, 40) + '”, so a loose task' : 'a loose task')];
+  if (x.record) bits.push(rec ? 'linked to ' + recWords : recWords);
+  if (due) bits.push('due ' + due);
+  if (dw) bits.push('ticks itself when that’s done');
+  return { ok: true, kind: 'add', title, gid: g ? g.id : '', rec, due, dw, words: 'Add “' + title.slice(0, 80) + '”, ' + bits.join(', ') };
+}
+window.__agTrackUndo = {};
+function agentRunTrackTasks(action, chatBody){
+  if (typeof window.dumpAddTask !== 'function') { appendAgentNote(chatBody, 'Brainstorm isn\'t loaded yet. Open it once and try again.'); return; }
+  const list = Array.isArray(action.tasks) ? action.tasks : [];
+  const done = [], skipped = [], undo = [];
+  list.forEach(x => {
+    const p = agTrackPlan(x);
+    if (!p.ok) { skipped.push(p.words); return; }
+    try {
+      if (p.kind === 'add') {
+        const r = window.dumpAddTask({ t: p.title, gid: p.gid, due: p.due, link: p.rec, doneWhen: p.dw });
+        if (!r) { skipped.push(p.words); return; }
+        undo.push({ k: 'add', id: r.id, cid: r.cid });
+      } else if (p.kind === 'link') {
+        window.dumpLinkAdd(p.id, p.cid, p.rec);
+        undo.push({ k: 'link', id: p.id, cid: p.cid, mod: p.rec.mod, rid: p.rec.id });
+      } else if (p.kind === 'tick') {
+        if (p.tk.cid) window.dumpToggleChild(p.tk.id, p.tk.cid); else window.dumpToggle(p.tk.id);
+        undo.push({ k: 'tick', id: p.tk.id, cid: p.tk.cid });
+      }
+      done.push(p.words);
+    } catch(e){ skipped.push(p.words); }
+  });
+  const key = 'tt' + Date.now().toString(36);
+  window.__agTrackUndo[key] = undo;
+  const lines = done.map(w => '<div style="font-size:11.5px;line-height:1.5;margin-top:3px">' + escHtml(w) + '</div>').join('')
+    + skipped.map(w => '<div style="font-size:11px;line-height:1.5;margin-top:3px;color:var(--muted)">Not done: ' + escHtml(w) + '</div>').join('');
+  const head = done.length ? '✓ Brainstorm: ' + done.length + ' change' + (done.length === 1 ? '' : 's') : 'Nothing changed in Brainstorm';
+  const card = document.createElement('div');
+  card.className = 'ag-msg from-agent';
+  card.innerHTML = '<div class="ag-msg-meta">Action</div><div class="ag-msg-bubble" style="border-color:var(--ink)">'
+    + '<div style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--live,#3f7d55);font-weight:700;margin-bottom:3px">' + escHtml(head) + '</div>' + lines
+    + (done.length ? '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">'
+      + '<button class="ag-btn ag-btn-sm ag-btn-primary" onclick="skToggle(false);dumpOpen()">Open Brainstorm</button>'
+      + '<button class="ag-btn ag-btn-sm ag-btn-ghost" onclick="agentUndoTrack(\'' + key + '\', this)">Undo</button></div>' : '')
+    + '</div>';
+  chatBody.appendChild(card);
+  chatBody.scrollTop = chatBody.scrollHeight;
+  try { agentReceipt(head, done.concat(skipped.map(w => 'Not done: ' + w)).join('\n')); } catch(e){}
+}
+window.agentUndoTrack = function(key, btn){
+  const u = window.__agTrackUndo[key]; if (!u) return;
+  delete window.__agTrackUndo[key];
+  u.slice().reverse().forEach(x => {
+    try {
+      if (x.k === 'add') window.dumpRemoveTask(x.id, x.cid);
+      else if (x.k === 'link') window.dumpLinkRemove(x.id, x.cid, x.mod, x.rid);
+      else if (x.k === 'tick') { if (x.cid) window.dumpToggleChild(x.id, x.cid); else window.dumpToggle(x.id); }
+    } catch(e){}
+  });
+  if (btn) { const b = btn.closest('.ag-msg-bubble'); if (b) b.innerHTML = '<div style="font-size:11px;color:var(--muted)">Undone. Brainstorm is as it was.</div>'; }
 };
 
 // Execute an add_material action: dedupe against the Materials library, save, confirm.
@@ -74280,6 +74458,61 @@ window.veniaModulesRender = async function(){
     x.it.updatedAt = new Date().toISOString();
     save(); render();
     try { showToast('Unlinked', 'success'); } catch (e) {}
+  };
+  // Build 855: one task, with its record already linked, loose or inside a
+  // goal. The record's "Add a task", the pencil and Enigma's card all use it.
+  // doneWhen ('mod|id') ticks the task when that record is done (off unless
+  // asked). Returns { id, cid } so Undo can take it back out.
+  window.dumpAddTask = function(spec){
+    spec = spec || {};
+    var t = String(spec.t || '').trim(); if (!t) return null;
+    var due = /^\d{4}-\d{2}-\d{2}$/.test(String(spec.due || '')) ? spec.due : null;
+    var l = spec.link && spec.link.mod && spec.link.id ? { mod: String(spec.link.mod), id: String(spec.link.id), t: String(spec.link.t || '').slice(0, 120) } : null;
+    var now = new Date().toISOString();
+    var c = { id: uid(), t: t.slice(0, 500), done: false };
+    if (l) c.links = [l];
+    if (l && spec.doneWhen) c.doneWhen = l.mod + '|' + l.id;
+    if (due) c.due = due;
+    if (spec.gid){
+      var g = items().find(function(x){ return x && x.id === spec.gid && isGroup(x); });
+      if (!g) return null;
+      g.children.push(c); g.done = false; g.doneAt = null; g.updatedAt = now;
+      save(); try { render(); } catch(e){}
+      return { id: g.id, cid: c.id };
+    }
+    c.d = now; c.updatedAt = now;
+    items().unshift(c);
+    save(); try { render(); } catch(e){}
+    try { window.dumpBadge && window.dumpBadge(); } catch(e){}
+    return { id: c.id, cid: '' };
+  };
+  // Undo for dumpAddTask: a loose task goes, or one task out of its goal.
+  window.dumpRemoveTask = function(id, cid){
+    if (!cid) { window.dumpRemoveById(id); return; }
+    var g = items().find(function(x){ return x && x.id === id && isGroup(x); }); if (!g) return;
+    var i = g.children.findIndex(function(x){ return x && x.id === cid; }); if (i < 0) return;
+    g.children.splice(i, 1); syncGroupDone(g); g.updatedAt = new Date().toISOString();
+    save(); try { render(); } catch(e){}
+  };
+  // Build 855: tick a task by itself when its linked record is done. key is
+  // 'mod|id' of one of its links, or '' to switch it off.
+  window.dumpSetDoneWhen = function(id, cid, key){
+    var x = bsLinkTarget(id, cid); if (!x) return;
+    if (key) { x.t.doneWhen = String(key); delete x.t.autoDoneAt; delete x.t.autoDone; }
+    else delete x.t.doneWhen;
+    x.it.updatedAt = new Date().toISOString();
+    save(); render();
+    try { showToast(key ? 'It will tick itself when that’s done' : 'It won’t tick by itself now', 'success'); } catch (e) {}
+  };
+  // The tick itself, once per task: if you untick it after, it stays open.
+  window.dumpAutoDone = function(id, cid, why){
+    var x = bsLinkTarget(id, cid); if (!x || x.t.done || x.t.autoDoneAt || !x.t.doneWhen) return false;
+    var now = new Date().toISOString();
+    x.t.done = true; x.t.doneAt = now; x.t.autoDoneAt = now; x.t.autoDone = String(why || '').slice(0, 80);
+    if (cid) syncGroupDone(x.it);
+    x.it.updatedAt = now;
+    save(); try { render(); } catch(e){}
+    return true;
   };
   // Build 851: Inbox. An idea you jot down waits there (inbox: true) until
   // you keep it as a task, add it to a goal or make it a goal.
