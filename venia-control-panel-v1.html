@@ -4753,7 +4753,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '840';
+  const BUILD = '843';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -9730,8 +9730,71 @@ window.moduleWritable = moduleWritable;
 // apply — keeps working on ONE snapshot object, because splitting happens on
 // the way out and assembling on the way in. A merge that had to reason about
 // seven rows would be seven times the places to lose an edit.
+// ── PERSONAL SPACE (Build 842) ─────────────────────────────────────────────
+// Brainstorm is each person's own, with a shared part for the team. In memory
+// nothing changes: STATE.dump is still ONE list, and every screen, merge and
+// undo keeps working on it. The split happens only at the cloud's edge:
+//   - an item with `team: true` (a goal or task shared with the team) goes in
+//     the company's brainstorm row, which everyone with Brainstorm reads;
+//   - every other item, and the keys below (your schedule, your plans, how your
+//     list is laid out), go in your own venia_personal row, which only you can
+//     read: the database refuses everyone else, owners included.
+// The workspace mirror (venia_workspace) only ever gets the team part.
+const PERSONAL_KEYS = {
+  brainstorm: ['dumpPlan', 'dumpMap', 'dumpMasterPos', 'dumpMasterCollapsed', 'dumpMasterTitle',
+               'dumpSchedule', 'dumpWeek', 'schedPrefs', 'schedFixed', 'bsVenia']
+};
+window.PERSONAL_KEYS = PERSONAL_KEYS;
+function veniaTeamItem(i){ return !!(i && i.team); }
+// The company's part of a snapshot: no personal keys, only team items.
+function personalStrip(snap){
+  if (!snap || typeof snap !== 'object') return snap;
+  const out = Object.assign({}, snap);
+  PERSONAL_KEYS.brainstorm.forEach(k => { delete out[k]; });
+  if (Array.isArray(snap.dump)) out.dump = snap.dump.filter(veniaTeamItem);
+  return out;
+}
+window.personalStrip = personalStrip;
+// Your own part of a snapshot, as it goes in venia_personal.
+function personalSplit(snap){
+  const part = {};
+  PERSONAL_KEYS.brainstorm.forEach(k => { if (snap && snap[k] !== undefined) part[k] = snap[k]; });
+  part.dump = (snap && Array.isArray(snap.dump) ? snap.dump : []).filter(i => i && !i.team);
+  return { brainstorm: part };
+}
+window.personalSplit = personalSplit;
+// Put your own part back into a snapshot read from the cloud.
+//   pdata null      : your row could not be read: keep what this device holds
+//   pdata.__none    : you have no row yet: nothing of yours in the cloud
+//   pdata object    : your row
+// Every item that came from the company's row is marked `team`, so it goes
+// back there on the next save. If an item is in both (an older window put it
+// back in the company's row), your own copy wins.
+function personalFold(snap, pdata, local){
+  if (!snap || typeof snap !== 'object') return snap;
+  const keys = PERSONAL_KEYS.brainstorm;
+  const team = (Array.isArray(snap.dump) ? snap.dump : []).filter(Boolean)
+    .map(i => i.team ? i : Object.assign({}, i, { team: true }));
+  let mine = [];
+  if (pdata === null) {
+    mine = (local && Array.isArray(local.dump) ? local.dump : []).filter(i => i && !i.team);
+    keys.forEach(k => { if (local && local[k] !== undefined) snap[k] = local[k]; else delete snap[k]; });
+  } else if (pdata && pdata.__none) {
+    keys.forEach(k => { delete snap[k]; });
+  } else {
+    mine = (Array.isArray(pdata.dump) ? pdata.dump : []).filter(Boolean)
+      .map(i => { if (!i.team) return i; const c = Object.assign({}, i); delete c.team; return c; });
+    keys.forEach(k => { if (pdata[k] !== undefined) snap[k] = pdata[k]; else delete snap[k]; });
+  }
+  const ids = new Set(mine.map(i => i.id));
+  snap.dump = mine.concat(team.filter(i => !ids.has(i.id)));
+  return snap;
+}
+window.personalFold = personalFold;
 function moduleSplit(snap){
   const out = {};
+  // Build 842: the company's rows never carry anyone's personal part.
+  snap = personalStrip(snap);
   MODULE_IDS.forEach(id => {
     // A projection row is DERIVED, not owned: it is built from the snapshot by
     // its own function, because it has no keys of its own to copy.
@@ -70869,6 +70932,19 @@ window.veniaModulesRender = async function(){
             part._who = toPush._who;
             var ok = null;
             Object.keys(emptyOk).forEach(function(k){ if (k in part) { (ok = ok || {})[k] = emptyOk[k]; } });
+            // Build 842: the team's list left empty because its last items
+            // were made private is a move, not a wipe: every item that leaves
+            // the company's row is in this person's own list. The database's
+            // emptying guard is told so; a real wipe still is not.
+            if (id === 'brainstorm' && Array.isArray(part.dump) && !part.dump.length) {
+              try {
+                var cb = ((cloudRow && cloudRow._rows) || []).find(function(r){ return r && r.module === 'brainstorm'; });
+                var was = (cb && cb.data && Array.isArray(cb.data.dump)) ? cb.data.dump : [];
+                var mineIds = {};
+                (personalSplit(toPush).brainstorm.dump || []).forEach(function(i){ if (i && i.id != null) mineIds[i.id] = 1; });
+                if (was.length && was.every(function(i){ return i && mineIds[i.id]; })) (ok = ok || {}).dump = Date.now();
+              } catch (e) {}
+            }
             if (ok) part._emptyOk = ok; else delete part._emptyOk;
             return { workspace_id: WS_ID, module: id, data: part,
                      updated_by: clientId(), updated_at: stamp, rev: rev };
@@ -70900,7 +70976,38 @@ window.veniaModulesRender = async function(){
       var res = (!writesBlob || (modErr && ids.length))
         ? (modErr ? { error: { message: modErr } } : { skipped: true })
         : { skipped: true, mirror: true };
-      if (res.mirror && (ids.length || brandPart)) mirrorQueue(toPush);
+      // Build 842: the mirror is the company's copy: nobody's personal part.
+      if (res.mirror && (ids.length || brandPart)) mirrorQueue(personalStrip(toPush));
+      // Build 842: YOUR OWN ROW, after the company's rows landed. Written only
+      // when it differs from what the cloud holds, and only by you (the
+      // database refuses anyone else). A refusal fails the push like a module
+      // row: the base does not advance and the edit stays on this device.
+      if (!(modErr && ids.length) && (typeof veniaModuleEntitled !== 'function' || veniaModuleEntitled('brainstorm'))) {
+        var pErr = null;
+        try {
+          var pMe = await veniaMe(c);
+          var pPart = personalSplit(toPush).brainstorm;
+          var pCloud = window.__veniaPersonalCloud;
+          var pHas = (pPart.dump && pPart.dump.length) || Object.keys(pPart).some(function(k){ return k !== 'dump'; });
+          var pSame = false;
+          try { pSame = !!(pCloud && !pCloud.__none) && _mStr(pCloud) === _mStr(pPart); } catch (e) {}
+          if (pMe && !pSame && (pHas || (pCloud && !pCloud.__none))) {
+            var pRes = await c.from('venia_personal').upsert({ workspace_id: WS_ID, email: pMe, module: 'brainstorm',
+              data: pPart, rev: Date.now(), updated_at: stamp }, { onConflict: 'workspace_id,email,module' });
+            pErr = pRes && pRes.error ? (pRes.error.message || pRes.error.code) : null;
+            if (!pErr) window.__veniaPersonalCloud = JSON.parse(JSON.stringify(pPart));
+          }
+        } catch (pe) { pErr = (pe && pe.message) || 'threw'; }
+        window.__syncStat.personalPush = pErr ? { t: stamp, ok: false, err: pErr } : { t: stamp, ok: true };
+        if (pErr) {
+          syncFail('push', 'Your own Brainstorm could not be saved (' + pErr + '). It is still on this device '
+            + 'and will be retried; do not clear the app until the next sync succeeds.');
+          window.__syncStat.push = { t: new Date().toISOString(), ok: false, err: syncReason(pErr),
+            raw: String(pErr).slice(0, 140), via: 'personal row refused — base NOT advanced' };
+          pushFailed('personal: ' + pErr);
+          return;
+        }
+      }
       // A MODULE WRITE THAT FAILED MUST FAIL THE PUSH.
       //
       // `res` is the BLOB result. For a founder the blob almost always succeeds,
@@ -71106,6 +71213,9 @@ window.veniaModulesRender = async function(){
       try { brandCtx.seen = JSON.parse(sessionStorage.getItem('venia-brand-seen') || 'null'); } catch (e) {}
       var assembled = moduleAssemble(rows, getBase(), brandCtx);
       if (brandCtx.next) { try { sessionStorage.setItem('venia-brand-seen', JSON.stringify(brandCtx.next)); } catch (e) {} }
+      // Build 842: your own part of Brainstorm, from your own row.
+      var pdata = await pullPersonal(c);
+      personalFold(assembled, pdata, snapshot());
       // Build 730: the rows as stored, so a push can tell which ones it changes.
       return { _rows: rows, data: assembled, updated_at: newest.updated_at,
                updated_by: newest.updated_by, rev: newest.rev, _fromModules: true };
@@ -71122,8 +71232,34 @@ window.veniaModulesRender = async function(){
       if (res.error){ syncFail('pull', res.error.message || res.error.code); return null; }
       if (!res.data){ window.__syncStat.pull = { t: new Date().toISOString(), ok: true, empty: true }; return null; }
       window.__syncStat.pull = { t: new Date().toISOString(), ok: true, items: ((res.data.data || {}).dump || []).length, cloudAt: res.data.updated_at, by: res.data.updated_by };
+      // Build 842: the mirror holds only the team's part; yours comes from your row.
+      if (res.data.data) res.data.data = personalFold(Object.assign({}, res.data.data), await pullPersonal(c), snapshot());
       return res.data;
     } catch(e){ syncFail('pull', e && e.message); return null; }
+  }
+  // Build 842: who is signed in, from the session itself.
+  async function veniaMe(c){
+    try {
+      var u = window.veniaAuthUser;
+      if (u && u.email) return String(u.email).toLowerCase();
+      var r = await c.auth.getSession();
+      var s = r && r.data && r.data.session;
+      return s && s.user && s.user.email ? String(s.user.email).toLowerCase() : '';
+    } catch (e) { return ''; }
+  }
+  // Your own Brainstorm row: the object, {__none:true} when you have none yet,
+  // or null when it could not be read (then this device keeps what it holds).
+  async function pullPersonal(c){
+    try {
+      var me = await veniaMe(c); if (!me) return null;
+      var r = await c.from('venia_personal').select('data').eq('workspace_id', WS_ID)
+        .eq('email', me).eq('module', 'brainstorm').maybeSingle();
+      if (r.error) { window.__syncStat.personal = { t: new Date().toISOString(), ok: false, err: r.error.message }; return null; }
+      var d = r.data ? (r.data.data || {}) : { __none: true };
+      window.__veniaPersonalCloud = d;
+      window.__syncStat.personal = { t: new Date().toISOString(), ok: true, items: (d.dump || []).length };
+      return d;
+    } catch (e) { return null; }
   }
 
   function rerender(){
@@ -71224,7 +71360,13 @@ window.veniaModulesRender = async function(){
     var c = sb(); if (!c || channel) return;
     channel = c.channel('venia_ws_live')
       .on('postgres_changes', { event:'*', schema:'public', table:'venia_workspace', filter:'id=eq.'+WS_ID },
-          function(payload){ window.__syncStat.realtime = 'event ' + new Date().toISOString(); onRemote(payload.new); })
+          function(payload){
+            window.__syncStat.realtime = 'event ' + new Date().toISOString();
+            // Build 842: the mirror carries only the team's part; keep your own as this device holds it.
+            var row = payload.new;
+            if (row && row.data) { row = Object.assign({}, row); row.data = personalFold(Object.assign({}, row.data), null, snapshot()); }
+            onRemote(row);
+          })
       .subscribe(function(status){ window.__syncStat.realtime = status + ' ' + new Date().toISOString(); });
     // A SEPARATE channel, on purpose. Two listeners on one channel share its
     // fate: if the module subscription errors — the table not published, a
@@ -73866,6 +74008,50 @@ window.veniaModulesRender = async function(){
     it.doneAt = it.done ? new Date().toISOString() : null;
     // Completing a plan checks off every step (and un-checking re-opens them).
     if (isGroup(it)) it.children.forEach(function(c){ c.done = it.done; });
+    save(); render();
+  };
+
+  // ── Build 842: yours, or shared with the team ────────────────────────────
+  // An item is yours unless it is marked `team`. Sharing moves it (and
+  // anything nested under it) into the company's part, where everyone with
+  // Brainstorm sees it; making it private moves it back into your own row,
+  // which nobody else can read. Only the person who shared it can take it
+  // back, so nobody can pull a shared goal out from under the team.
+  function bsMe(){ return String((window.veniaAuthUser && window.veniaAuthUser.email) || '').toLowerCase(); }
+  window.dumpMe = bsMe;
+  window.dumpCanUnshare = function(id){
+    var it = items().find(function(i){ return i && i.id === id; });
+    return !!(it && it.team && (!it.by || it.by === bsMe()));
+  };
+  window.dumpSetTeam = function(id, on){
+    var list = items();
+    var it = list.find(function(i){ return i && i.id === id; }); if (!it) return;
+    if (!on && !window.dumpCanUnshare(id)) { try { showToast('Only the person who shared it can make it private', 'info'); } catch (e) {} return; }
+    var ids = {}; ids[id] = 1;
+    var grew = true;
+    while (grew) { grew = false; list.forEach(function(x){ if (x && x.parentId && ids[x.parentId] && !ids[x.id]) { ids[x.id] = 1; grew = true; } }); }
+    var now = new Date().toISOString(), me = bsMe();
+    list.forEach(function(x){
+      if (!x || !ids[x.id]) return;
+      if (on) { x.team = true; if (!x.by && me) x.by = me; }
+      else {
+        delete x.team; delete x.by; delete x.to;
+        (x.children || []).forEach(function(c){ if (c) delete c.to; });
+      }
+      x.updatedAt = now;
+    });
+    save(); render();
+    try { showToast(on ? 'Shared with the team' : 'Only you can see it now', 'success'); } catch (e) {}
+  };
+  // Who a team goal, step or task is for. cid is a step's id, or '' for the
+  // item itself; an empty email clears it.
+  window.dumpAssign = function(id, cid, email){
+    var it = items().find(function(i){ return i && i.id === id; }); if (!it || !it.team) return;
+    var target = it;
+    if (cid) { target = (it.children || []).find(function(c){ return c && c.id === cid; }); if (!target) return; }
+    email = String(email || '').toLowerCase();
+    if (email) target.to = email; else delete target.to;
+    it.updatedAt = new Date().toISOString();
     save(); render();
   };
 
