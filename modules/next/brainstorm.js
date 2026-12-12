@@ -176,7 +176,7 @@
     if (D.inbox.length) see.push({ label: 'Inbox (' + D.inbox.length + ')', run: inboxSheet });
     if (D.later) see.push({ label: 'Later (' + D.later + ')', run: () => { homeOpen.later = true; lastHome = ''; paint(); } });
     if (D.done) see.push({ label: 'Done (' + D.done + ')', run: () => { homeOpen.done = true; lastHome = ''; paint(); } });
-    if (D.goals.length > 1) see.push({ label: reorderOn() ? 'Done reordering' : 'Reorder goals', run: () => { const sh = sheet(); if (sh) sh.classList.toggle('vn-bs-reorder'); paint(); } });
+    if (D.goals.length > 1 && (!coarse() || reorderOn())) see.push({ label: reorderOn() ? 'Done reordering' : 'Reorder goals', run: () => { const sh = sheet(); if (sh) sh.classList.toggle('vn-bs-reorder'); paint(); } });
     if (see.length) { items.push({ head: 'See' }); see.forEach(x => items.push(x)); }
     items.push('-');
     items.push({ label: 'Brainstorm settings', run: () => call('dumpSettingsOpen') });
@@ -622,7 +622,7 @@
     const items = [
       // Build 864: typing stays in the goal; only reordering uses the old list.
       { label: 'Add a task', run: () => { close(); startAdd(id); } },
-      { label: 'Reorder tasks', run: () => openInPlace(id) },
+      ...(coarse() ? [] : [{ label: 'Reorder tasks', run: () => openInPlace(id) }]),   // Build 867: on a phone, hold and drag
       { label: 'Rename', run: () => { close(); textSheet(id, 'Rename goal'); } },
       { label: 'Set the date', run: () => { close(); dateSheet(id); } },
       { label: 'Update with Enigma', run: () => { close(); call('dumpInfoModal', id); } },
@@ -642,7 +642,7 @@
   /* A date for a goal: a plain date field (dumpDueSet, the classic setter). */
   function dateSheet(id){
     const g = goalOf(id); if (!g) return;
-    const body = VN.sheet('Date for this goal', '<p class="vn-bs-p">“' + esc(String(g.t || '').slice(0, 80)) + '”</p>'
+    const body = VN.sheet(isGroup(g) ? 'Date for this goal' : 'Date for this task', '<p class="vn-bs-p">“' + esc(String(g.t || '').slice(0, 80)) + '”</p>'
       + '<input type="date" class="vn-bs-date" value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(String(g.due || '')) ? g.due : '') + '" aria-label="Date">', {
       action: { label: 'Save', run: () => { const v = (body.querySelector('.vn-bs-date') || {}).value || ''; VN.closeSheet(); call('dumpDueSet', id, v); } },
       more: g.due ? [{ label: 'Clear the date', run: () => { VN.closeSheet(); call('dumpDueSet', id, ''); } }] : null
@@ -842,7 +842,7 @@
     else if (kids.length && !g.done) h += '<div class="vn-bs-gnext"><div><span>Every task is done</span><b>Finish the goal?</b></div><button type="button" class="vn-pri" data-gfinish="1">Mark goal done</button></div>';
     else if (!kids.length && kAdd !== id) h += '<div class="vn-bs-gnext"><div><span>No tasks yet</span><b>What’s the first thing to do?</b></div><button type="button" class="vn-pri" data-gadd="1">Add a task</button></div>';
     h += '<h3 class="vn-bs-h">Tasks</h3>';
-    const row = (c) => (kEdit && kEdit.gid === id && kEdit.cid === c.id) ? editBox('kedit', c.id, 'Save', 'Cancel') : '<div class="vn-bs-krow' + (c.done ? ' done' : '') + '">'
+    const row = (c) => (kEdit && kEdit.gid === id && kEdit.cid === c.id) ? editBox('kedit', c.id, 'Save', 'Cancel') : '<div class="vn-bs-krow vn-g-row' + (c.done ? ' done' : '') + '" data-cid="' + esc(c.id) + '">'
       + '<button type="button" class="vn-bs-tk' + (c.done ? ' on' : '') + '" data-ktick="' + esc(c.id) + '" aria-pressed="' + !!c.done + '" aria-label="' + (c.done ? 'Not done' : 'Mark done') + '"></button>'
       + '<span class="vn-bs-kt">' + esc(c.t || 'Untitled task') + (g.team && c.to ? '<small>For ' + esc(nameOf(c.to)) + '</small>' : '') + (c.work ? '<small>Enigma has finished work on this</small>' : '') + linksOf(c).map(linkChip).join('') + (dwWords(c) ? '<small>' + esc(dwWords(c)) + '</small>' : '') + '</span>'
       + '<button type="button" class="vn-bs-kdots" data-kdots="' + esc(c.id) + '" aria-label="Task options" aria-haspopup="menu">…</button></div>';
@@ -857,8 +857,9 @@
       + (Object.keys(KINDS).some(kindOn) ? '<button type="button" class="vn-bs-kadd" data-glink="1">+ Link a record</button>' : '');
     return h;
   }
-  function kMenu(btn, gid, cid){
-    const g = goalOf(gid), st = g && (g.children || []).find(c => c && c.id === cid); if (!st) return;
+  function kMenu(btn, gid, cid){ const items = kMenuItems(gid, cid); if (items.length) VN.menu(btn, items); }
+  function kMenuItems(gid, cid){
+    const g = goalOf(gid), st = g && (g.children || []).find(c => c && c.id === cid); if (!st) return [];
     const close = () => { try { VN.closeSheet(); } catch(e){} };
     const items = [{ label: 'Edit task', run: () => startEdit(gid, cid) }];   // Build 864: in place, in the goal
     if (st.work) items.push({ label: 'See Enigma’s work', run: () => { close(); call('dumpWorkView', 'step', cid, gid); } });
@@ -868,7 +869,7 @@
     dwMenu(gid, cid, st, () => redrawGoal(gid)).forEach(x => items.push(x));   // Build 855
     items.push('-');
     items.push({ label: 'Delete task', danger: true, run: () => { call('dumpDeleteChild', gid, cid); redrawGoal(gid); } });
-    VN.menu(btn, items);
+    return items;
   }
   /* Ticks change the row in place; the sheet or pane redraws from STATE. */
   let goalOpenId = null;
@@ -1198,6 +1199,68 @@
   }
   window.vnBsAddTaskFor = function(kind, rid, title){ if (!KINDS[kind] || !rid) return; addTaskSheet({ mod: kind, id: String(rid), t: String(title || '') }); };
 
+
+  /* ── Build 867: Brainstorm's lists use the shared gestures (gestures.js) ─
+     The same as every list in coreOS: hold for the row's menu, hold and move
+     to reorder, swipe right for done, swipe left for Later, and drop a loose
+     task on a goal to add it there. No swipe deletes; Delete is in the hold
+     menu with Undo. Each act is the classic setter its button uses. */
+  const coarse = () => !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+  const inBs = (el) => !!(el && el.closest && el.closest('#dump-sheet, .vn-sheet-body.vn-bs-gbody'));
+  function looseMenu(id){
+    const it = goalOf(id); if (!it) return [];
+    if (isGroup(it)) return goalMenuItems(id);
+    const close = () => { try { VN.closeSheet(); } catch(e){} };
+    const back = () => { lastHome = ''; paint(); };
+    if (it.done) return [
+      { label: 'Bring back', run: () => { call('dumpToggle', id); back(); } },
+      '-', { label: 'Delete', danger: true, run: () => { call('dumpDelete', id); back(); } }];
+    return [
+      { label: 'Edit', run: () => { close(); textSheet(id, 'Edit task'); } },
+      { label: 'Set a date', run: () => { close(); dateSheet(id); } },
+      { label: 'Add to a goal', run: () => goalPick(id) },
+      { label: 'Later: tomorrow', run: () => { call('dumpSwipeLater', id); back(); } },
+      '-', { label: 'Delete', danger: true, run: () => { call('dumpDelete', id); back(); } }];
+  }
+  const goalIdOf = (r) => { const p = r.closest('.vn-bs-pane[data-pane]'); return p ? p.getAttribute('data-pane') : goalOpenId; };
+  function wireGestures(){
+    const G = VN.gestures; if (!G || wireGestures.done) return; wireGestures.done = true;
+    // Goals on the home list.
+    G.register({
+      row: el => { const r = el.closest('.vn-bs-home .vn-bs-grow[data-goal]'); return inBs(r) ? r : null; },
+      id: r => r.getAttribute('data-goal'),
+      menu: r => goalMenuItems(r.getAttribute('data-goal')),
+      list: r => r.closest('.vn-bs-glist'),
+      rows: L => $$(':scope > .vn-bs-grow[data-goal]', L),
+      onReorder: (r, ids) => { call('dumpOrder', ids); lastHome = ''; paint(); }
+    });
+    // Loose tasks on the home list.
+    G.register({
+      row: el => { const r = el.closest('.vn-bs-home .vn-bs-trow[data-tid]'); return inBs(r) ? r : null; },
+      ok: r => !r.closest('[data-list="later"]'),
+      id: r => r.getAttribute('data-tid'),
+      menu: r => looseMenu(r.getAttribute('data-tid')),
+      swipe: r => { const it = goalOf(r.getAttribute('data-tid')); return it && !it.done && !isGroup(it) && r.closest('[data-list="week"], [data-list="other"]') ? { right: 'Done', left: 'Later' } : null; },
+      onSwipe: (r, dir) => { const id = r.getAttribute('data-tid'); call(dir === 'right' ? 'dumpSwipeDone' : 'dumpSwipeLater', id, ''); lastHome = ''; paint(); },
+      list: r => r.closest('.vn-bs-tlist[data-list="other"]'),
+      rows: L => $$(':scope > .vn-bs-trow[data-tid]', L),
+      onReorder: (r, ids) => { call('dumpOrder', ids); lastHome = ''; paint(); },
+      drop: (el, r) => { const it = goalOf(r.getAttribute('data-tid')); if (!it || it.done || isGroup(it)) return null; const gr = el && el.closest && el.closest('.vn-bs-home .vn-bs-grow[data-goal]'); return gr || null; },
+      onDrop: (r, t) => { call('dumpTaskToGoal', r.getAttribute('data-tid'), t.getAttribute('data-goal')); lastHome = ''; paint(); }
+    });
+    // A goal's tasks, in its sheet or the desktop pane.
+    G.register({
+      row: el => { const r = el.closest('.vn-bs-krow[data-cid]'); return r && (r.closest('.vn-sheet-body.vn-bs-gbody') || r.closest('#dump-sheet .vn-bs-pane[data-pane]')) ? r : null; },
+      id: r => r.getAttribute('data-cid'),
+      menu: r => kMenuItems(goalIdOf(r), r.getAttribute('data-cid')),
+      swipe: r => r.classList.contains('done') ? null : { right: 'Done' },
+      onSwipe: (r, dir) => { const gid = goalIdOf(r); if (dir === 'right') call('dumpSwipeDone', gid, r.getAttribute('data-cid')); redrawGoal(gid); },
+      list: r => r.classList.contains('done') ? null : r.closest('.vn-bs-klist'),
+      rows: L => $$(':scope > .vn-bs-krow[data-cid]:not(.done)', L),
+      onReorder: (r, ids) => { const gid = goalIdOf(r); call('dumpOrderChildren', gid, ids); redrawGoal(gid); }
+    });
+  }
+
   /* ── paint after each redraw ──────────────────────────────────────────── */
   let lastTop = '';
   /* Ticking keeps the page still (Build 802). The classic render redraws
@@ -1320,7 +1383,7 @@
     if (g.team) chips.push(g.to ? 'Team · for ' + nameOf(g.to) : 'Team');
     if (g.board && boardsOn()) chips.push('Board');
     linkCounts(g).forEach(c => chips.push(c));
-    return '<button type="button" class="vn-bs-grow' + (homeSel === g.id && wide() ? ' sel' : '') + '" data-goal="' + esc(g.id) + '">'
+    return '<button type="button" class="vn-bs-grow vn-g-row' + (homeSel === g.id && wide() ? ' sel' : '') + '" data-goal="' + esc(g.id) + '">'
       + '<b>' + esc(g.t || 'Goal') + '</b><small class="' + (late ? 'late' : '') + '">' + esc(sub) + '</small>'
       + '<i class="vn-bs-bar' + (late ? ' late' : '') + '" aria-hidden="true"><i style="width:' + (kids.length ? Math.round(dn / kids.length * 100) : 0) + '%"></i></i>'
       + (chips.length ? '<span class="vn-bs-chips">' + chips.map(c => '<span class="vn-bs-chip">' + esc(c) + '</span>').join('') + '</span>' : '') + '</button>';
@@ -1335,7 +1398,7 @@
     if (i.work) bits.push('Enigma’s work ready');
     const l0 = linksOf(i)[0]; if (l0 && !opts.wake) bits.push(linkWords(l0));
     const tick = isGroup(i) || opts.wake ? '' : '<button type="button" class="vn-bs-tk' + (i.done ? ' on' : '') + '" data-tick="' + esc(i.id) + '" aria-pressed="' + !!i.done + '" aria-label="' + (i.done ? 'Not done' : 'Mark done') + '"></button>';
-    return '<div class="vn-bs-trow' + (i.done ? ' done' : '') + '">' + tick
+    return '<div class="vn-bs-trow vn-g-row' + (i.done ? ' done' : '') + '" data-tid="' + esc(i.id) + '">' + tick
       + '<button type="button" class="vn-bs-tt" data-task="' + esc(i.id) + '"><span>' + esc(firstLine(i.t) || (isGroup(i) ? 'Goal' : 'Task')) + '</span>'
       + (bits.length ? '<small class="' + (late ? 'late' : '') + '">' + esc((isGroup(i) ? 'Goal · ' : '') + bits.join(' · ')) + '</small>' : (isGroup(i) ? '<small>Goal</small>' : '')) + '</button>'
       + (opts.wake ? '<button type="button" class="vn-bs-wake" data-wake="' + esc(i.id) + '">Bring back</button>' : '') + '</div>';
@@ -1347,7 +1410,8 @@
     if (scope === 'team' && !D.all.length) return TEAM_EMPTY;
     if (!D.all.length && !D.fromToday) return START;
     const byDue = (a, b) => { const x = daysUntil(a.due), y = daysUntil(b.due); return (x == null ? 1e6 : x) - (y == null ? 1e6 : y); };
-    const goals = D.goals.filter(g => daysUntil(g.due) != null).sort(byDue).concat(D.goals.filter(g => daysUntil(g.due) == null));
+    // Build 867: goals keep your own order (hold and drag to change it).
+    const goals = D.goals.slice();
     const week = D.tasks.filter(i => { const d = daysUntil(i.due); return d != null && d <= 7; }).sort(byDue);
     const nodate = D.tasks.filter(i => { const d = daysUntil(i.due); return d == null || d > 7; });
     const two = wide();
@@ -1359,13 +1423,13 @@
     if (capHere && !capOff) L = '<button type="button" class="vn-bs-hererow" data-here="1"><span>' + esc(linkName(capHere)) + '</span><b>+ Add a task for it</b></button>' + L;   // Build 855
     if (D.inbox.length) L += '<button type="button" class="vn-bs-inbox" data-inbox="1"><b>Inbox</b><span>' + D.inbox.length + (D.inbox.length === 1 ? ' idea' : ' ideas') + ' to sort</span><i aria-hidden="true">›</i></button>';
     if (goals.length) L += '<h3 class="vn-bs-h">Goals</h3><div class="vn-bs-glist">' + goals.map(goalRow).join('') + '</div>';
-    if (week.length) L += '<h3 class="vn-bs-h">This week</h3><div class="vn-bs-tlist">' + week.map(i => taskRow(i)).join('') + '</div>';
+    if (week.length) L += '<h3 class="vn-bs-h">This week</h3><div class="vn-bs-tlist" data-list="week">' + week.map(i => taskRow(i)).join('') + '</div>';
     const rest = [];
-    if (nodate.length) rest.push(moreRow('nodate', week.length ? 'Other tasks' : 'Tasks', nodate.length) + (homeOpen.nodate ? '<div class="vn-bs-tlist">' + nodate.map(i => taskRow(i)).join('') + '</div>' : ''));
-    if (D.laterList.length) rest.push(moreRow('later', 'Later', D.laterList.length) + (homeOpen.later ? '<div class="vn-bs-tlist">' + D.laterList.map(i => taskRow(i, { wake: true })).join('') + '</div>' : ''));
+    if (nodate.length) rest.push(moreRow('nodate', week.length ? 'Other tasks' : 'Tasks', nodate.length) + (homeOpen.nodate ? '<div class="vn-bs-tlist" data-list="other">' + nodate.map(i => taskRow(i)).join('') + '</div>' : ''));
+    if (D.laterList.length) rest.push(moreRow('later', 'Later', D.laterList.length) + (homeOpen.later ? '<div class="vn-bs-tlist" data-list="later">' + D.laterList.map(i => taskRow(i, { wake: true })).join('') + '</div>' : ''));
     if (D.doneList.length) {
       const dl = D.doneList.slice().sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || ''))).slice(0, 40);
-      rest.push(moreRow('done', 'Done', D.doneList.length) + (homeOpen.done ? '<div class="vn-bs-tlist">' + dl.map(i => taskRow(i)).join('') + '</div>' : ''));
+      rest.push(moreRow('done', 'Done', D.doneList.length) + (homeOpen.done ? '<div class="vn-bs-tlist" data-list="done">' + dl.map(i => taskRow(i)).join('') + '</div>' : ''));
     }
     if (rest.length) L += '<div class="vn-bs-rest">' + rest.join('') + '</div>';
     if (!two) return L;
@@ -1480,8 +1544,8 @@
   }
   function boot(){
     wrapTicks();
-    hookHeres(); hookCapture();
-    setTimeout(() => { hookHeres(); hookCapture(); }, 1500);   // openers defined later still get noted
+    hookHeres(); hookCapture(); wireGestures();
+    setTimeout(() => { hookHeres(); hookCapture(); wireGestures(); }, 1500);   // openers defined later still get noted
     setTimeout(() => sweepDone(true), 6000);
     new MutationObserver(attach).observe(document.body, { childList: true });
     attach();
