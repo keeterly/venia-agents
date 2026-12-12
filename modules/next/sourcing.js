@@ -380,6 +380,7 @@
     const more = [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }];
     if (typeof window.vnBsTrack === 'function') more.push({ label: 'Add to a goal', run: () => window.vnBsTrack('material', id, m.name || '') });
     const body = VN.sheet(m.name || 'Material', forHtml + plainMatHtml(m), { more });
+    if (body && typeof window.vnBsHere === 'function') window.vnBsHere('material', id, m.name || '', body);   // Build 855: the pencil knows
     if (gs.length && body) body.addEventListener('click', ev => { const b = ev.target.closest('[data-g]'); if (b) window.vnBsOpenGoalFrom(b.getAttribute('data-g')); });
   }
   function openFabric(id){
