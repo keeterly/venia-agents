@@ -610,9 +610,17 @@
   const trouble = (x) => x.late || x.n.length > 0 || x.clash > 0;
   const openCap = (id) => { socOpenPost(id); setTimeout(() => { const t = document.getElementById('soc-p-cap'); if (t) try { t.focus(); } catch(e){} }, 80); };
   let mkNx = null;
+  /* Build 817: planned posts that went live on Instagram (paired by caption,
+     type and day in the classic socLiveMatches), for the campaign in view. */
+  const liveMatches = (pl) => { const ids = new Set(pl.planned.map(x => x.p.id)); return safe(() => socLiveMatches(), []).filter(m => ids.has(m.post.id)); };
+  const liveOf = (id) => safe(() => socLiveMatches(), []).find(m => m.post.id === id) || null;
   function nextPost(pl){
+    const went = liveMatches(pl);
+    if (went.length === 1) { const m = went[0];
+      return { text: postName(m.post) + ' is live on Instagram', sub: 'Posted ' + socDay(socLocalDay(m.live.at)) + '. Mark it posted so it shows once.', label: 'Mark posted', run: () => socMarkPostedMany(went) }; }
+    if (went.length > 1) return { text: plural(went.length, 'planned post') + ' are live on Instagram', sub: andList(went.slice(0, 3).map(m => postName(m.post))) + (went.length > 3 ? ' and more' : '') + '.', label: 'Mark ' + went.length + ' posted', run: () => socMarkPostedMany(went) };
     const late = pl.planned.find(x => x.late);
-    if (late) return { text: 'Post or move ' + postName(late.p), sub: 'It was planned for ' + socDay(late.d) + ' and is not marked as posted yet.', label: 'Open', run: () => socOpenPost(late.p.id), late: true };
+    if (late) return { text: 'Post or move ' + postName(late.p), sub: 'It was planned for ' + socDay(late.d) + '. If it went out, mark it posted. If not, open it and pick a new day.', label: 'Mark posted', run: () => socMarkPosted(late.p.id), late: true };
     const gap = pl.planned.find(trouble);
     if (gap) {
       const id = gap.p.id, nm = postName(gap.p), f = gap.n[0];
@@ -994,7 +1002,8 @@
     const m = document.getElementById('soc-post-modal'); if (!m) return;
     const body = $('.modal-body', m); if (!body) return;
     const old = $(':scope > .vn-mk-sheetnext', body);
-    const id = (/socSavePost\('([^']+)'\)/.exec(body.innerHTML) || [])[1];
+    // A published post's sheet has no Save, so its id comes from the open itself (Build 817).
+    const id = (/socSavePost\('([^']+)'\)/.exec(body.innerHTML) || [])[1] || window.__vnSocOpen || '';
     const p = on && id ? socPosts().find(q => q.id === id) : null;
     if (!p) { if (old) old.remove(); return; }
     const x = socPlan().planned.find(q => q.p.id === id) || { p, d: whenOf(p), late: false, clash: 0, n: needs(p) };
@@ -1002,18 +1011,37 @@
     const rest = x.n.slice(1).filter(q => q.k !== 'issue').map(q => q.w);
     const also = rest.length ? 'Also needs ' + andList(rest) + '.' : '';
     let st;
-    if (f && f.k === 'photo') st = { text: 'This post needs a photo', sub: [when ? 'Goes out ' + when + '.' : '', also].filter(Boolean).join(' '), label: 'Add photo', act: 'photo' };
+    const went = p.status === 'published' ? null : liveOf(p.id);
+    if (p.status === 'published') st = { text: 'Posted' + (p.publishedAt ? ' ' + socDay(socLocalDay(p.publishedAt)) : ''), sub: p.igPermalink ? 'On Instagram.' : 'Marked as posted.', label: p.igPermalink ? 'Open on Instagram' : '', act: p.igPermalink ? 'ig' : '' };
+    else if (went) st = { text: 'This is live on Instagram', sub: 'Posted ' + socDay(socLocalDay(went.live.at)) + '.', label: 'Mark posted', act: 'posted' };
+    else if (f && f.k === 'photo') st = { text: 'This post needs a photo', sub: [when ? 'Goes out ' + when + '.' : '', also].filter(Boolean).join(' '), label: 'Add photo', act: 'photo' };
     else if (f && f.k === 'caption') st = { text: 'This post needs a caption', sub: [when ? 'Goes out ' + when + '.' : '', also].filter(Boolean).join(' '), label: 'Write caption', act: 'cap' };
     else if (f && f.k === 'date') st = { text: 'This post has no date', sub: 'Pick a day under Scheduled for, then Save.', label: 'Pick a date', act: 'date' };
     else if (f && f.k === 'issue') st = { text: 'Check before it goes out', sub: f.w };
-    else if (x.late) st = { text: 'This was planned for ' + socDay(x.d), sub: 'Post it, or pick a new day and Save.', label: 'Pick a date', act: 'date', late: true };
+    else if (x.late) st = { text: 'This was planned for ' + socDay(x.d), sub: 'If it went out, mark it posted. If not, pick a new day and Save.', label: 'Mark posted', act: 'posted', late: true };
     else if (x.clash) st = { text: 'Another post is planned for ' + socDay(x.d), sub: 'Pick another day if you meant one post a day.', label: 'Pick a date', act: 'date' };
     else st = { text: 'Ready for ' + when, sub: 'It has a photo, a caption and a date.' };
     // the classic "Blocked: No asset assigned" box says the same thing
+    // Build 817: the panel above says it is posted; the classic note about it goes.
+    const pubNote = $$(':scope > .soc-empty', body).find(b => /^This post is already published/.test(txt(b)));
+    if (pubNote) setCls(pubNote, 'vn-mk-off', true);
     const box = $$(':scope > .soc-empty', body).find(b => /^Blocked/.test(txt(b)));
     if (box) setCls(box, 'vn-mk-off', (p.blockingIssues || []).every(b => /^No asset/i.test(String(b))));
     const rb = $$('button', body).find(b => /^socReplaceOpen\(/.test(b.getAttribute('onclick') || ''));
     if (rb && !rb.children.length) { const w = picOf(p) ? 'Change photo' : 'Add photo'; if (rb.textContent !== w) rb.textContent = w; }
+    // Build 817: Mark posted is always one tap away on the sheet (in the
+    // foot, beside Archive), for a post Instagram did not report.
+    const foot = $$('button', body).find(b => /^socArchivePost\(/.test(b.getAttribute('onclick') || ''));
+    if (foot && p.status !== 'published' && !$('.vn-mk-markp', foot.parentElement)) {
+      const mb = document.createElement('button'); mb.type = 'button'; mb.className = 'btn btn-ghost btn-sm vn-mk-markp'; mb.textContent = 'Mark posted';
+      mb.addEventListener('click', () => { const w = liveOf(p.id); if (socMarkPosted(p.id, w && w.live)) socSheetClose('soc-post-modal'); });
+      foot.insertAdjacentElement('afterend', mb);
+    }
+    if (p.status === 'published' && p.publishedFrom && !$('.vn-mk-unpost', body)) {
+      const ub = document.createElement('button'); ub.type = 'button'; ub.className = 'vn-mk-unpost'; ub.textContent = 'Not posted? Put it back in the plan';
+      ub.addEventListener('click', () => { if (socUnmarkPosted(p.id)) socSheetClose('soc-post-modal'); });
+      body.appendChild(ub);
+    }
     const sig = id + '|' + JSON.stringify(st);
     if (old && old.__sig === sig && old === body.firstElementChild) return;
     if (old) old.remove();
@@ -1022,11 +1050,20 @@
     const panel = el.firstElementChild; panel.__sig = sig;
     panel.addEventListener('click', ev => {
       if (!ev.target.closest('[data-act="next"]')) return;
-      if (st.act === 'photo') { const b = $$('#soc-post-modal button').find(q => /^socReplaceOpen\(/.test(q.getAttribute('onclick') || '')); if (b) b.click(); }
+      if (st.act === 'posted') { const w = liveOf(p.id); if (socMarkPosted(p.id, w && w.live)) socSheetClose('soc-post-modal'); }
+      else if (st.act === 'ig') { if (p.igPermalink) window.open(p.igPermalink, '_blank', 'noopener'); }
+      else if (st.act === 'photo') { const b = $$('#soc-post-modal button').find(q => /^socReplaceOpen\(/.test(q.getAttribute('onclick') || '')); if (b) b.click(); }
       else { const f2 = document.getElementById(st.act === 'cap' ? 'soc-p-cap' : 'soc-p-date'); if (f2) { f2.scrollIntoView({ block: 'center', behavior: 'smooth' }); try { f2.focus({ preventScroll: true }); } catch(e){} } }
     });
     body.insertBefore(panel, body.firstChild);
   }
+  (function keepOpenId(){
+    if (typeof window.socOpenPost !== 'function') { setTimeout(keepOpenId, 800); return; }
+    if (window.socOpenPost.__vn817) return;
+    const o = window.socOpenPost;
+    const w = function(id){ window.__vnSocOpen = id; return o.apply(this, arguments); };
+    w.__vn817 = true; window.socOpenPost = w;
+  })();
   (function watchSocSheets(){
     if (!document.body) { setTimeout(watchSocSheets, 1500); return; }
     const IDS = ['soc-post-modal', 'soc-new-modal', 'soc-drafts-modal', 'soc-repl-modal'];
