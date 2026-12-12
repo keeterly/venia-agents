@@ -366,7 +366,7 @@
     if (!b) return;
     $$('.ag-pill', m).forEach(el => { const w = SHEET_STAGE[(el.textContent || '').trim()]; if (w) setTxt(el, w); });
     const n = buyerNext(b);
-    // Build 845: while a follow-up is due (or a touch is the move), the one
+    // Build 847: while a follow-up is due (or a touch is the move), the one
     // black button asks what happened, so the step and its button match.
     const stg = safe(() => slBuyerStage(b), '');
     const due = n.date && n.date <= today() && stg !== 'active';
@@ -388,9 +388,9 @@
     // Said once: the notes repeat the line under the name when they start with it.
     dedupeNotes(m);
     isoDates(m);
-    buyer845(m, b, n);
+    buyer847(m, b, n);
   }
-  /* ── Build 845: the buyer sheet as a follow-up workflow ─────────────────
+  /* ── Build 847: the buyer sheet as a follow-up workflow ─────────────────
      After a call, email or a no, one sheet asks what happened and what's
      next; the follow-up lives in the Next step card only; the stage is one
      line; Edit, New quote and Ask Enigma sit behind one "…". Every write
@@ -484,7 +484,7 @@
     VN.sheet('Next follow-up', el, { action: { label: 'Save', run: () => set($('.vn-sl-hap-date', el).value || '', $('.vn-sl-hap-a', el).value || '') },
       more: b.nextDate || b.nextAction ? [{ label: 'Clear the follow-up', danger: true, run: () => set('', '') }] : null });
   }
-  function buyer845(m, b, n){
+  function buyer847(m, b, n){
     const body = $('.modal-body', m); if (!body) return;
     // The next step's date opens its own sheet; the classic follow-up block hides.
     const nx = $(':scope > .vn-sl-next', body);
