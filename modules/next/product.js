@@ -650,9 +650,40 @@
       else if (/^bom\b/.test(t) || /^pom\b/.test(t)) k = 'none'; // the full sheets are the tabs
       else if (/^colorways/.test(t)) k = 'materials';
       if (/^dev checklist/.test(t)) ch.dataset.vnCl = '1';
+      // Build 801 (design rules): the checklist opens as one sheet from its
+      // row, notes and factory messages as another, and the classic
+      // Colorways / Tech Pack / Produce buttons live in "…" and the tabs.
+      if (/^(dev checklist|checklist)\b/.test(t)) k = 'none';
+      if (/^notes\b|^notes(none|\d|all)|^factory (thread|messages)/.test(t)) { k = 'none'; ch.dataset.vnNotes = '1'; }
+      if (!t && $('button[onclick^="rsStart"]', ch) && $('button[onclick^="openColorwayModal"]', ch)) k = 'none';
+      if (/^(style specs|details|production)$/.test(t) && trimRows(ch, /^(style specs|details)$/.test(t))) k = 'none';
       ch.dataset.vnIn = k;
     });
     relabelPanel();
+    if (notesOpen) relendNotes();
+  }
+  /* Build 801: rows with nothing in them stay out of the way until filled
+     (Edit, in "…", fills them); Fabric and Fabrications read as one row.
+     Returns true when the section is left with no row at all. */
+  function trimRows(sec, details){
+    const rows = $$('.dp-row', sec);
+    const key = r => ((($('.dp-key', r) || {}).textContent) || '').trim();
+    rows.forEach(r => { const v = $('.dp-val', r); if (v && v.children.length === 1 && v.firstElementChild.classList.contains('dp-empty') && !(v.textContent || '').replace(/—/g, '').trim()) r.classList.add('vn-dp-empty'); });
+    if (details) {
+      const fabs = rows.find(r => key(r) === 'Fabrications'), fab = rows.find(r => key(r) === 'Fabric');
+      if (fabs) {
+        fabs.classList.add('vn-dp-empty');
+        const b = $('button', fabs), m = b && /^(\d+) of (\d+)/.exec((b.textContent || '').trim());
+        const val = fab && $('.dp-val', fab);
+        if (m && val && !$('.vn-dp-fabs', val)) {
+          const x = document.createElement('button'); x.type = 'button'; x.className = 'vn-dp-fabs'; x.textContent = m[1] + ' of ' + m[2] + ' fabrics';
+          x.title = 'The same silhouette in other fabrics';
+          x.addEventListener('click', ev => { ev.stopPropagation(); b.click(); });
+          val.appendChild(x);
+        }
+      }
+    }
+    return !rows.some(r => !r.classList.contains('vn-dp-empty'));
   }
   /* Build 777: plain words in the panel (display only; the classic panel is
      redrawn on every open, so this runs on each sync and changes nothing the
@@ -901,8 +932,15 @@
     const cl = checklist(s), done = cl.filter(c => c.done).length;
     const mg = marginOf(s);
     const mCls = mg.m == null ? '' : mg.tm ? (mg.m >= mg.tm ? 'good' : mg.m < mg.tm - 5 ? 'bad' : 'warn') : '';
+    // Build 801: the stage, its checklist and the classic Checklist section
+    // were three places saying one thing; now one row, which opens the list.
+    let notes = '';
+    try { const th = window.styleThread(s) || []; const open = th.filter(e => !e.resolved).length;
+      notes = !th.length ? 'None yet' : open ? open + ' open' : 'All done'; } catch(e){ notes = ''; }
+    if (s.shareToken) notes += (notes ? ' · ' : '') + 'factory thread on';
     return nextHtml(s) + '<div class="vn-dp-sum">'
-      + '<button type="button" class="vn-dp-stage" data-go="checklist" title="' + esc(s.status === 'sms' ? 'SMS: salesman samples' : '') + '"><span>Stage</span><em>' + stage + '</em>' + (cl.length ? '<small class="vn-dp-cl">' + done + ' of ' + cl.length + ' done</small>' : '') + '<i>›</i></button>'
+      + '<button type="button" class="vn-dp-stage" data-go="checklist" title="' + esc(s.status === 'sms' ? 'SMS: salesman samples' : '') + '"><span>Checklist</span><em>' + stage + '</em>' + (cl.length ? '<small class="vn-dp-cl">' + done + ' of ' + cl.length + ' done</small>' : '') + '<i>›</i></button>'
+      + '<button type="button" class="vn-dp-notes" data-go="notes"><span>Notes</span><em>' + esc(notes || 'Notes and factory messages') + '</em><i>›</i></button>'
       + '<button type="button" class="vn-dp-margin" data-go="cost"><span>Margin, landed</span><em><b class="' + mCls + '">' + (mg.m == null ? 'Not costed' : mg.m + '%') + '</b>'
       + (mg.tm ? ' <small>' + esc(mg.tm) + '% target</small>' : '') + '</em><i>›</i></button>'
       + '</div>';
@@ -929,10 +967,93 @@
   /* The panel's own classic buttons, clicked where they are. */
   const panelBtn = sel => { const p = P(); return p ? $(sel, p) : null; };
   function runNext(g){
-    if (g === 'checklist') { const c = $$('#dp-body > [data-vn-cl]')[0]; if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+    if (g === 'checklist') { checklistSheet(); return; }
+    if (g === 'notes') { notesSheet(); return; }
     if (g === 'photo') { const b = panelBtn('#dp-meta .dp-hero-add'); if (b) b.click(); else call('dpUploadHero', dp.sid || ST().currentStyleId); return; }
     if (g === 'advance') { const b = panelBtn('#dp-advance-btn'); if (b) b.click(); return; }
     if (g) setTab(g);
+  }
+  /* Build 801: the checklist as one sheet. A tap ticks the item with the
+     classic toggleCheck; once all are ticked the sheet offers Move on. */
+  function checklistSheet(){
+    const sid = dp.sid || ST().currentStyleId; if (!styleById(sid)) return;
+    const draw = () => {
+      const st = styleById(sid); const cl = checklist(st), done = cl.filter(c => c.done).length;
+      return '<p class="vn-dp-clsub">' + esc((STAGE_L[st.status] || st.status || '') + ' stage · ' + done + ' of ' + cl.length + ' done') + '</p><div class="vn-list">'
+        + cl.map((c, i) => '<button type="button" class="vn-row vn-dp-cli' + (c.done ? ' done' : '') + '" data-i="' + i + '" aria-pressed="' + !!c.done + '"><span class="vn-dp-tick" aria-hidden="true">' + (c.done ? '✓' : '') + '</span><span class="vn-pp-sn"><b>' + esc(c.text) + '</b></span></button>').join('') + '</div>';
+    };
+    const allDone = () => { const cl = checklist(styleById(sid)); return cl.length && cl.every(c => c.done); };
+    const open = () => {
+      const adv = panelBtn('#dp-advance-btn');
+      const b = VN.sheet('Checklist', draw(), allDone() && adv ? { action: { label: 'Move on', run: () => { try { VN.closeSheet(); } catch(e){} adv.click(); } } } : null);
+      b.addEventListener('click', ev => {
+        const r = ev.target.closest('[data-i]'); if (!r) return;
+        const was = allDone();
+        call('toggleCheck', sid, +r.dataset.i);
+        if (allDone() !== was) open(); else b.innerHTML = draw();
+      });
+    };
+    open();
+  }
+  /* Build 801: notes and factory messages as one sheet. The classic sections
+     are lent to it (their Post, ✓ and ✕ are the classic ones) and go back on
+     close; a post redraws the panel, so the fresh sections are lent again. */
+  let notesOpen = null;
+  function relendNotes(){
+    const w = notesOpen; if (!w || !w.isConnected) { notesOpen = null; return; }
+    const secs = $$('#dp-body > [data-vn-notes]'); if (!secs.length) return;
+    w.__marks = secs.map(n => { const m = document.createComment('vn-notes'); n.parentNode.insertBefore(m, n); return { n, m }; });
+    w.innerHTML = ''; secs.forEach(n => w.appendChild(n));
+    tidyNotes(w);
+  }
+  function tidyNotes(w){
+    $$('div', w).forEach(d => {
+      if (d.children.length) return;
+      const t = (d.textContent || '').trim();
+      if (/^Share the tech pack/.test(t) && !d.__vn) {
+        d.__vn = 1; const full = t;
+        d.innerHTML = 'No factory thread yet. <button type="button" class="vn-pp-info vn-dp-i" aria-label="How to open one">ⓘ</button><span class="vn-dp-why"></span>';
+        const i = $('button', d), why = $('.vn-dp-why', d);
+        i.addEventListener('click', () => { why.textContent = why.textContent ? '' : ' Share the tech pack from its tab (Share) to open a two-way thread with your factory.'; });
+      }
+      if (/^No notes yet\. Add one above/.test(t)) setTxt(d, 'No notes yet.');
+    });
+  }
+  function notesSheet(){
+    const w = document.createElement('div'); w.className = 'vn-dp-notesheet';
+    VN.sheet('Notes', w, { onClose: () => {
+      (w.__marks || []).forEach(({ n, m }) => { if (m.parentNode) { m.parentNode.insertBefore(n, m); m.remove(); } });
+      notesOpen = null;
+    } });
+    notesOpen = w;
+    relendNotes();
+  }
+  /* Build 801: one "…" in the panel's head. Edit, Move on, Move back and
+     Start a run sit in it with the classic menu (board, duplicate,
+     fabrication, photo, archive, delete); each calls the classic button. */
+  function panelMenu(){
+    const p = P(); if (!p) return;
+    const row = $('.dpanel-head .dp-head-row', p), more = $('#dp-more', p);
+    if (row && !$('.vn-dp-more', row)) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-dp-more'; b.setAttribute('aria-label', 'More'); b.textContent = '…';
+      b.addEventListener('click', ev => { ev.stopPropagation(); call('dpMoreToggle', null); const m = $('#dp-more', P()); if (m && m.style.display !== 'none') m.scrollIntoView({ block: 'nearest' }); });
+      const x = $('.dp-x', row); if (x) row.insertBefore(b, x); else row.appendChild(b);
+    }
+    if (more && !$('.vn-dp-mi', more)) {
+      const items = [
+        ['Edit details', () => call('dpEdit')],
+        ['Move to the next stage', () => { const a = panelBtn('#dp-advance-btn'); if (a) a.click(); }],
+        ['Move back a stage', () => { const a = panelBtn('#dp-back-btn'); if (a) a.click(); }],
+        ['Start a run', () => call('rsStart', dp.sid || ST().currentStyleId)]
+      ];
+      const frag = document.createElement('div'); frag.className = 'vn-dp-mi';
+      items.forEach(([label, run]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'vn-dp-mib'; b.textContent = label;
+        b.addEventListener('click', () => { call('dpMoreToggle', null); run(); });
+        frag.appendChild(b);
+      });
+      more.insertBefore(frag, more.firstChild);
+    }
   }
   function wireSummary(el){
     if (!el) return;
@@ -950,6 +1071,7 @@
     }
     tagBody();
     ensureTabs();
+    panelMenu();
     if (!dp.open || sid !== dp.sid) {
       // A fresh open (or another style opened over this one) starts on Overview.
       dp.open = true; dp.sid = sid; dp.tab = 'overview';
