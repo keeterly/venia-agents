@@ -148,7 +148,7 @@
   }
   /* One next step for the list: the call to make first. Each button opens
      the classic sheet or form (prOpenDetail, openPrCart) on a tap. */
-  let prNext = null;
+  let prNext = null, prAutoAll = false;
   function nextPull(all){
     const act = all.filter(p => p.status === 'active').sort(byDue);
     const late = act.filter(isLate)[0];
@@ -172,7 +172,9 @@
     if (dr) return { text: 'Finish the draft for ' + who(dr), sub: 'It is saved but not out yet. Mark it as out when the samples leave.', label: 'Finish it', run: () => openPrCart(dr.id) };
     const nx = act.find(p => p.returnDate);
     if (nx) return { text: 'Nothing due back this week', sub: 'Next back: ' + who(nx) + ', ' + prDate(nx.returnDate) + '.' };
-    return { text: 'Nothing is out', sub: 'When a stylist or editor asks for samples, add them here with the date they come back.', label: '+ Send samples', run: () => openPrCart() };
+    // Build 824 (design rules): nothing out is said once, by the line under
+    // it; "+ Send samples" is the title's one black button.
+    return null;
   }
   function nextPanel(n, cls){
     return '<div class="vn-pr-next' + (cls ? ' ' + cls : '') + (n.late ? ' late' : '') + '"><div class="vn-pr-next-t"><span>' + esc(n.head || (n.run ? 'Next step' : 'Where it stands')) + '</span><b>' + esc(n.text) + '</b>' + (n.sub ? '<small>' + esc(n.sub) + '</small>' : '') + '</div>'
@@ -197,7 +199,9 @@
     const drafts = all.filter(p => p.status === 'draft').length, late = all.filter(isLate).length;
     const opts = [['active', 'Out', out]].concat(late ? [['overdue', 'Late', late]] : [], drafts ? [['draft', 'Drafts', drafts]] : [], [['returned', 'Returned', ret]], [['all', 'All', all.length]]);
     prNext = nextPull(all);
-    let h = nextPanel(prNext) + outHead(all);
+    // Build 824: with nothing out, the list opens on everything lent (once a visit).
+    if (!out && !late && !drafts && f === 'active' && all.length && !prAutoAll) { prAutoAll = true; setTimeout(() => setPullFilter(c, 'all'), 0); }
+    let h = (prNext ? nextPanel(prNext) : '') + outHead(all);
     h += '<div class="vn-pr-filter" role="tablist">' + opts.map(o => '<button type="button" role="tab" aria-selected="' + (o[0] === f) + '" class="' + (o[0] === f ? 'on' : '') + '" data-f="' + o[0] + '">'
       + esc(o[1]) + (o[0] === 'all' ? '' : ' <span>' + o[2] + '</span>') + '</button>').join('') + '</div>';
     const cards = $$('#ag-pr-pulls-list .pr-pull-card', c);
@@ -465,14 +469,126 @@
     }
     if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
   }
+  /* ── Build 824: Press follows the design rules ─────────────────────────
+     Display only: every step is the app's own handler (prUpdatePitchStatus,
+     openPitchModal, prDraftFollowUp, openCoverageModal, prLeverageHit,
+     prDeleteCoverage) run from one sheet. */
+  const PSTEP = { draft: ['sent', 'Mark sent'], sent: ['opened', 'Mark opened'], opened: ['replied', 'Got a reply'], replied: ['published', 'Mark published'] };
+  const PSTAT = { draft: 'Draft', sent: 'Sent', opened: 'Opened', replied: 'Replied', published: 'Published', passed: 'Passed' };
+  function pitchSheet(id){
+    const p = safe(() => (STATE.prPitches || []).find(x => x && x.id === id), null); if (!p) { if (has('openPitchModal')) openPitchModal(id); return; }
+    const row = (k, v) => v ? '<div class="vn-row vn-pr-fact"><span>' + esc(k) + '</span><span class="vn-rt">' + esc(v) + '</span></div>' : '';
+    let h = '<div class="vn-pr-sub">' + esc([PSTAT[p.status] || cap(p.status || ''), p.subject || ''].filter(Boolean).join(' · ')) + '</div>';
+    h += '<div class="vn-list">' + row('Contact', p.contact || '') + row('Sent', p.sentAt ? prDate(p.sentAt) : '') + row('Follow up', p.followUpDate ? prDate(p.followUpDate) : '') + '</div>';
+    const st = PSTEP[p.status];
+    const more = [{ label: 'Open the pitch', run: () => { VN.closeSheet(); if (has('openPitchModal')) openPitchModal(id); } }];
+    if (['sent', 'opened'].includes(p.status)) more.push({ label: 'Draft a follow-up', run: () => { VN.closeSheet(); if (has('prDraftFollowUp')) prDraftFollowUp(id); } });
+    if (['sent', 'opened'].includes(p.status)) more.push({ label: 'They passed', run: () => { VN.closeSheet(); if (has('prUpdatePitchStatus')) prUpdatePitchStatus(id, 'passed'); } });
+    const opts = { more };
+    if (st) opts.action = { label: st[1], run: () => { VN.closeSheet(); if (has('prUpdatePitchStatus')) prUpdatePitchStatus(id, st[0]); } };
+    VN.sheet(p.publication || 'Pitch', h, opts);
+  }
+  function pitchRows(sc){
+    const c = content(sc); if (!c) return;
+    const list = $('#ag-pitches-list', c);
+    if (list && !list.__vnTap) {
+      list.__vnTap = true;
+      list.addEventListener('click', ev => {
+        const card = ev.target.closest('.ag-pitch-card'); if (!card || ev.target.closest('a')) return;
+        const id = (/openPitchModal\('([^']+)'\)/.exec(card.getAttribute('onclick') || '') || [])[1]; if (!id) return;
+        ev.stopPropagation(); ev.preventDefault(); pitchSheet(id);
+      }, true);
+    }
+    // Filters that fit: only the ones with something in them (and the one chosen).
+    const all = safe(() => (STATE.prPitches || []).filter(Boolean), []), now = Date.now();
+    const n = { all: all.length, active: all.filter(p => ['sent', 'opened', 'replied'].includes(p.status)).length, draft: all.filter(p => p.status === 'draft').length,
+      followup: all.filter(p => p.followUpDate && Date.parse(p.followUpDate) <= now && ['sent', 'opened'].includes(p.status)).length,
+      published: all.filter(p => p.status === 'published').length, passed: all.filter(p => p.status === 'passed').length };
+    const WORD = { all: 'All', active: 'Sent', draft: 'Drafts', followup: 'Follow up', published: 'Published', passed: 'Passed' };
+    $$('.ag-pill[onclick^="agPitchFilter("]', c).forEach(b => {
+      const k = (/agPitchFilter\('([a-z]+)'/.exec(b.getAttribute('onclick') || '') || [])[1]; if (!k) return;
+      const on = b.classList.contains('ag-pill-active');
+      setCls(b, 'vn-pr-off', k !== 'all' && !on && !n[k]);
+      if (!b.children.length && WORD[k] && b.textContent !== WORD[k]) b.textContent = WORD[k];
+    });
+    // Story ideas: one row that opens them, not a block per idea.
+    const sug = $('.pr-sug', c);
+    let row = $(':scope > .vn-pr-ideas', c);
+    const cnt = sug ? parseInt(txt($('.pr-sug-n', sug)), 10) || $$('.pr-sug-row', sug).length : 0;
+    if (!sug || !cnt) { if (row) row.remove(); return; }
+    if (!row) {
+      row = document.createElement('button'); row.type = 'button'; row.className = 'vn-row vn-pr-ideas';
+      row.addEventListener('click', () => ideasSheet(sc));
+    }
+    const at = list ? list.parentElement === c ? list : list : null;
+    if (at && at.nextElementSibling !== row) at.insertAdjacentElement('afterend', row);
+    else if (!at && row.parentElement !== c) c.appendChild(row);
+    const label = plural(cnt, 'story idea') + '<small>From your own records: samples out, coverage and orders.</small>';
+    if (row.__h !== label) { row.__h = label; row.innerHTML = '<span class="vn-pr-main">' + esc(plural(cnt, 'story idea')) + '<small>From your own records: samples out, coverage and orders.</small></span><span class="vn-pr-chev" aria-hidden="true">›</span>'; }
+  }
+  function ideasSheet(sc){
+    const c = content(sc), sug = c && $('.pr-sug', c); if (!sug) return;
+    const box = sug.cloneNode(true);
+    box.classList.add('vn-pr-sugsheet');
+    const kinds = new Set($$('.pr-sug-kind', box).map(k => txt(k)));
+    if (kinds.size === 1) setCls(box, 'vn-pr-onekind', true);
+    // Its buttons are the app's own; the list redraws behind, so the sheet closes after one.
+    box.addEventListener('click', ev => { if (ev.target.closest('button')) setTimeout(() => VN.closeSheet(), 0); });
+    const n = $$('.pr-sug-row', box).length;
+    VN.sheet(plural(n, 'story idea'), box);
+  }
+  function contactsTidy(sc){
+    const c = content(sc); if (!c) return;
+    const none = !safe(() => (STATE.prEditors || []).length, 0) && !safe(() => prWatchlist().length, 0);
+    setCls(c, 'vn-pr-nocontacts', none);
+    const em = $('#pr-editors-list > div', c);
+    if (none && em && !em.children.length) setTxt(em, 'No contacts yet. Add the editors and stylists you work with.');
+    $$('.pr-ed-bar .ag-pill', c).forEach(b => {
+      if (b.children.length) return;
+      const m = /^(.+?) \((\d+)\)$/.exec(b.textContent.trim()); if (!m) return;
+      const on = b.classList.contains('ag-pill-active');
+      setCls(b, 'vn-pr-off', m[1] !== 'All' && !on && m[2] === '0');
+      const w = m[2] === '0' ? m[1] : m[1] + ' ' + m[2];
+      b.dataset.vnW = w;
+    });
+  }
+  function covSheet(id){
+    const cv = safe(() => (STATE.prCoverage || []).find(x => x && x.id === id), null); if (!cv) { if (has('openCoverageModal')) openCoverageModal(id); return; }
+    const row = (k, v) => v ? '<div class="vn-row vn-pr-fact"><span>' + esc(k) + '</span><span class="vn-rt">' + esc(v) + '</span></div>' : '';
+    const reach = cv.reachEstimate >= 1e6 ? (cv.reachEstimate / 1e6).toFixed(1) + 'M' : cv.reachEstimate >= 1000 ? Math.round(cv.reachEstimate / 1000) + 'k' : '';
+    let h = '<div class="vn-pr-sub"><b class="vn-pr-hl">' + esc(cv.headline || '') + '</b>' + (cv.journalist ? esc(cv.journalist) : '') + '</div>';
+    h += '<div class="vn-list">' + row('Type', cap(cv.type || '')) + row('Published', cv.publishDate ? prDate(cv.publishDate) : '') + row('Reach', reach)
+      + row('Featured', (cv.stylesFeature || []).join(', ')) + row('Celebrity', cv.celebRef || '') + '</div>';
+    const url = /^https?:\/\//.test(String(cv.url || '')) ? String(cv.url) : '';
+    const more = [{ label: 'Edit', run: () => { VN.closeSheet(); if (has('openCoverageModal')) openCoverageModal(id); } },
+      { label: 'Draft follow-on pitches', run: () => { VN.closeSheet(); if (has('prLeverageHit')) prLeverageHit(id); } },
+      { label: 'Draft a social post', run: () => { VN.closeSheet(); if (has('agentSend')) agentSend('pr', 'Draft an Instagram caption for @veniacollection celebrating this press hit: ' + (cv.outlet || '') + ' — "' + (cv.headline || '') + '". VENIA voice: editorial, spare, no emojis. Include a link-in-bio CTA.'); } },
+      '-', { label: 'Delete this coverage', danger: true, run: () => { VN.closeSheet(); if (has('prDeleteCoverage')) prDeleteCoverage(id); } }];
+    const opts = { more };
+    if (url) opts.action = { label: 'Open the story', run: () => { try { window.open(url, '_blank', 'noopener'); } catch(e){} } };
+    VN.sheet(cv.outlet || 'Coverage', h, opts);
+  }
+  function covRows(c){
+    const list = $('#ag-coverage-list', c);
+    if (list && !list.__vnTap) {
+      list.__vnTap = true;
+      list.addEventListener('click', ev => {
+        const card = ev.target.closest('.ag-cov-card'); if (!card) return;
+        const id = (/openCoverageModal\('([^']+)'\)/.exec(card.getAttribute('onclick') || '') || [])[1]; if (!id) return;
+        ev.stopPropagation(); ev.preventDefault(); covSheet(id);
+      }, true);
+    }
+    $$('.ag-stat-l', c).forEach(l => { if (l.children.length) return; const w = l.textContent.replace(/\b(Coverage|Reach|Value|Links)\b/g, m => m.toLowerCase()); if (w !== l.textContent) l.textContent = w; });
+  }
   function prAfter(sc){
     watch('pr');
     $$('.ag-actions button[onclick^="openPrCart"]', sc).forEach(b => { if (b.getAttribute('aria-label') !== '+ Send samples') b.setAttribute('aria-label', '+ Send samples'); });
     const s = section('pr');
     if (sc.dataset.vnPr !== s) sc.dataset.vnPr = s;
     tidyPress(sc, s);
-    if (s === 'hits') { const c = content(sc); if (c) covDots(c); return; }
-    if (s === 'pitches') { pitchPanel(sc); return; }
+    if (s === 'hits') { const c = content(sc); if (c) covRows(c); return; }
+    if (s === 'pitches') { pitchPanel(sc); pitchRows(sc); return; }
+    if (s === 'editors') contactsTidy(sc);
     if (s !== 'pulls') { const c = content(sc), st = c && $(':scope > .vn-pr-pane', c); if (st) st.remove(); return; }
     const c = content(sc); const list = c && $('#ag-pr-pulls-list', c);
     if (!list) return;
