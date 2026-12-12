@@ -1555,9 +1555,10 @@ html.no-social    [data-space="social"],
 html.no-sales     [data-space="sales"],     html.no-sales     .cpl-door[onclick*="'sl'"],
 html.no-money     [data-space="money"],     html.no-money     .cpl-door[onclick*="cmdGoMoney"],
 html.no-brainstorm [data-space="brainstorm"],
-html.no-brainstorm [data-space="boards"],
+/* Build 849: Boards is its own module, with its own switch and grant. */
+html.no-boards    [data-space="boards"],
 /* Build 689: buttons that open Boards (Brand's "+ New Board") hide with it. */
-html.no-brainstorm [data-needs-boards],
+html.no-boards    [data-needs-boards],
 /* Pattern CAD (Build 634) is its own module with its own switch: it hides when
    'pattern-cad' is off for the brand, or this person holds neither it nor Product. */
 html.no-patterncad [data-space="patterncad"],
@@ -4760,7 +4761,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '850';
+  const BUILD = '850';   // Build 849 (Boards and Brainstorm split) merged after 850 went live
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -5299,7 +5300,8 @@ window.veniaModOn = function(id){
     case 'press': return part('press');
     case 'money': return en('money');
     case 'social': return part('social');
-    case 'boards': case 'brainstorm': return en('brainstorm');
+    case 'brainstorm': return en('brainstorm');
+    case 'boards': try { return typeof window.veniaBoardsOn !== 'function' || window.veniaBoardsOn(); } catch(e){ return true; }
     case 'dr4ft': try { return typeof window.veniaPatternCadOn !== 'function' || window.veniaPatternCadOn(); } catch(e){ return true; }
     default: return true;
   }
@@ -9036,11 +9038,10 @@ const MODULES = {
   },
   brainstorm: {
     label: 'Brainstorm', space: null, nav: true,
-    // Boards (Build 612) is this module's creative space. It is its own app in
-    // modules/boards with its own tables (venia_boards, venia_board_files) and
-    // private bucket (venia-boards); the shell hosts it on screen 'boards'.
-    spaces: ['boards'],
-    owns: 'the scratchpad — ideas, notes, goals, the day plan, the canvas, and Boards (moodboards and whiteboards)',
+    // Build 849: Boards is no longer part of this module. It is its own app
+    // module (VENIA_APP_MODULES.boards) with its own switch and grant. The
+    // 'board' key below is Brainstorm's old board, which Boards only reads.
+    owns: 'the tracker — ideas, notes, goals, the day plan and the week',
     keys: ['dump', 'dumpPlan', 'dumpMap', 'dumpMasterPos', 'dumpMasterCollapsed',
            'dumpMasterTitle', 'dumpSchedule', 'dumpWeek', 'schedPrefs', 'schedFixed',
            'board', 'bsVenia'],
@@ -9280,14 +9281,10 @@ const MODULE_MANIFEST = {
     requires: ['core.assistant', 'core.files'],
     uses: ['product.line', 'money.snapshot', 'sales.buyers', 'growth.pulls'],
     provides: ['brainstorm.capture'],
-    accepts: ['style, photo, material → a board', 'line sheet → a board of A4 slides (Build 658)'],
+    accepts: [],
     emits: ['brainstorm.item.added'],
-    // Boards (Build 612) belongs to this module: its own app, hosted in a frame,
-    // with its own manifest at modules/boards/module.json. Switching Brainstorm
-    // off hides Boards too, and its tables answer to the Brainstorm grant.
-    tables: ['venia_agent_jobs', 'venia_boards', 'venia_board_files', 'venia_boards_purged', 'venia_board_comments', 'venia_board_mentions', 'venia_board_pins'],
-    buckets: ['venia-boards'],
-    frames: [{ id: 'boards', path: '/boards', manifest: 'modules/boards/module.json' }],
+    // Build 849: Boards moved out to its own app module (VENIA_APP_MODULES.boards).
+    tables: ['venia_agent_jobs', 'venia_personal'],
     server: ['agent-background'], edge: [],
     mcp: ['add_to_brainstorm'],
   },
@@ -9359,6 +9356,18 @@ const VENIA_APP_MODULES = {
     provides: [], sends: ['pattern → a style\'s tech pack (Build 658)'],
     emits: [], tables: [], server: ['pattern-cad'], edge: [], mcp: [],
     frames: [{ id: 'patterncad', path: '/pattern-cad', manifest: 'modules/pattern-cad/module.json' }],
+  },
+  // Build 849: Boards is its own module (Keeter: "Boards is its own module"),
+  // with its own brand switch ('boards' in venia_entitlements) and its own
+  // grant (venia_members module 'boards'). It no longer rides on Brainstorm.
+  boards: {
+    label: 'Boards', tier: 'addon', version: '1.0.0', entitlement: 'boards',
+    owns: 'moodboards and whiteboards — photos, notes, sketches and shared boards',
+    requires: ['core.auth', 'core.files'], uses: ['product.line', 'brainstorm.goals'],
+    provides: [], accepts: ['style, photo, material → a board', 'line sheet → a board of A4 slides (Build 658)'],
+    emits: [], tables: ['venia_boards', 'venia_board_files', 'venia_boards_purged', 'venia_board_comments', 'venia_board_mentions', 'venia_board_pins'],
+    buckets: ['venia-boards'], server: [], edge: ['board-view', 'boards-link', 'boards-purge'], mcp: [],
+    frames: [{ id: 'boards', path: '/boards', manifest: 'modules/boards/module.json' }],
   },
 };
 window.VENIA_APP_MODULES = VENIA_APP_MODULES;
@@ -9559,7 +9568,7 @@ const VENIA_KINDS = {
   style:     { module: 'product',    label: 'style' },
   material:  { module: 'product',    label: 'material' },
   pattern:   { module: 'patterncad', label: 'pattern' },
-  board:     { module: 'brainstorm', label: 'board' },
+  board:     { module: 'boards', label: 'board' },
   linesheet: { module: 'sales',      label: 'line sheet' },
   buyer:     { module: 'sales',      label: 'buyer' },
   order:     { module: 'sales',      label: 'order' },
@@ -34981,6 +34990,8 @@ function cpSpaceOff(id){
   try {
     if (id === 'patterncad')
       return (typeof window.veniaPatternCadOn === 'function' && !window.veniaPatternCadOn()) ? 'Dr4ft' : '';
+    if (id === 'boards')
+      return (typeof window.veniaBoardsOn === 'function' && !window.veniaBoardsOn()) ? 'Boards' : '';
     if ((id === 'pr' || id === 'mk') && typeof window.veniaGrowthPartOn === 'function')
       return window.veniaGrowthPartOn(id === 'pr' ? 'press' : 'social') ? '' : (id === 'pr' ? 'Press' : 'Social');
     // Sourcing (space 'src') is Product's.
@@ -35113,8 +35124,20 @@ window.veniaNewBoard = function(){
 // status, photo address) through this tab's sessionStorage and opens Boards
 // at #/import, where you pick the board and whether the cards stay linked to
 // the style or are a one-time copy. Without either module, no button shows.
+// Build 849: is Boards on for this brand and this person? Its own switch
+// ('boards' in venia_entitlements: no row means on) and, for a scoped member,
+// its own grant. Same shape as veniaPatternCadOn.
+window.veniaBoardsOn = function(){
+  try {
+    const e = window.VENIA_ENTITLED;
+    if (e && e.boards === false) return false;
+    const mine = window.VENIA_MY_MODULES;
+    if (mine && typeof mine === 'object' && !mine.boards) return false;
+    return true;
+  } catch(e){ return true; }
+};
 window.veniaBoardsLinkOn = function(){
-  try { return VeniaOS.enabled('brainstorm') && VeniaOS.enabled('product'); } catch(e){ return false; }
+  try { return window.veniaBoardsOn() && VeniaOS.enabled('product'); } catch(e){ return false; }
 };
 function veniaBoardsStyleItem(s){
   const photo = /^https:\/\//i.test(String(s.photoUrl || '').trim()) ? String(s.photoUrl).trim() : '';
@@ -35196,7 +35219,7 @@ window.veniaSendToBoards = function(payload){
   const its = (payload && Array.isArray(payload.items)) ? payload.items : [];
   const needsProduct = (payload && payload.layout === 'linesheet') || its.some(function(i){ return i && (i.styleId || i.materialId); });
   let on = false;
-  try { on = needsProduct ? window.veniaBoardsLinkOn() : (VeniaOS.enabled('brainstorm') && !cpSpaceOff('boards')); } catch(e){}
+  try { on = needsProduct ? window.veniaBoardsLinkOn() : (window.veniaBoardsOn() && !cpSpaceOff('boards')); } catch(e){}
   if (!on) { try { showToast('Boards is not switched on for this workspace.'); } catch(e){} return; }
   try { sessionStorage.setItem('boards:import', JSON.stringify(Object.assign({ at: Date.now() }, payload))); }
   catch(e){ try { showToast('Couldn\u2019t hand that to Boards: ' + (e.message || e)); } catch(_){} return; }
@@ -36214,7 +36237,7 @@ window.veniaTodayBoards = async function(){
   const row = document.getElementById('cpl-boards-row');
   if (!row) return;
   try {
-    if (window.VeniaOS && !VeniaOS.enabled('brainstorm')) return;
+    if (typeof window.veniaBoardsOn === 'function' && !window.veniaBoardsOn()) return;
     const sb = window.__sbClient; if (!sb) return;
     const s = await sb.auth.getSession();
     if (!(s && s.data && s.data.session)) return;
@@ -36286,7 +36309,7 @@ window.veniaBoardMentions = async function(){
   if (!blk || !box) return;
   const hide = function(){ blk.style.display = 'none'; box.innerHTML = ''; };
   try {
-    if (window.VeniaOS && !VeniaOS.enabled('brainstorm')) return hide();
+    if (typeof window.veniaBoardsOn === 'function' && !window.veniaBoardsOn()) return hide();
     const sb = window.__sbClient; if (!sb) return hide();
     const s = await sb.auth.getSession();
     const em = String((s && s.data && s.data.session && s.data.session.user && s.data.session.user.email) || '').toLowerCase();
@@ -36323,6 +36346,13 @@ window.addEventListener('message', function(e){
   const fr = document.querySelector('#cp-screen-boards iframe');
   if (!fr || e.source !== fr.contentWindow) return;
   if (e.data.type === 'boards:mentions-seen') { window.veniaBoardMentions(); return; }
+  // Build 849: a board's "For goal" opens that goal in Brainstorm.
+  if (e.data.type === 'boards:open-goal') {
+    const gid = String((e.data.payload && e.data.payload.id) || '');
+    try { if (typeof window.dumpOpen === 'function') window.dumpOpen(); } catch(_){}
+    if (gid && typeof window.vnBsOpenGoal === 'function') setTimeout(function(){ try { window.vnBsOpenGoal(gid); } catch(_){} }, 120);
+    return;
+  }
   // A line sheet made into a board (Build 658): Sales keeps the link, so the
   // sheet can open its board again. Only a board id and a title cross over.
   if (e.data.type === 'boards:linesheet-board') {
@@ -69593,6 +69623,7 @@ setTimeout(function(){ initBrandWatch(); initCostSheetCalc(); }, 1500);
     // Pattern CAD (Build 634) is its own module with its own brand switch, and
     // for a scoped member its own grant (or Product's). Hides only when sure.
     html.classList.toggle('no-patterncad', typeof window.veniaPatternCadOn === 'function' && !window.veniaPatternCadOn());
+    html.classList.toggle('no-boards', typeof window.veniaBoardsOn === 'function' && !window.veniaBoardsOn());
     // Growth's add-on parts (Build 682): Press and Social each follow growth
     // and their own optional sub-switch. Brand is core and never hidden.
     ['press', 'social'].forEach(function(p){
@@ -69664,7 +69695,8 @@ setTimeout(function(){ initBrandWatch(); initCostSheetCalc(); }, 1500);
       r.data.forEach(function(row){ mine[String(row.module)] = String(row.role || 'editor'); });
       // Someone holding every grantable module is running the whole workspace;
       // there is nothing to hide from them.
-      var all = Object.keys(SPACE_OF).every(function(m){ return !!mine[m]; });
+      // Build 849: Boards is its own grant now, so it counts too.
+      var all = Object.keys(SPACE_OF).concat(['boards']).every(function(m){ return !!mine[m]; });
       window.VENIA_MY_MODULES = all ? null : mine;
       // Roles are kept EVEN WHEN nothing is hidden: the nav can stop hiding
       // things without the assistant losing track of what this person may
@@ -69767,7 +69799,7 @@ window.veniaModulesRender = async function(){
   // grant is one venia_members row with module 'pattern-cad', which is what
   // veniaPatternCadOn() and the pattern-cad function already read.
   var MOD_LABEL = { home:'Today', product:'Product', growth:'Press & Social', sales:'Sales',
-                    money:'Money', brainstorm:'Brainstorm', 'pattern-cad':'Dr4ft', settings:'Settings' };
+                    money:'Money', brainstorm:'Brainstorm', boards:'Boards', 'pattern-cad':'Dr4ft', settings:'Settings' };
   // What each module actually hands over, in the words a founder would use to
   // decide. "Money" is not a screen name here, it is a warning.
   var MOD_WHAT = {
@@ -69776,7 +69808,8 @@ window.veniaModulesRender = async function(){
     growth:     'Press and Social — pulls, pitches, coverage, the posting plan (and Brand\'s voice and library, which ride with it for now)',
     sales:      'buyers, quotes, orders, line sheets — plus the line itself, prices but no costs',
     money:      'cash, P&L, margins, the bank feed',
-    brainstorm: 'the shared scratchpad and Boards (moodboards, whiteboards)',
+    brainstorm: 'the team\u2019s shared goals (everyone\u2019s own notes and plans stay their own)',
+    boards:     'moodboards and whiteboards; private boards stay private',
     'pattern-cad': 'Dr4ft — pattern drafting; reads styles only if they also have Product',
     settings:   'connections and preferences',
   };
@@ -69786,17 +69819,17 @@ window.veniaModulesRender = async function(){
   // it holds the workspace's connections, and stays with the founders.
   var PRESETS = {
     admin:      { label:'Admin',         what:'Runs the business with you: every module except Settings, including Money. Cannot add or remove people.',
-                  grants:{ product:'owner', growth:'owner', sales:'owner', money:'owner', brainstorm:'owner', 'pattern-cad':'owner' } },
+                  grants:{ product:'owner', growth:'owner', sales:'owner', money:'owner', brainstorm:'owner', boards:'owner', 'pattern-cad':'owner' } },
     production: { label:'Production',    what:'Product, Dr4ft and Boards. No Sales, Money or Press.',
-                  grants:{ product:'editor', 'pattern-cad':'editor', brainstorm:'editor' } },
+                  grants:{ product:'editor', 'pattern-cad':'editor', brainstorm:'editor', boards:'editor' } },
     sales:      { label:'Sales',         what:'Buyers, quotes, orders and line sheets; Boards to look at. Sees prices, never costs or Money.',
-                  grants:{ sales:'editor', brainstorm:'viewer' } },
+                  grants:{ sales:'editor', brainstorm:'viewer', boards:'viewer' } },
     press:      { label:'Press & Social', what:'Press, Social and Brand, plus Boards. No Product costs, Sales or Money.',
-                  grants:{ growth:'editor', brainstorm:'editor' } },
+                  grants:{ growth:'editor', brainstorm:'editor', boards:'editor' } },
     finance:    { label:'Finance',       what:'Money, with Sales to look at for orders and invoices.',
                   grants:{ money:'editor', sales:'viewer' } },
     viewer:     { label:'Viewer',        what:'Looks at Product, Press & Social, Sales and Boards; changes nothing. No Money.',
-                  grants:{ product:'viewer', growth:'viewer', sales:'viewer', brainstorm:'viewer' } },
+                  grants:{ product:'viewer', growth:'viewer', sales:'viewer', brainstorm:'viewer', boards:'viewer' } },
     custom:     { label:'Custom',        what:'Tick the modules yourself and pick one level for them.', grants:null },
   };
   var FEATURES = [];   // what the team function in the cloud can do (from 'list')
@@ -73811,9 +73844,12 @@ window.veniaModulesRender = async function(){
   // Build 663: Brainstorm's maps (all goals, the old board, grouped notes)
   // are boards now, under From Brainstorm in Boards. Where Boards isn't in
   // this page (the standalone Brainstorm app), the Canvas tab stays.
-  window.dumpBoardsHere = function(){
-    return !!(document.getElementById('cp-screen-boards') && typeof window.veniaOpenBoards === 'function');
-  };
+  // Build 849: no longer. Brainstorm is its own layer again (Keeter:
+  // "Brainstorm has become an overarching tracker that exists on its own
+  // layer"), so its maps and Enigma's grouping show in its own Canvas, and
+  // nothing is copied onto a board. A goal can link to a board instead
+  // (dumpSetBoard). The From Brainstorm boards stay in Boards as they are.
+  window.dumpBoardsHere = function(){ return false; };
   window.dumpMapsInBoards = function(){
     if (!window.dumpBoardsHere()) { dumpTab('map'); return; }
     try { if (typeof window.dumpClose === 'function') window.dumpClose(); } catch(e){}
@@ -74210,6 +74246,16 @@ window.veniaModulesRender = async function(){
     });
     save(); render();
     try { showToast(on ? 'Shared with the team' : 'Only you can see it now', 'success'); } catch (e) {}
+  };
+  // Build 849: a goal can link to a board ({ id, title }); the board shows
+  // which goal it is for. Nothing is copied either way. null unlinks.
+  window.dumpSetBoard = function(id, board){
+    var it = items().find(function(i){ return i && i.id === id; }); if (!it) return;
+    if (board && board.id) it.board = { id: String(board.id), title: String(board.title || 'Board').slice(0, 120) };
+    else delete it.board;
+    it.updatedAt = new Date().toISOString();
+    save(); render();
+    try { showToast(board && board.id ? 'Linked to ' + it.board.title : 'Board unlinked', 'success'); } catch (e) {}
   };
   // Who a team goal, step or task is for. cid is a step's id, or '' for the
   // item itself; an empty email clears it.
@@ -77419,7 +77465,7 @@ window.veniaModulesRender = async function(){
       // same path a photo takes), where you pick the board. STATE.board is
       // left as it is.
       var boardsOn = false;
-      try { boardsOn = VeniaOS.enabled('brainstorm') && !(typeof cpSpaceOff === 'function' && cpSpaceOff('boards')) && typeof window.veniaSendToBoards === 'function'; } catch(e){}
+      try { boardsOn = window.veniaBoardsOn() && !(typeof cpSpaceOff === 'function' && cpSpaceOff('boards')) && typeof window.veniaSendToBoards === 'function'; } catch(e){}
       if (!boardsOn){ showToast('Boards isn\u2019t switched on here, so there is no board to pin to.', 'info'); return; }
       a.done = true;
       save(); render();
