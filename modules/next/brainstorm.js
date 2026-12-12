@@ -1237,6 +1237,7 @@
     // Loose tasks on the home list.
     G.register({
       row: el => { const r = el.closest('.vn-bs-home .vn-bs-trow[data-tid]'); return inBs(r) ? r : null; },
+      ignore: '.vn-bs-tk, .vn-bs-wake',   // Build 871: the tick circle keeps its own tap
       ok: r => !r.closest('[data-list="later"]'),
       id: r => r.getAttribute('data-tid'),
       menu: r => looseMenu(r.getAttribute('data-tid')),
@@ -1251,6 +1252,7 @@
     // A goal's tasks, in its sheet or the desktop pane.
     G.register({
       row: el => { const r = el.closest('.vn-bs-krow[data-cid]'); return r && (r.closest('.vn-sheet-body.vn-bs-gbody') || r.closest('#dump-sheet .vn-bs-pane[data-pane]')) ? r : null; },
+      ignore: '.vn-bs-tk, .vn-bs-kdots, .vn-bs-lchip',   // Build 871: these keep their own taps
       id: r => r.getAttribute('data-cid'),
       menu: r => kMenuItems(goalIdOf(r), r.getAttribute('data-cid')),
       swipe: r => r.classList.contains('done') ? null : { right: 'Done' },
