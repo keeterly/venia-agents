@@ -250,7 +250,8 @@
     let items = [];
     if (kind === 'quote') items = [{ label: 'Open quote', run: () => slOpenQuoteDetail(id) }].concat(classicRowButtons('quote', id));
     else if (kind === 'order') items = [{ label: 'Open order', run: () => slOpenOrderDetail(id) }].concat(classicRowButtons('order', id))
-      .concat(has('slOpenOrderModal') ? [{ label: 'Edit order', run: () => slOpenOrderModal(id) }] : []);
+      .concat(has('slOpenOrderModal') ? [{ label: 'Edit order', run: () => slOpenOrderModal(id) }] : [])
+      .concat(has('vnBsTrack') ? [{ label: 'Add to a goal', run: () => window.vnBsTrack('order', id, '') }] : []);   // Build 853
     else if (kind.indexOf('growth:') === 0) {
       const p = kind.slice(7).split('|');   // the classic Press to Sales buttons' own handlers
       items = [{ label: 'Draft intro', run: () => growthDraft(p[0], p[1]) },
