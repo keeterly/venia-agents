@@ -246,19 +246,28 @@
     if (!list.length) return '<div class="vn-set-next"><div class="vn-set-next-t"><span>Where it stands</span><b>Nothing here needs you right now</b></div></div>';
     if (stepI >= list.length) stepI = 0;
     const s = list[stepI];
-    return '<div class="vn-set-next' + (s.late ? ' late' : '') + '"><div class="vn-set-next-t"><span>' + (stepI === 0 ? 'Next step' : 'Also (' + (stepI + 1) + ' of ' + list.length + ')') + '</span><b>' + esc(s.text) + '</b>'
+    // Build 828 (design rules): the first thing only; every row below shows its own state.
+    stepI = 0;
+    return '<div class="vn-set-next' + (s.late ? ' late' : '') + '"><div class="vn-set-next-t"><span>Next step</span><b>' + esc(s.text) + '</b>'
       + (s.sub ? '<small>' + esc(s.sub) + '</small>' : '') + '</div>'
-      + '<div class="vn-set-next-a"><button type="button" class="vn-set-next-b" data-step="1">' + esc(s.label) + '</button>'
-      + (list.length > 1 ? '<button type="button" class="vn-set-next-n" data-stepnext="1">' + (stepI + 1 < list.length ? 'Next (' + (stepI + 2) + ' of ' + list.length + ')' : 'Back to the first') + '</button>' : '')
-      + '</div></div>';
+      + '<div class="vn-set-next-a"><button type="button" class="vn-set-next-b" data-step="1">' + esc(s.label) + '</button></div></div>';
   }
+  const toneCls = (c) => c.st.tone === 'ok' ? 'vn-set-ok' : c.st.tone === 'bad' ? 'vn-set-bad' : c.st.tone === 'warn' ? 'vn-set-warn' : '';
   function connRow(c){
-    const tone = c.st.tone === 'ok' ? 'vn-set-ok' : c.st.tone === 'bad' ? 'vn-set-bad' : c.st.tone === 'warn' ? 'vn-set-warn' : '';
-    return '<div class="vn-row vn-set-row vn-set-crow">'
-      + '<button type="button" class="vn-set-cmain" data-card="' + esc(c.k) + '" aria-label="' + esc(c.name + ': ' + c.st.w + '. Open') + '">'
-      + '<span class="vn-set-b"><span class="vn-set-n">' + esc(c.name) + '</span>'
-      + '<small><span class="' + tone + '">' + esc(c.st.w) + '</span> · ' + esc(c.what) + '</small></span></button>'
-      + '<button type="button" class="vn-btn vn-set-fix" data-fix="' + esc(c.k) + '" aria-label="' + esc(c.fix + ' ' + c.name) + '">' + esc(c.fix) + '</button></div>';
+    // Build 828: no button on the row; its one action is in its sheet.
+    return '<button type="button" class="vn-row vn-set-row vn-set-crow1" data-conn="' + esc(c.k) + '" aria-label="' + esc(c.name + ': ' + c.st.w) + '">'
+      + '<span class="vn-set-b"><span class="vn-set-n">' + esc(c.name) + '</span></span>'
+      + '<span class="vn-rt"><span class="' + toneCls(c) + '">' + esc(c.st.w) + '</span></span>'
+      + '<span class="vn-chev" aria-hidden="true">›</span></button>';
+  }
+  function connSheet(k){
+    const c = lastC.find(x => x.k === k); if (!c) return;
+    const body = '<p class="vn-set-p"><span class="' + toneCls(c) + '">' + esc(c.st.w) + '</span></p><p class="vn-set-p">' + esc(c.what) + '.</p>';
+    const opts = {};
+    opts.action = { label: c.fix, run: () => { VN.closeSheet(); fixConn(c); } };
+    // Where its full settings live, unless the main button already goes there.
+    if (!(c.fix === 'Open' && !c.btn && !c.act)) opts.more = [{ label: 'All ' + c.name + ' settings', run: () => { VN.closeSheet(); openCard(c.k); } }];
+    VN.sheet(c.name, body, opts);
   }
   let lastC = [], lastSteps = [], lastSig = '';
   function homeHtml(){
@@ -275,26 +284,25 @@
     const build = safe(() => String(window.VENIA_BUILD || ''), '');
     const grp = (id, h, body) => '<section class="vn-set-grp" data-grp="' + id + '"' + (id === 'conns' ? ' id="vn-set-conns"' : '') + '><div class="vn-sec">' + esc(h) + '</div><div class="vn-list">' + body + '</div></section>';
     const biz = grp('biz', 'Your business',
-      row('data-act="name"', 'Business name', 'Shown on labels, line sheets and drafts', brand ? esc(brand) : usedName() ? esc(usedName()) : '<span class="vn-set-warn">Not set</span>')
-      + row('data-act="brand"', 'Brand look and voice', 'So every draft sounds like you', '')
-      + (fn('todayDigestToggle') ? row('data-digest="1"', 'Morning brief', 'What needs you, at 7:00 AM on this device', digestOn() ? 'On' : 'Off') : '')
+      row('data-act="name"', 'Business name', 'On labels, line sheets and drafts', brand ? esc(brand) : usedName() ? esc(usedName()) : '<span class="vn-set-warn">Not set</span>')
+      + row('data-act="brand"', 'Brand look and voice', '', '')
+      + (fn('todayDigestToggle') ? row('data-digest="1"', 'Morning brief', '7:00 AM on this device', digestOn() ? 'On' : 'Off') : '')
       + (n ? row('data-claude="1"', 'Changes from Enigma', 'Nothing is applied until you say yes', '<span class="vn-set-bdg">' + n + '</span>') : ''));
     const mods = grp('mods', 'Modules',
-      row('data-sec="set-modules"', 'Modules', 'Turn tools on, or hide the ones you don’t use', esc(onN + ' of ' + M.length + ' on'))
-      + (M.some(m => m.id === 'goods') && !modsOn('goods') ? row('data-sec="set-modules"', 'Goods', 'For products that aren’t clothing, like candles or skincare', 'Off') : ''));
+      row('data-sec="set-modules"', 'Modules', 'Turn tools on or off, Goods included', esc(onN + ' of ' + M.length + ' on')));
     const ppl = grp('ppl', 'People and access',
-      row('data-sec="set-team"', 'Team and access', 'Invite someone and choose what they can open', people ? esc(people + (people === 1 ? ' person' : ' people')) : '')
-      + row('data-act="portal"', 'Sales agents', 'Their own sign-in, with only the shops and orders they need', '')
-      + row('data-sec="set-security"', 'Sign-in and security', 'Team sign-in and Face ID on this device', signedOut() ? '<span class="vn-set-warn">Signed out</span>' : ''));
-    const cn = grp('conns', 'Connections', C.map(connRow).join('')
-      + row('data-card="dev"', 'Developer keys', 'Supabase, News API, Google Cloud and an Instagram token. Set once, by whoever built your setup.', ''));
+      row('data-sec="set-team"', 'Team and access', 'Who can open what', people ? esc(people + (people === 1 ? ' person' : ' people')) : '')
+      + row('data-act="portal"', 'Sales agents', 'Their own sign-in', '')
+      + row('data-sec="set-security"', 'Sign-in and security', 'Face ID on this device', signedOut() ? '<span class="vn-set-warn">Signed out</span>' : ''));
+    const cn = grp('conns', 'Connections', C.map(connRow).join(''));
     const data = grp('data', 'Data and backups',
-      row('data-sec="set-data"', 'Export and restore', 'Download everything as one file, or bring a file back', '')
-      + row('data-act="versions"', 'Earlier versions', 'Undo changes from the last 30 days', '')
-      + row('data-act="tools"', 'More tools', 'Activity log, Google Drive, fit notes and CLO3D', ''));
+      row('data-sec="set-data"', 'Export and restore', 'Everything as one file', '')
+      + row('data-act="versions"', 'Earlier versions', 'The last 30 days', '')
+      + row('data-act="tools"', 'More tools', 'Activity log, Drive, fit notes, CLO3D', ''));
     const about = grp('about', 'About',
       row('data-sec="set-about"', 'About this app', '', build ? esc('Build ' + build) : '')
-      + row('data-act="design"', 'Design', 'You’re trying the new design on this device', 'New'));
+      + row('data-act="design"', 'Design', 'New design on this device', 'New')
+      + row('data-card="dev"', 'Developer keys', 'Set once at setup', ''));
     return stepHtml(steps) + '<div class="vn-set-cols"><div>' + biz + mods + ppl + '</div><div>' + cn + data + about + '</div></div>';
   }
   /* Build 772: Media contacts and Care label only point to where they live
@@ -411,6 +419,7 @@
     if (b.dataset.step) { const s = lastSteps[stepI]; if (s) s.run(); return; }
     if (b.dataset.stepnext) { stepI = stepI + 1 < lastSteps.length ? stepI + 1 : 0; lastHome = ''; VN.schedule(); return; }
     if (b.dataset.fix) { fixConn(lastC.find(c => c.k === b.dataset.fix)); return; }
+    if (b.dataset.conn) { connSheet(b.dataset.conn); return; }
     if (b.dataset.card) { openCard(b.dataset.card); return; }
     if (b.dataset.sec) { openSection(b.dataset.sec); return; }
     const act = b.dataset.act;
