@@ -358,13 +358,14 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const goodsOn = modOn('goods');
     let goodsN = 0; try { goodsN = fn('goodsCount') ? +window.goodsCount() || 0 : n(S.goodsItems); } catch(e){}
     const steps = [
+      { id: 'about', mod: 'settings', done: aboutDone(), t: 'Tell us about your business', m: 'Your name, what you sell, and the modules that fit' },
       ...(goodsOn ? [{ id: 'goods', mod: 'goods', done: goodsN > 0, t: 'Add your first product', m: 'Anything you make or sell, from a balm to a candle' }] : []),
       { id: 'product', mod: 'product', done: styles > 0, t: goodsOn ? 'Add your first clothing style' : 'Add your first product', m: goodsOn ? 'Styles, tech packs and sizes' : 'Anything you sell, from a mug to a serum' },
       { id: 'shop', mod: 'sales', done: buyers > 0, t: 'Add a shop you sell to', m: 'A store or stockist that buys from you' },
       { id: 'bank', mod: 'money', done: bank, t: 'Connect your bank or Shopify', m: 'So sales and cash fill in on their own' },
       { id: 'voice', mod: 'brand', done: voice, t: 'Write your brand voice', m: 'So every draft sounds like you' }
-    ].filter(x => x.mod === 'brand' || x.id === 'bank' || modOn(x.mod));
-    const core = steps.filter(x => x.id !== 'voice' && !x.done).length;
+    ].filter(x => x.mod === 'brand' || x.id === 'bank' || x.id === 'about' || modOn(x.mod));
+    const core = steps.filter(x => x.id !== 'voice' && x.id !== 'about' && !x.done).length;
     return goodsOn ? { styles, steps: steps.filter(x => !x.done), core, goodsFirst: goodsN === 0 }
                    : { styles, steps: steps.filter(x => !x.done), core };
   }
@@ -377,6 +378,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
   // Each step taps the app's own button or route, only on the person's tap.
   function runSetup(id){
     const later = (f, ms) => setTimeout(() => { try { f(); } catch(e){ console.warn('[VN today] setup', e); } VN.schedule(); }, ms);
+    if (id === 'about') { aboutSheet(); return; }
     if (id === 'product') { window.cpGoto('plm'); later(() => window.openStyleModal(), 200); }
     else if (id === 'goods') { window.goodsOpen(); later(() => window.goodsNewProduct(), 250); }
     else if (id === 'shop') { window.cpGoto('sl'); later(() => { VN.clickNav('sl', "'buyers'"); window.slOpenBuyerModal(null); }, 350); }
@@ -384,6 +386,102 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     else if (id === 'voice') { const m = (window.VENIA_MODS || []).find(x => x.id === 'brand'); run(m ? m.go : "cpGoto('br')"); }
     VN.schedule();
   }
+  /* ── Build 852: first-run setup, "Tell us about your business" ────────────
+     The first step of a new workspace's setup list (and Settings > Modules,
+     "Suggest modules for my business"). Two pages in one sheet: who you are
+     (name, what you make, where you sell), then the modules that fit, each
+     with its reason. Nothing is written until Done, and then only through
+     the app's own switches:
+       - the business name, with careDefaultsSet('brand') (Settings' own field),
+       - Goods, switched on with goodsSetOn(true) when you make something that
+         isn't clothing (never switched off here),
+       - every other module shown or hidden in this device's menu with
+         VN.setHidden, which never deletes anything and Settings > Modules undoes.
+     Which answer suggests which module is a first guess (Claude's), written
+     out in SUGGEST below so it's easy to change. */
+  const ABOUT_KEY = 'venia_next_about';
+  function aboutDone(){ try { return !!localStorage.getItem(ABOUT_KEY); } catch(e){ return false; } }
+  const MAKES = [['clothing', 'Clothing and accessories'], ['beauty', 'Beauty and skincare'], ['home', 'Home goods'], ['food', 'Food and drink'],
+    ['art', 'Art and prints'], ['services', 'Services'], ['other', 'Something else']];
+  const SELLS = [['online', 'Online shop'], ['shops', 'To shops'], ['person', 'In person'], ['notyet', 'Not yet']];
+  const GOODS_KINDS = ['beauty', 'home', 'food', 'art'];
+  function SUGGEST(a){
+    const has = (k) => a.makes.indexOf(k) >= 0, sells = (k) => a.sells.indexOf(k) >= 0;
+    const clothes = has('clothing'), goods = GOODS_KINDS.some(has), makesThings = clothes || goods;
+    const all = has('other') || (!a.makes.length && !a.sells.length);
+    const on = (yes, why, whyNot) => all ? { on: true, why: 'Shown because you picked Something else' } : { on: !!yes, why: yes ? why : whyNot };
+    return {
+      product: on(clothes, 'Because you make clothing', goods ? 'Your products live in Goods instead' : 'For clothing; you didn’t pick it'),
+      goods: on(goods, 'Because you make products that aren’t clothing', 'For products that aren’t clothing'),
+      sourcing: on(makesThings, 'Because you buy materials to make things', 'For the materials you buy to make things'),
+      dr4ft: on(clothes, 'Because you make clothing', 'Sewing patterns, for clothing'),
+      sales: on(sells('shops') || has('services'), sells('shops') ? 'Because you sell to shops' : 'For your clients and their orders', 'For selling to shops; you can add it later'),
+      money: { on: true, why: 'Every business has money in and out' },
+      press: on(makesThings, 'Because you make products editors can feature', 'For lending samples to press'),
+      social: on(sells('online') || sells('person') || sells('notyet'), 'Because you sell to people directly', 'For planning posts; you can add it later'),
+      brainstorm: on(clothes || has('art') || sells('notyet'), 'For ideas, goals and plans', 'Handy later, not needed to start'),
+      boards: on(clothes || has('art'), 'For moodboards and references', 'Handy later, not needed to start')
+    };
+  }
+  function aboutSheet(){
+    const a = { name: '', makes: [], sells: [] };
+    try { const cd = (window.STATE && STATE.product && STATE.product.careDefaults) || (window.STATE && STATE.careDefaults) || {}; a.name = String(cd.brand || ''); } catch(e){}
+    try { const prev = JSON.parse(localStorage.getItem(ABOUT_KEY) || 'null'); if (prev) { a.makes = prev.makes || []; a.sells = prev.sells || []; } } catch(e){}
+    const chips = (list, sel, key) => '<div class="vn-ab-chips" data-key="' + key + '">' + list.map(x => '<button type="button" class="vn-ab-chip' + (sel.indexOf(x[0]) >= 0 ? ' on' : '') + '" data-v="' + x[0] + '" aria-pressed="' + (sel.indexOf(x[0]) >= 0) + '">' + esc(x[1]) + '</button>').join('') + '</div>';
+    const page1 = () => {
+      const el = document.createElement('div'); el.className = 'vn-ab';
+      el.innerHTML = '<p class="vn-ab-lede">So coreOS only shows what you need. You can change all of it later.</p>'
+        + '<label class="vn-ab-h" for="vn-ab-name">Business name</label><input id="vn-ab-name" class="vn-ab-in" type="text" autocomplete="organization" placeholder="Your business">'
+        + '<div class="vn-ab-h">What do you make or sell? <span>Pick all that fit</span></div>' + chips(MAKES, a.makes, 'makes')
+        + '<div class="vn-ab-h">Where do you sell?</div>' + chips(SELLS, a.sells, 'sells');
+      $('#vn-ab-name', el).value = a.name;
+      $('#vn-ab-name', el).addEventListener('input', ev => { a.name = ev.target.value; });
+      el.addEventListener('click', ev => {
+        const c = ev.target.closest('.vn-ab-chip'); if (!c) return;
+        const arr = a[c.parentElement.dataset.key], v = c.dataset.v, i = arr.indexOf(v);
+        if (i >= 0) arr.splice(i, 1); else arr.push(v);
+        c.classList.toggle('on', i < 0); c.setAttribute('aria-pressed', String(i < 0));
+      });
+      VN.sheet('About your business', el, { action: { label: 'Next', run: page2 } });
+    };
+    let pick = null;
+    const page2 = () => {
+      const sug = SUGGEST(a);
+      const M = (window.VENIA_MODS || []).filter(m => m && sug[m.id] && (m.id === 'goods' || modOn(m.id)));
+      if (!pick) pick = {}; M.forEach(m => { if (!(m.id in pick)) pick[m.id] = sug[m.id].on; });
+      const el = document.createElement('div'); el.className = 'vn-ab';
+      const draw = () => {
+        const row = (m) => '<button type="button" class="vn-row vn-ab-mod" data-id="' + esc(m.id) + '" aria-pressed="' + !!pick[m.id] + '">'
+          + '<span class="vn-ab-ic" aria-hidden="true">' + icon(m.id) + '</span><span class="vn-ab-mt"><b>' + esc(m.label) + '</b><small>' + esc(sug[m.id].why) + '</small></span>'
+          + '<span class="vn-ab-sw' + (pick[m.id] ? ' on' : '') + '" aria-hidden="true"></span></button>';
+        const onM = M.filter(m => pick[m.id]), offM = M.filter(m => !pick[m.id]);
+        el.innerHTML = '<p class="vn-ab-lede">Here’s what we’d show you. Tap one to change it.</p>'
+          + '<div class="vn-ab-h">In your menu <span>' + onM.length + '</span></div><div class="vn-list">' + onM.map(row).join('') + '</div>'
+          + (offM.length ? '<div class="vn-ab-h">Hidden for now <span>' + offM.length + '</span></div><div class="vn-list">' + offM.map(row).join('') + '</div>' : '')
+          + '<p class="vn-ab-note">Today, Brand and Settings are always there. Hidden modules leave the menu on this device, nothing in them is lost, and Settings › Modules brings them back.</p>';
+      };
+      draw();
+      el.addEventListener('click', ev => { const r = ev.target.closest('.vn-ab-mod'); if (!r) return; pick[r.dataset.id] = !pick[r.dataset.id]; draw(); });
+      VN.sheet('Your modules', el, { action: { label: 'Done', run: () => aboutSave(a, pick) }, more: [{ label: 'Back to your answers', run: page1 }] });
+    };
+    page1();
+  }
+  function aboutSave(a, pick){
+    const name = String(a.name || '').replace(/\s+/g, ' ').trim();
+    try {
+      const cd = (window.STATE && STATE.product && STATE.product.careDefaults) || (window.STATE && STATE.careDefaults) || {};
+      if (name && name !== String(cd.brand || '') && fn('careDefaultsSet')) window.careDefaultsSet('brand', name);
+    } catch(e){ console.warn('[VN today] name', e); }
+    // Goods is switched on only when it's suggested and kept; never off here.
+    try { if (pick.goods && !modOn('goods') && fn('goodsSetOn')) window.goodsSetOn(true); } catch(e){ console.warn('[VN today] goods', e); }
+    Object.keys(pick).forEach(id => { if (id === 'goods' && !modOn('goods')) return; try { if (VN.canHide && VN.canHide(id) && VN.setHidden) VN.setHidden(id, !pick[id]); } catch(e){} });
+    try { localStorage.setItem(ABOUT_KEY, JSON.stringify({ at: new Date().toISOString(), makes: a.makes, sells: a.sells })); } catch(e){}
+    VN.closeSheet();
+    try { window.showToast && window.showToast('Set up. Change it any time in Settings › Modules'); } catch(e){}
+    render(true);
+  }
+  VN.aboutBusiness = aboutSheet;
+
   /* ── Coming up (Build 775): dated records of the next weeks ───────────────
      Read from STATE only (no writes). A record already on Today's list is
      left out, so nothing shows twice. Each row opens the record with the
