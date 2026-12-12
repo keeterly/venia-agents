@@ -125,14 +125,8 @@
       h += '<div class="vn-bs-next"><div class="vn-bs-next-t"><span>Where it stands</span><b>Nothing has a date yet</b>'
         + '<small>Add “by Friday” to the end of an idea to give it a date, or group a few tasks into a goal.</small></div></div>';
     }
-    if (D.goals.length || D.late || D.week) {
-      const fig = (n, w, cls) => '<span' + (cls ? ' class="' + cls + '"' : '') + '><b>' + n + '</b> ' + esc(w) + '</span>';
-      h += '<div class="vn-strip vn-bs-figs">'
-        + fig(D.late, 'late', D.late ? 'late' : '')
-        + fig(D.week, 'due this week')
-        + (D.steps ? fig(D.stepsDone + ' of ' + D.steps, 'goal steps done') : '')
-        + '</div>';
-    }
+    // Build 825 (design rules): the late / due this week / steps done figures
+    // are gone; each goal row already says how late it is.
     return h;
   }
   const START = '<div class="vn-bs-start"><b>Start with what’s on your mind</b>'
@@ -353,7 +347,11 @@
     const dayOrWeek = !!(segOn && /'(today|week)'/.test(segOn.getAttribute('onclick') || ''));
     const own = (sc.innerText || '').replace(hint ? hint.innerText : '', '').replace(/\s+/g, ' ').trim();
     const thin = dayOrWeek && own.length < 140;
-    if (thin && !hint) { hint = document.createElement('p'); hint.className = 'vn-bs-hint'; hint.textContent = HINT; sc.appendChild(hint); }
+    if (thin && !hint) {
+      hint = document.createElement('details'); hint.className = 'vn-bs-hint';
+      hint.innerHTML = '<summary>ⓘ How Plan today works</summary><p>' + esc(HINT) + '</p>';
+      sc.appendChild(hint);
+    }
     else if (!thin && hint) hint.remove();
   }
 
@@ -484,6 +482,56 @@
     goalSheet(id);
   }, true);
 
+  /* ── Build 825 (design rules): a task is one row, its tools one sheet ────
+     The row keeps its tick and its words; the drag handle (back in Reorder
+     goals), the bolt, the work chip and the row's "…" leave the row. A tap
+     on the words opens one sheet: Mark done, and everything else in "…".
+     Each step is the classic handler (dumpToggle, dumpStartEdit,
+     dumpDelegate, dumpWorkView, dumpExpandItem, dumpAttachPhoto,
+     dumpClearPhoto, dumpSnooze, dumpDelete), run only on a tap. */
+  function taskSheet(id){
+    const it = goalOf(id); if (!it || isGroup(it)) return;
+    const close = () => { try { VN.closeSheet(); } catch(e){} };
+    const run = (n, ...a) => () => { close(); call(n, ...a); };
+    const due = it.done ? '' : dueWords(it.due);
+    let body = '<p class="vn-bs-tfull">' + esc(String(it.t || '')) + '</p>';
+    if (due) body += '<p class="vn-bs-tsub' + (daysUntil(it.due) < 0 ? ' late' : '') + '">' + esc(due) + '</p>';
+    if (it.work) body += '<p class="vn-bs-tsub">Enigma has finished work on this.</p>';
+    const more = [{ label: 'Edit', run: run('dumpStartEdit', id) }];
+    if (it.work) more.push({ label: 'See Enigma’s work', run: run('dumpWorkView', 'task', id, '') });
+    else if (!it.done) more.push({ label: 'Have Enigma do it', run: run('dumpDelegate', 'task', id, '') });
+    if (!it.done) more.push({ label: 'Make it a goal', run: run('dumpExpandItem', id) });
+    more.push({ label: it.img ? 'Remove photo' : 'Add photo', run: run(it.img ? 'dumpClearPhoto' : 'dumpAttachPhoto', id) });
+    if (!it.done) {
+      more.push('-');
+      more.push({ label: 'Later: tomorrow', run: run('dumpSnooze', id, '1d') });
+      more.push({ label: 'Later: next week', run: run('dumpSnooze', id, '1w') });
+    }
+    more.push('-');
+    more.push({ label: 'Delete', danger: true, run: run('dumpDelete', id) });
+    const title = String(it.t || 'Task').split('\n')[0];
+    VN.sheet(title.length > 40 ? title.slice(0, 38) + '…' : title, body, {
+      action: { label: it.done ? 'Bring back' : 'Mark done', run: run('dumpToggle', id) }, more });
+  }
+  document.addEventListener('click', ev => {
+    if (!on() || reorderOn()) return;
+    const t = ev.target; if (!t || !t.closest) return;
+    const w = t.closest('#dump-sheet .dump-swipe[data-sw="task"] > .dump-swipe-fg > div[onclick^="dumpStartEdit("]');
+    if (!w || t.closest('textarea, input')) return;
+    const id = (/dumpStartEdit\('([^']+)'\)/.exec(w.getAttribute('onclick') || '') || [])[1]; if (!id) return;
+    ev.preventDefault(); ev.stopImmediatePropagation(); ev.stopPropagation();
+    taskSheet(id);
+  }, true);
+  function paintTaskRows(s){
+    $$('#dump-scroll .dump-swipe[data-sw="task"] > .dump-swipe-fg > button', s).forEach(b => {
+      const oc = b.getAttribute('onclick') || '';
+      if (/dumpDelegate\(|dumpWorkView\(|dumpRowMenu\(/.test(oc) && !b.classList.contains('vn-bs-off')) b.classList.add('vn-bs-off');
+    });
+    $$('#dump-scroll span', s).forEach(sp => { if (!sp.children.length && /^Also (shown )?on Today$/.test((sp.textContent || '').trim()) && !sp.classList.contains('vn-bs-off')) sp.classList.add('vn-bs-off'); });
+    const pm = $('#dump-scroll button.dump-map-btn', s), box = pm && pm.parentElement;
+    if (box && !box.classList.contains('vn-bs-off') && $$('button', box).every(b => /dumpMapsInBoards|dumpPlanView\('today'\)|dumpTab\('map'\)/.test(b.getAttribute('onclick') || ''))) box.classList.add('vn-bs-off');
+  }
+
   /* ── paint after each redraw ──────────────────────────────────────────── */
   let lastTop = '';
   /* Ticking keeps the page still (Build 802). The classic render redraws
@@ -598,6 +646,7 @@
     paintTaskDates(s);
     paintGoalTools(s);
     paintGoalRows(s);
+    paintTaskRows(s);
     applyHolds(sc);
     const D = data();
     const empty = !D.all.length && !D.fromToday;
