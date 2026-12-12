@@ -535,13 +535,95 @@
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 80);
   }
+  /* ── Build 864: typing stays where you are ───────────────────────────────
+     Adding or editing a goal's task opens a full-width box right in the goal
+     (sheet on a phone, pane on a computer): Return adds the next one, Done
+     closes it. Editing a task, a loose task or a goal's name is the same box.
+     Nothing drops you back into the old list, which keeps only Reorder.
+     Words go through the classic setters (dumpAddTask, dumpChildSetText,
+     dumpSetText); the draft is view state only. */
+  let kAdd = null, kEdit = null, kDraft = '';
+  function editBox(kind, cid, ok, no){
+    return '<div class="vn-bs-ebox">'
+      + '<textarea class="vn-bs-ein" rows="1" data-ekind="' + kind + '" placeholder="' + (kind === 'kadd' ? 'What needs doing?' : '') + '" aria-label="' + (kind === 'kadd' ? 'New task' : 'Task') + '">' + esc(kDraft) + '</textarea>'
+      + '<div class="vn-bs-eacts"><button type="button" class="vn-bs-eno" data-eb="' + kind + '-no">' + no + '</button>'
+      + '<button type="button" class="vn-pri" data-eb="' + kind + '-ok">' + ok + '</button></div></div>';
+  }
+  function grow(e){ if (!e) return; e.style.height = 'auto'; e.style.height = Math.min(e.scrollHeight + 2, 240) + 'px'; }
+  function focusBox(){
+    setTimeout(() => {
+      const e = document.querySelector('.vn-sheet-body.vn-bs-gbody .vn-bs-ein, .vn-bs-pane .vn-bs-ein'); if (!e) return;
+      grow(e); try { e.focus(); const n = e.value.length; e.setSelectionRange(n, n); } catch(_){}
+    }, 40);
+  }
+  function startAdd(id){
+    kAdd = id; kEdit = null; kDraft = '';
+    if (!(wide() && homeSel === id && $('.vn-bs-pane[data-pane]', sheet() || document)) && goalOpenId !== id) { openGoal(id); }
+    else redrawGoal(id);
+    focusBox();
+  }
+  function startEdit(gid, cid){
+    const g = goalOf(gid), c = g && (g.children || []).find(x => x && x.id === cid); if (!c) return;
+    kEdit = { gid, cid }; kAdd = null; kDraft = String(c.t || '');
+    redrawGoal(gid); focusBox();
+  }
+  function boxAct(id, act){
+    const e = document.querySelector('.vn-sheet-body.vn-bs-gbody .vn-bs-ein, .vn-bs-pane .vn-bs-ein');
+    const v = String((e && e.value) || kDraft || '').trim();
+    if (act === 'kadd-ok' || act === 'kadd-no') {
+      if (v) { const f = fn('dumpAddTask'); if (f) f({ t: v, gid: id }); }
+      kDraft = '';
+      if (act === 'kadd-no') kAdd = null;
+      redrawGoal(id); if (kAdd) focusBox();
+      return;
+    }
+    if (act === 'kedit-no') { kEdit = null; kDraft = ''; redrawGoal(id); return; }
+    if (act === 'kedit-ok' && kEdit) {
+      if (!v) { try { showToast('A task needs words. To remove it, use Delete task in its … menu'); } catch(_){} return; }
+      call('dumpChildSetText', kEdit.gid, kEdit.cid, v);
+      kEdit = null; kDraft = ''; redrawGoal(id);
+    }
+  }
+  function boxKeys(el, idOf){
+    el.addEventListener('input', ev => { const t = ev.target; if (t && t.classList && t.classList.contains('vn-bs-ein')) { kDraft = t.value; grow(t); } });
+    el.addEventListener('keydown', ev => {
+      const t = ev.target; if (!t || !t.classList || !t.classList.contains('vn-bs-ein')) return;
+      const id = idOf(ev); if (!id) return;
+      const k = t.getAttribute('data-ekind');
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); boxAct(id, k + '-ok'); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); boxAct(id, k + '-no'); }
+    });
+  }
+  // A goal's name or a loose task's words, in one box with Save.
+  function textSheet(id, title){
+    const it = goalOf(id); if (!it) return;
+    const body = VN.sheet(title, '<textarea class="vn-bs-in vn-bs-tin" rows="3" aria-label="' + esc(title) + '">' + esc(String(it.t || '')) + '</textarea>', {
+      action: { label: 'Save', run: () => {
+        const v = String((body.querySelector('.vn-bs-tin') || {}).value || '').trim();
+        if (!v) { try { showToast('It needs a few words. To remove it, use Delete in its … menu'); } catch(_){} return; }
+        try { VN.closeSheet(); } catch(_){}
+        call('dumpSetText', id, v); lastHome = ''; paint();
+      } }
+    });
+    const e = body && body.querySelector('.vn-bs-tin');
+    if (e) { e.addEventListener('input', () => grow(e)); setTimeout(() => { grow(e); try { e.focus(); e.setSelectionRange(e.value.length, e.value.length); } catch(_){} }, 60); }
+  }
+  // The mic in the old add bar (shown while reordering) draws as a small round icon.
+  const MIC = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><path d="M12 18v2.5"/></svg>';
+  function paintMic(s){
+    $$('button[onclick="dumpComposeOpen();dumpMic()"], #dump-mic', s).forEach(b => {
+      if (b.querySelector('.dump-mic-dot')) return;
+      if ((b.textContent || '').trim() === '🎤' && !b.querySelector('svg')) { b.innerHTML = MIC; b.classList.add('vn-bs-mic'); }
+    });
+  }
   function goalMenuItems(id){
     const g = goalOf(id); if (!g) return [];
     const close = () => { try { VN.closeSheet(); } catch(e){} };
     const items = [
-      { label: 'Add a task', run: () => openInPlace(id, () => call('dumpAddChild', id)) },
-      { label: 'Edit or reorder tasks', run: () => openInPlace(id) },
-      { label: 'Rename', run: () => openInPlace(id, () => call('dumpStartEdit', id)) },
+      // Build 864: typing stays in the goal; only reordering uses the old list.
+      { label: 'Add a task', run: () => { close(); startAdd(id); } },
+      { label: 'Reorder tasks', run: () => openInPlace(id) },
+      { label: 'Rename', run: () => { close(); textSheet(id, 'Rename goal'); } },
       { label: 'Set the date', run: () => { close(); dateSheet(id); } },
       { label: 'Update with Enigma', run: () => { close(); call('dumpInfoModal', id); } },
       { label: g.img ? 'Remove photo' : 'Add photo', run: () => { close(); call(g.img ? 'dumpClearPhoto' : 'dumpAttachPhoto', id); } },
@@ -758,14 +840,14 @@
       + (g.team && nx.to ? '<small>For ' + esc(nameOf(nx.to)) + '</small>' : '') + linksOf(nx).map(linkChip).join('') + '</div>'
       + '<button type="button" class="vn-pri" data-ktick="' + esc(nx.id) + '">Mark done</button></div>';
     else if (kids.length && !g.done) h += '<div class="vn-bs-gnext"><div><span>Every task is done</span><b>Finish the goal?</b></div><button type="button" class="vn-pri" data-gfinish="1">Mark goal done</button></div>';
-    else if (!kids.length) h += '<div class="vn-bs-gnext"><div><span>No tasks yet</span><b>What’s the first thing to do?</b></div><button type="button" class="vn-pri" data-gadd="1">Add a task</button></div>';
+    else if (!kids.length && kAdd !== id) h += '<div class="vn-bs-gnext"><div><span>No tasks yet</span><b>What’s the first thing to do?</b></div><button type="button" class="vn-pri" data-gadd="1">Add a task</button></div>';
     h += '<h3 class="vn-bs-h">Tasks</h3>';
-    const row = (c) => '<div class="vn-bs-krow' + (c.done ? ' done' : '') + '">'
+    const row = (c) => (kEdit && kEdit.gid === id && kEdit.cid === c.id) ? editBox('kedit', c.id, 'Save', 'Cancel') : '<div class="vn-bs-krow' + (c.done ? ' done' : '') + '">'
       + '<button type="button" class="vn-bs-tk' + (c.done ? ' on' : '') + '" data-ktick="' + esc(c.id) + '" aria-pressed="' + !!c.done + '" aria-label="' + (c.done ? 'Not done' : 'Mark done') + '"></button>'
       + '<span class="vn-bs-kt">' + esc(c.t || 'Untitled task') + (g.team && c.to ? '<small>For ' + esc(nameOf(c.to)) + '</small>' : '') + (c.work ? '<small>Enigma has finished work on this</small>' : '') + linksOf(c).map(linkChip).join('') + (dwWords(c) ? '<small>' + esc(dwWords(c)) + '</small>' : '') + '</span>'
       + '<button type="button" class="vn-bs-kdots" data-kdots="' + esc(c.id) + '" aria-label="Task options" aria-haspopup="menu">…</button></div>';
     h += kids.length ? '<div class="vn-bs-klist">' + open.concat(kids.filter(c => c.done)).map(row).join('') + '</div>' : '';
-    h += '<button type="button" class="vn-bs-kadd" data-gadd="1">+ Add a task</button>';
+    h += kAdd === id ? editBox('kadd', '', 'Add', 'Done') : '<button type="button" class="vn-bs-kadd" data-gadd="1">+ Add a task</button>';
     // Build 853: what the goal links to, each with how it stands right now.
     const lrows = [];
     if (g.board && boardsOn()) lrows.push('<button type="button" class="vn-row vn-bs-link" data-gboard="1"><span>Board</span><b>' + esc(g.board.title || 'Board') + '</b><i aria-hidden="true">›</i></button>');
@@ -778,7 +860,7 @@
   function kMenu(btn, gid, cid){
     const g = goalOf(gid), st = g && (g.children || []).find(c => c && c.id === cid); if (!st) return;
     const close = () => { try { VN.closeSheet(); } catch(e){} };
-    const items = [{ label: 'Edit task', run: () => openInPlace(gid, () => call('dumpChildStartEdit', gid, cid)) }];
+    const items = [{ label: 'Edit task', run: () => startEdit(gid, cid) }];   // Build 864: in place, in the goal
     if (st.work) items.push({ label: 'See Enigma’s work', run: () => { close(); call('dumpWorkView', 'step', cid, gid); } });
     else if (!st.done) items.push({ label: 'Have Enigma do it', run: () => { close(); call('dumpDelegate', 'step', cid, gid); } });
     if (g.team) items.push({ label: st.to ? 'For ' + nameOf(st.to) + ': change' : 'Who is this task for?', run: () => assignSheet(gid, cid) });
@@ -805,7 +887,9 @@
     if (lo) { const [m, rid] = lo.getAttribute('data-lopen').split('|'); openLink({ mod: m, id: rid }); return true; }
     if (t.closest('[data-glink]')) { linkPicker(id, ''); return true; }
     if (t.closest('[data-gfinish]')) { call('dumpToggle', id); redrawGoal(id); return true; }
-    if (t.closest('[data-gadd]')) { openInPlace(id, () => call('dumpAddChild', id)); return true; }
+    if (t.closest('[data-gadd]')) { startAdd(id); return true; }
+    const eb = t.closest('[data-eb]');
+    if (eb) { boxAct(id, eb.getAttribute('data-eb')); return true; }
     const gd = t.closest('[data-gdots]');
     if (gd) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return true; } VN.menu(gd, goalMenuItems(id)); return true; }
     if (t.closest('[data-gboard]')) { const g = goalOf(id); if (g && g.board) { try { VN.closeSheet(); } catch(e){} try { call('dumpClose'); } catch(e){} call('veniaOpenBoards', g.board.id); } return true; }
@@ -816,9 +900,10 @@
   function goalSheet(id){
     const g = goalOf(id); if (!g) return;
     goalOpenId = id;
-    const body = VN.sheet(String(g.t || 'Goal'), goalHtml(id, false), { more: goalMenuItems(id), onClose: () => { goalOpenId = null; } });
+    const body = VN.sheet(String(g.t || 'Goal'), goalHtml(id, false), { more: goalMenuItems(id), onClose: () => { goalOpenId = null; if (kAdd === id) kAdd = null; if (kEdit && kEdit.gid === id) kEdit = null; } });
     body.classList.add('vn-bs-gbody');
     body.addEventListener('click', ev => { goalClick(ev, id); });
+    boxKeys(body, () => id);
   }
   /* Rows: a closed goal is its name and count, then its next step and date;
      the separate bar, the chevron and the drag handle stay out of the way
@@ -881,7 +966,7 @@
     if (dwWords(it)) body += '<p class="vn-bs-tsub">' + esc(dwWords(it)) + '</p>';   // Build 855
     const more = [];
     if (it.inbox && !it.done) more.push({ label: 'Mark done', run: run('dumpToggle', id) });
-    more.push({ label: 'Edit', run: () => { close(); startUntil(); paint(); call('dumpStartEdit', id); } });
+    more.push({ label: 'Edit', run: () => { close(); textSheet(id, 'Edit task'); } });   // Build 864
     if (!it.done) {
       more.push({ label: 'Add to a goal', run: () => goalPick(id) });
       more.push({ label: 'Make it a goal', run: run('dumpExpandItem', id) });
@@ -1308,6 +1393,7 @@
     if (!home) {
       home = document.createElement('div'); home.className = 'vn-bs-home';
       home.addEventListener('click', onHomeClick);
+      boxKeys(home, (ev) => { const p = ev.target.closest('.vn-bs-pane[data-pane]'); return p ? p.getAttribute('data-pane') : null; });
       const bar = $(':scope > .vn-bs-scope', sc);
       if (bar) bar.after(home); else sc.insertBefore(home, sc.firstChild);
       lastHome = '';
@@ -1315,7 +1401,8 @@
     if (!sc.__vnBsScroll) { sc.__vnBsScroll = 1; sc.addEventListener('scroll', () => { if (s.classList.contains('vn-bs-homeon')) homeTop = sc.scrollTop; }, { passive: true }); }
     const h = homeHtml(D);
     const fresh = h !== lastHome || !home.firstChild;
-    if (fresh) { home.innerHTML = h; lastHome = h; }
+    const typing = fresh && !!(document.activeElement && home.contains(document.activeElement) && document.activeElement.classList.contains('vn-bs-ein'));
+    if (fresh) { home.innerHTML = h; lastHome = h; if (typing) focusBox(); }
     if (Math.abs(sc.scrollTop - homeTop) > 1) { sc.style.scrollBehavior = 'auto'; sc.scrollTop = homeTop; sc.style.scrollBehavior = ''; }
   }
   /* Plan my day now starts on Today (Build 851): it opens Brainstorm's day
@@ -1334,7 +1421,8 @@
     if (t === 'goals') planOK = false;
     if (s.classList.contains('vn-bs-plan') !== (t === 'plan')) s.classList.toggle('vn-bs-plan', t === 'plan');
     if (s.dataset.vnBs !== t) s.dataset.vnBs = t;
-    if (t === 'write') { paintWords(s); paintHereChip(s); return; }
+    if (t === 'write') { paintWords(s); paintHereChip(s); paintMic(s); return; }
+    paintMic(s);
     if (t === 'goals') sweepDone(false);   // Build 855
     paintHead(s);
     paintWords(s);
@@ -1365,7 +1453,7 @@
     if (classic && (inPlace || reorderOn())) {
       if (!ipb) {
         ipb = document.createElement('div'); ipb.className = 'vn-bs-inplace';
-        ipb.innerHTML = '<span>' + (reorderOn() ? 'Drag goals by their handles' : 'Type, add or reorder tasks here') + '</span><button type="button" class="vn-pri">Done</button>';
+        ipb.innerHTML = '<span>' + (reorderOn() ? 'Drag goals by their handles' : 'Drag tasks by their handles to reorder them') + '</span><button type="button" class="vn-pri">Done</button>';
         ipb.querySelector('button').addEventListener('click', () => { inPlace = false; const sh = sheet(); if (sh) sh.classList.remove('vn-bs-reorder'); paint(); });
         sc.insertBefore(ipb, sc.firstChild);
       }
