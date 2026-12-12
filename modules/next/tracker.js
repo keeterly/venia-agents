@@ -93,7 +93,6 @@
     const G = D.goals.slice(0, 10), T = D.tasks.slice(0, 10);
     let h = '<div class="vn-trk-head"><b>Tracker</b>'
       + '<button type="button" class="vn-trk-x" data-act="hide" aria-label="Hide the tracker">Hide</button></div>';
-    if (undo) h += '<div class="vn-trk-undo"><span>Marked “' + esc(String(undo.text).slice(0, 40)) + '” done</span><button type="button" data-act="undo">Undo</button></div>';
     h += '<div class="vn-trk-body">';
     if (!G.length && !T.length) {
       h += '<p class="vn-trk-empty">Nothing open. Add an idea, a task or a goal and it shows here while you work.</p>';
@@ -110,7 +109,10 @@
         + '</div>';
       if (D.tasks.length > T.length) h += '<p class="vn-trk-more">' + (D.tasks.length - T.length) + ' more tasks in Brainstorm</p>';
     }
-    h += '</div><div class="vn-trk-foot">'
+    // Build 802: Undo sits under the list, so a tick never pushes the rows down.
+    h += '</div>';
+    if (undo) h += '<div class="vn-trk-undo"><span>Marked “' + esc(String(undo.text).slice(0, 40)) + '” done</span><button type="button" data-act="undo">Undo</button></div>';
+    h += '<div class="vn-trk-foot">'
       + '<button type="button" class="vn-trk-add" data-act="add">+ Add</button>'
       + '<button type="button" class="vn-trk-all" data-act="all">Open Brainstorm</button></div>';
     return h;
@@ -134,17 +136,25 @@
       if (kind === 'step') call('dumpToggleChild', gid, id); else call('dumpToggle', id);
       undo = { kind, id, gid, text: it.t || '' };
       clearTimeout(undoT); undoT = setTimeout(() => { undo = null; last = ''; paint(); }, 8000);
-      last = ''; paint(); return;
+      // Build 802: the row ticks where it is and stays a moment before the
+      // list moves on, instead of jumping the instant it is pressed.
+      b.classList.add('on');
+      const row = b.closest('.vn-trk-row'); if (row) row.classList.add('vn-trk-done');
+      holdUntil = Date.now() + 1200;
+      clearTimeout(holdT); holdT = setTimeout(() => { holdUntil = 0; last = ''; paint(); }, 1250);
+      return;
     }
     if (a === 'undo' && undo) {
-      const u = undo; undo = null; clearTimeout(undoT);
+      const u = undo; undo = null; clearTimeout(undoT); holdUntil = 0; clearTimeout(holdT);
       const it = find(u.kind, u.id, u.gid);
       if (it && it.done) { if (u.kind === 'step') call('dumpToggleChild', u.gid, u.id); else call('dumpToggle', u.id); }
       last = ''; paint();
     }
   }
+  let holdUntil = 0, holdT = null;
   function paint(){
     if (!panel || panel.hidden) return;
+    if (holdUntil && Date.now() < holdUntil) return;
     const s = sig() + '|' + (undo ? undo.id : '');
     if (s === last) return;
     last = s;
