@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '810',
+    version: '811',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -170,6 +170,12 @@
       + '<div class="vn-sheet-title">' + esc(title) + '</div><div class="vn-sheet-act"></div></div><div class="vn-sheet-body"></div></div>';
     const b = $('.vn-sheet-body', w);
     if (typeof body === 'string') b.innerHTML = body; else if (body) b.appendChild(body);
+    // Build 811: the sheet's other actions sit behind one "…" beside its main button.
+    if (opts.more && opts.more.length) {
+      const m = document.createElement('button'); m.type = 'button'; m.className = 'vn-dots vn-sheet-more'; m.setAttribute('aria-label', 'More'); m.setAttribute('aria-haspopup', 'menu'); m.textContent = '…';
+      m.addEventListener('click', ev => { ev.stopPropagation(); openMenu(m, opts.more); });
+      $('.vn-sheet-act', w).appendChild(m);
+    }
     if (opts.action) {
       const a = document.createElement('button'); a.type = 'button'; a.className = 'vn-pri'; a.textContent = opts.action.label;
       a.addEventListener('click', () => { try { opts.action.run(); } catch(e){} });
@@ -420,9 +426,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'tracker', 'socphotos', 'receipts', 'enigma', 'sizes', 'runpage'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=810';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=811';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=810'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=811'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 

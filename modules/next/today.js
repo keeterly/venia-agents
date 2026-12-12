@@ -108,6 +108,11 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
 .vn-td-btn:hover{ background:#f2f2f2; }
 .vn-td-btn.danger{ color:#c8102e; }
 .vn-td-note{ font-size:13px; color:#6b6b6b; margin:14px 0 2px; }
+.vn-td-why{ border:none; background:none; padding:0 2px; font:inherit; color:#6b6b6b; cursor:pointer; }
+.vn-td-whyt{ font-size:14px; color:#6b6b6b; margin-top:-4px; }
+html.vn-on .tds .modal-head{ display:flex; align-items:center; gap:8px; }
+html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
+.vn-td-tdsmore{ flex:none; }
 .vn-td-tds{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 20px; border-top:1px solid var(--border,#e6e6e6); }
 .vn-td-tds > span{ font-size:13px; color:var(--muted,#6b6b6b); margin-right:2px; }
 .vn-td-form input{ width:100%; box-sizing:border-box; border:1px solid #d6d6d6; border-radius:10px; padding:12px; font:16px inherit; font-family:inherit; }
@@ -176,9 +181,16 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     if (r.run && r.hot) return 1000;
     return r.rawWhen ? 500 : 0;
   }
+  /* Build 811: a row says what it is in a few words; a long note (a buyer's
+     next move can run to a paragraph) is read in the row's sheet. */
+  function short(t, fallback){
+    t = String(t || '').trim();
+    if (t.length <= 48) return t || fallback || '';
+    return fallback || (t.slice(0, 46).replace(/\s+\S*$/, '') + '…');
+  }
   function row(i){
     const mod = modOfRow(i), detail = plain(i.detail || ''), raw = plain(i.meta || '');
-    const what = detail || (i.buyer ? 'Buyer follow-up' : '');
+    const what = short(detail, i.buyer ? 'Buyer follow-up' : '') || (i.buyer ? 'Buyer follow-up' : '');
     return { key: i.key, item: i, mod, hot: i.pri === 'high', title: plain(i.title || i.text),
       sub: LABEL(mod) + (what ? ' · ' + what : ''), detail, when: niceWhen(raw), rawWhen: raw };
   }
@@ -232,6 +244,21 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
       r.rawWhen = r.check && r.check.tone === 'bad' ? r.check.short : '';
       r.when = niceWhen(r.rawWhen);
     });
+    // Build 811: "N buyers to approach today" names only buyers who do not
+    // already have their own row above it, and goes when none are left.
+    const own = Object.create(null);
+    items.forEach(i => { const p = String(i.key || '').split('|'); if (p[0] === 'buyer' && p[1]) own[p[1]] = 1; });
+    for (let n = out.length - 1; n >= 0; n--) {
+      const r = out[n];
+      if (!r.item || r.item.key !== 'wholesale' || !Object.keys(own).length) continue;
+      let q = null; try { q = fn('slDeskQueue') ? window.slDeskQueue(5) : null; } catch(e){ q = null; }
+      if (!Array.isArray(q)) continue;
+      const rest = q.filter(x => x && !own[x.id]);
+      if (!rest.length) { out.splice(n, 1); continue; }
+      r.title = rest.length + ' more buyer' + (rest.length === 1 ? '' : 's') + ' to approach today';
+      r.detail = rest.slice(0, 3).map(x => x.name).join(', ') + (rest.length > 3 ? ' and ' + (rest.length - 3) + ' more' : '');
+      r.sub = LABEL(r.mod) + ' · ' + short(r.detail);
+    }
     const rows = out.filter(r => r.mod !== 'settings');
     return { rows, setup: out.filter(r => r.mod === 'settings'), needs: rows.filter(r => r.hot), later: rows.filter(r => !r.hot) };
   }
@@ -388,13 +415,21 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     if (modOn('sales')) {
       let stage = (b) => b.stage;
       try { if (fn('slBuyerStage')) stage = window.slBuyerStage; } catch(e){}
+      // Build 811: an account whose order is due the day its follow-up is
+      // planned gets one row (the order), not two.
+      const due = Object.create(null);
+      arr(S.slOrders).forEach(o => {
+        if (['delivered', 'cancelled', 'shipped'].indexOf(String(o.status || '')) >= 0) return;
+        const d = day10(o.deliveryDate || o.shipStart); if (d && o.account) due[String(o.account).trim().toLowerCase() + '|' + d] = 1;
+      });
       arr(S.slBuyers).forEach(b => {
         const d = day10(b.nextDate); if (!d || onList['buyer|' + b.id]) return;
+        if (due[String(b.name || '').trim().toLowerCase() + '|' + d]) return;
         let st = ''; try { st = stage(b); } catch(e){}
         if (st === 'inactive') return;
         if (day10(b.lastContact) >= d) return;   // already in touch for that date
         const act = plain(b.nextAction || '');
-        put({ date: d, title: 'Follow up ' + (b.name || 'a buyer'), sub: 'Sales · ' + (act && !/^follow up$/i.test(act) ? act : 'Buyer follow-up'),
+        put({ date: d, title: 'Follow up ' + (b.name || 'a buyer'), sub: 'Sales · ' + (act && !/^follow up$/i.test(act) ? short(act, 'Buyer follow-up') : 'Buyer follow-up'),
           mod: 'sales', open: later('todayOpenRecord(' + q('buyer|' + b.id) + ')') });
       });
       arr(S.slOrders).forEach(o => {
@@ -483,7 +518,7 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     let html = '<div class="vn-td-bar"><div class="vn-title">Today</div>'
       + '<button type="button" class="vn-pri" data-add="1">+ Add</button>'
       + '<button type="button" class="vn-dots" aria-label="More" aria-haspopup="menu">…</button></div>'
-      + '<div class="vn-td-sub">' + esc(date) + (season ? ' · ' + esc(season) : '') + '</div>'
+      + '<div class="vn-td-sub">' + esc(date) + '</div>'
       + '<div class="vn-td-head" role="status">' + head + '</div>'
       + list;
     // The rest of the list, one tap away, grouped by module.
@@ -512,7 +547,9 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     const sl = [leads && leads + ' active lead' + (leads === '1' ? '' : 's'), quotes && quotes + ' quote' + (quotes === '1' ? '' : 's') + ' out'].filter(Boolean).join(', ');
     if (sl) extra.sales = sl;
     if (rev) extra.money = rev + ' ' + String(txt('cpl-stat-orders-l') || '30-day revenue').toLowerCase();
-    html += '<section class="vn-td-mods" aria-label="Modules"><div class="vn-td-sec">Modules</div>' + modules(M, extra) + '</section>';
+    // Build 811: no Modules tiles here: the menu and the tab bar already list
+    // them, and Today's one job is what needs you.
+    void extra; void season;
     if (html !== lastHtml) { root.innerHTML = html; lastHtml = html; }
   }
   let queued = false;
@@ -576,11 +613,25 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
       VN.closeSheet();
       window.todaySheetOpen(i.key);
       const ov = document.getElementById('today-sheet'), modal = ov && $('.modal', ov);
-      if (modal && !$('.vn-td-tds', modal)) {
-        const bar = actsNode(rowActs(i), 'vn-td-tds');
-        const l = document.createElement('span'); l.textContent = 'Or'; bar.insertBefore(l, bar.firstChild);
+      if (modal && !modal.__vn) {
+        // Build 811: one main button. Cancel goes (✕ closes), Save says what
+        // it does, and Done, Snooze, Stop and "Open in …" sit behind "…".
+        modal.__vn = true;
         const foot = $('.modal-foot', modal);
-        if (foot) modal.insertBefore(bar, foot); else modal.appendChild(bar);
+        const save = foot && $('.tds-save', foot);
+        if (save) {
+          $$('.btn-ghost', foot).forEach(b => { if (/^Cancel$/i.test(b.textContent.trim())) b.remove(); });
+          if (i.buyer || /^buyer\|/.test(String(i.key || ''))) save.textContent = 'Log follow-up';
+        }
+        const goBtn = foot && $('.tds-go', foot);
+        const items = rowActs(i).map(x => ({ label: x.label, danger: x.danger, run: then(x.run) }));
+        if (goBtn) { const lbl = goBtn.textContent.replace(/\s*→\s*$/, ''); goBtn.remove(); items.push('-', { label: lbl, run: () => { try { window.todaySheetGo(); } catch(e){} } }); }
+        const head = $('.modal-head', modal), x = head && $('.modal-close', head);
+        if (head && items.length) {
+          const m = document.createElement('button'); m.type = 'button'; m.className = 'vn-dots vn-td-tdsmore'; m.setAttribute('aria-label', 'More'); m.textContent = '…';
+          m.addEventListener('click', ev => { ev.stopPropagation(); VN.menu(m, items); });
+          if (x) head.insertBefore(m, x); else head.appendChild(m);
+        }
       }
       return;
     }
@@ -589,33 +640,39 @@ html.vn-on .vn-td-hidcol{ display:none !important; }
     const full = i ? plain(i.text || '') : '';
     body.innerHTML = '<p class="vn-td-k">' + esc(LABEL(r.mod)) + (r.when ? ' · ' + esc(r.when) : '') + (r.hot ? ' · needs you' : '') + '</p>'
       + (i && i.detail ? '<p>' + esc(plain(i.detail)) + '</p>' : (full && full !== r.title ? '<p>' + esc(full) + '</p>' : ''));
-    body.appendChild(actsNode(rowActs(i)));
-    VN.sheet(r.title, body, go ? { action: { label: 'Open in ' + modName(r), run: then(() => { arm(i.key, r.title); run(go); }) } } : {});
+    // Build 811: one main button; the row's other actions behind "…" (or the
+    // buttons themselves when there is no main one to stand beside).
+    const acts = rowActs(i);
+    if (go) VN.sheet(r.title, body, { action: { label: 'Open in ' + modName(r), run: then(() => { arm(i.key, r.title); run(go); }) },
+      more: acts.map(x => ({ label: x.label, danger: x.danger, run: then(x.run) })) });
+    else { body.appendChild(actsNode(acts)); VN.sheet(r.title, body, {}); }
   }
   function openRun(r){
     const po = r.run, ch = r.check, body = document.createElement('div'); body.className = 'vn-td-sh';
     let h = '<p class="vn-td-k">' + esc(runKind(po).replace(/^./, c => c.toUpperCase())) + (po.vendor ? ' · ' + esc(po.vendor) : '') + (po.season ? ' · ' + esc(po.season) : '') + (r.hot ? ' · needs you' : '') + '</p>';
-    if (ch && ch.text) h += '<p' + (ch.tone === 'bad' ? ' style="color:#c8102e"' : '') + '>' + esc(ch.text) + '</p>';
+    // Build 811: the warning in one line; the full reason one tap away.
+    if (ch && ch.text) h += '<p class="vn-td-warn"' + (ch.tone === 'bad' ? ' style="color:#c8102e"' : '') + '>' + esc(niceWhen(ch.short) || ch.text)
+      + (ch.short && ch.short !== ch.text ? ' <button type="button" class="vn-td-why" aria-expanded="false" aria-label="Why">ⓘ</button>' : '') + '</p>'
+      + (ch.short && ch.short !== ch.text ? '<p class="vn-td-whyt" hidden>' + esc(ch.text) + '</p>' : '');
     if (r.miss && r.miss.length) h += '<p class="vn-td-k">Still missing</p><ul>' + r.miss.map(m => '<li>' + esc(m.charAt(0).toUpperCase() + m.slice(1)) + '</li>').join('') + '</ul>';
     if (r.nextItem) h += '<p class="vn-td-k">Coming up</p><ul><li>' + esc(plain(r.nextItem.text || r.nextItem.title)) + '</li></ul>';
     body.innerHTML = h;
-    const acts = [];
-    if (r.nextItem && r.nextItem.sheet && fn('todaySheetOpen')) acts.push({ label: 'Handle this step', run: () => window.todaySheetOpen(r.nextItem.key) });
-    if (r.plan && fn('ppGo')) acts.push({ label: 'Plan ' + r.plan + ' production', run: () => window.ppGo(r.plan) });
-    body.appendChild(actsNode(acts));
+    const why = $('.vn-td-why', body);
+    if (why) why.addEventListener('click', () => { const t = $('.vn-td-whyt', body); if (t) { t.hidden = !t.hidden; why.setAttribute('aria-expanded', String(!t.hidden)); } });
+    // Build 811: Open run is the one button; the rest sit behind "…".
+    const more = [];
+    if (r.nextItem && r.nextItem.sheet && fn('todaySheetOpen')) more.push({ label: 'Handle this step', run: then(() => window.todaySheetOpen(r.nextItem.key)) });
+    if (r.plan && fn('ppGo')) more.push({ label: 'Plan ' + r.plan + ' production', run: then(() => window.ppGo(r.plan)) });
     // Done / Snooze / Drop act on the classic row this run came from. A plan
-    // run's classic row is the season's summary, so they act on all of it.
+    // run's classic row is the season's summary, so their labels say so.
     const k = r.keys.miss || r.keys.next || r.keys.plan;
     const it = (window.__todayItems || []).find(x => x && x.key === k);
     if (it) {
-      if (!r.keys.miss && !r.keys.next) {
-        const note = document.createElement('div'); note.className = 'vn-td-note';
-        note.textContent = 'These act on the ' + r.plan + ' production reminder, which covers every run in that plan.';
-        body.appendChild(note);
-      }
-      body.appendChild(actsNode(rowActs(it)));
+      const all = !r.keys.miss && !r.keys.next && r.plan;
+      if (more.length) more.push('-');
+      rowActs(it).forEach(x => more.push({ label: x.label + (all && /^(Done|Snooze|Drop)$/.test(x.label) ? ' (all ' + r.plan + ' runs)' : ''), danger: x.danger, run: then(x.run) }));
     }
-    VN.sheet(runName(r.run), body, fn('rsOpen') ? { action: { label: 'Open run', run: then(() => window.rsOpen(po.id)) } } : {});
+    VN.sheet(runName(r.run), body, fn('rsOpen') ? { action: { label: 'Open run', run: then(() => window.rsOpen(po.id)) }, more } : (body.appendChild(actsNode(more.filter(x => x !== '-'))), {}));
   }
   function addSheet(){
     const f = document.createElement('form'); f.className = 'vn-td-form';
