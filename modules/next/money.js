@@ -377,6 +377,51 @@
     });
     try { tidyLedger(body); } catch(e){ console.warn('[VN money] ledger', e); }
     try { relabel(body, CASH_WORDS, CASH_RES); paintCalendar(body); } catch(e){ console.warn('[VN money] calendar', e); }
+    try { agreeTiles(body); } catch(e){ console.warn('[VN money] tiles', e); }
+  }
+  /* Build 857: the tiles said "Months of cash left: —, more comes in than
+     goes out" (the past 90 days on average) right above "Cash runs out the
+     week of Jan 23" (the bills and payments ahead). When the calendar has
+     cash running out, the tile says how long until then, and the monthly
+     figure says it's the past 90 days. Display only. */
+  function agreeTiles(body){
+    const d = body.__vnLo;
+    $$('.ag-stat', body).forEach(st => {
+      const l = $('.ag-stat-l', st), v = $('.ag-stat-v', st), sub = $('.ag-stat-s', st);
+      const lt = txt(l);
+      if (/^(Left over|Losing) per month$/.test(lt) && sub && !sub.children.length) {
+        const t = (sub.textContent || '').replace(/^90d avg, trading only/, 'past 90 days on average, before the bills ahead');
+        if (sub.textContent !== t) sub.textContent = t;
+      }
+      if (lt === 'Months of cash left' && d && d.neg && v && sub) {
+        const wk = Math.max(0, Math.round((new Date(String(d.neg).slice(0, 10) + 'T12:00:00') - Date.now()) / (7 * 864e5)));
+        const val = wk <= 1 ? 'Under 2 weeks' : wk < 13 ? 'About ' + wk + ' weeks' : 'About ' + Math.round(wk / 4.35) + ' months';
+        const s2 = 'until the week of ' + shortDate(d.neg) + ', with the bills ahead';
+        if (txt(v) !== val) v.textContent = val;
+        if (!v.classList.contains('vn-late')) v.classList.add('vn-late');
+        if (sub.textContent !== s2) sub.textContent = s2;
+      }
+    });
+  }
+  /* Build 857: dates the classic pages print as 2026-11-18 (or with a time)
+     read as Nov 18 (Nov 18, 12:45 PM), with the year only when it isn't this
+     year. Text nodes only; fields and menus keep their values. */
+  const ISO_RE = /\b(20\d\d)-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d))?\b/g;
+  function isoNice(m, y, mo, d, h, mi){
+    const dt = new Date(+y, +mo - 1, +d, h != null ? +h : 12, mi != null ? +mi : 0);
+    if (isNaN(dt)) return m;
+    const o = { month: 'short', day: 'numeric' }; if (+y !== new Date().getFullYear()) o.year = 'numeric';
+    let out = dt.toLocaleDateString('en-US', o);
+    if (h != null) out += ', ' + dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return out;
+  }
+  function niceDates(root){
+    if (!root) return;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => {
+      const p = n.parentNode; if (!p || /^(OPTION|SCRIPT|STYLE|TEXTAREA)$/.test(p.nodeName)) return NodeFilter.FILTER_REJECT;
+      return /20\d\d-\d\d-\d\d/.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP; } });
+    const todo = []; let n; while ((n = w.nextNode())) todo.push(n);
+    todo.forEach(n => { const v = n.nodeValue.replace(ISO_RE, isoNice); if (v !== n.nodeValue) n.nodeValue = v; });
   }
   /* ── Build 772: the ledger opens on what needs sorting ──────────────────
      With the classic filter at its default (All, no category, no search),
@@ -564,7 +609,8 @@
     'Surface money alerts in Today + morning push': 'Show money alerts in Today and the morning notification',
     'Write a weekly money brief (once a week, automatically)': 'Write a money summary once a week'
   };
-  const PLAN_RES = [[/^(\s*)The CFO builds a month-by-month plan from your live data — revenue by channel, COGS from real landed costs,/, '$1The assistant builds a month-by-month plan from your live numbers: sales by channel, cost of goods from real product costs,']];
+  const PLAN_RES = [[/^\s*Alerts join your Today brief and the 7 AM push, so you hear about money without going looking\. Set the lines that matter to you — nothing here is a default opinion about your business\.\s*$/, 'Alerts show in Today and in the 7 AM notification. Set the lines that matter to you.'],
+    [/^(\s*)The CFO builds a month-by-month plan from your live data — revenue by channel, COGS from real landed costs,/, '$1The assistant builds a month-by-month plan from your live numbers: sales by channel, cost of goods from real product costs,']];
   function paintPL(){
     const b = document.getElementById('cmd-money-body'); if (!b) return;
     relabel(b, PL_WORDS, PL_RES);
@@ -573,26 +619,91 @@
     if (!lede) { lede = document.createElement('div'); lede.className = 'vn-cmd-lede'; lede.innerHTML = 'What came in, what it cost and what is left, this year. <small>Also called P&amp;L.</small>'; }
     if (b.previousElementSibling !== lede) host.insertBefore(lede, b);
   }
-  function planTarget(k){
-    if (k === 'plan') return $$('#cmd-plan-body .ag-sec-title').find(h => /financial plan/i.test(txt(h)));
-    if (k === 'watch') return $$('#cmd-plan-body .ag-sec-title').find(h => /money (watch|alerts)/i.test(txt(h)));
-    if (k === 'goals') return document.getElementById('cmd-revenue');
-    if (k === 'budget') return document.getElementById('cmd-budget');
-    return null;
+  /* Build 857: Plan was four tools on one long page (a financial plan, the
+     alerts, goals and a budget) under a row of jump buttons. Now it opens on
+     a list of the four, each with where it stands; tap one and it shows
+     alone, with "‹ Plan" to go back (rule 1, one screen one job; rule 3,
+     list then one view). Which part is open is view state only. */
+  const PLAN = { v: null };
+  function planParts(){
+    // Tag the plan body's two parts (Financial plan, Money alerts) on every
+    // paint, since the classic page redraws itself after each change.
+    const b = document.getElementById('cmd-plan-body'); if (!b) return;
+    let part = 'plan';
+    Array.from(b.children).forEach(el => {
+      if (el.classList.contains('ag-sec-head') && /money (watch|alerts)/i.test(txt(el))) part = 'watch';
+      if (el.dataset.vnPart !== part) el.dataset.vnPart = part;
+    });
   }
-  function paintPlan(){
+  function planRows(){
+    const ST = window.STATE || {};
+    const job = ST.finPlanJob || null, fp = ST.finPlan || null;
+    let plan, late = false;
+    if (job && job.status === 'running') plan = 'Being built now';
+    else if (fp && fp.at) plan = 'Built ' + niceDate(String(fp.at).slice(0, 10)) + (fp.plan && fp.plan.horizon_months ? ', ' + fp.plan.horizon_months + ' months ahead' : '');
+    else if (job && job.status === 'error') { plan = 'The last try, ' + niceDate(String(job.at || '').slice(0, 10)) + ', didn’t finish'; late = true; }
+    else plan = 'Not built yet';
+    const cfg = safe(() => finWatchCfg(), null);
+    const watch = !cfg ? '' : cfg.on === false ? 'Off' : 'Alert under ' + money(cfg.cashFloor) + ' or ' + cfg.runwayMo + ' months of cash';
+    const goals = safe(() => revGetGoals(), []) || [];
+    let bud = 0; safe(() => { const d = JSON.parse(localStorage.getItem('venia_budget') || '{}') || {}; Object.values(d).forEach(r => { bud += parseFloat(r && r.budget) || 0; }); return 1; }, 0);
+    return [
+      { k: 'plan', t: 'Financial plan', s: plan, late },
+      { k: 'watch', t: 'Money alerts', s: watch },
+      { k: 'goals', t: 'Goals', s: goals.length ? goals.length + ' goal' + (goals.length === 1 ? '' : 's') : 'None yet' },
+      { k: 'budget', t: 'Budget', s: bud ? money(bud) + ' a month for marketing' : 'Not set yet' }
+    ];
+  }
+  function paintPlan(sc){
     const b = document.getElementById('cmd-plan-body'); if (!b) return;
     relabel(b, PLAN_WORDS, PLAN_RES);
+    planWords(b);
+    planParts();
     const host = b.parentElement; if (!host) return;
-    let j = $(':scope > .vn-cmd-jump', host);
-    if (!j) {
-      j = document.createElement('div'); j.className = 'vn-cmd-jump';
-      j.innerHTML = '<p>Plan ahead: a month-by-month plan, the alerts you get, your goals and a budget.</p><div class="vn-cmd-jump-b" role="group" aria-label="Jump to">'
-        + [['plan', 'Financial plan'], ['watch', 'Money alerts'], ['goals', 'Goals'], ['budget', 'Budget']].map(x => '<button type="button" data-j="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>';
-      j.addEventListener('click', ev => { const x = ev.target.closest('[data-j]'); if (!x) return; const t = planTarget(x.dataset.j); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    const old = $(':scope > .vn-cmd-jump', host); if (old) old.remove();
+    let box = $(':scope > .vn-cmd-plist', host);
+    if (!box) {
+      box = document.createElement('div'); box.className = 'vn-cmd-plist';
+      box.addEventListener('click', ev => {
+        const r = ev.target.closest('[data-p]'); if (!r) return;
+        PLAN.v = r.dataset.p === 'list' ? null : r.dataset.p;
+        VN.schedule();
+        try { (document.getElementById('cp-screen-cmd') || document.documentElement).scrollIntoView({ block: 'start' }); window.scrollTo(0, 0); } catch(e){}
+      });
     }
-    if (b.previousElementSibling !== j) host.insertBefore(j, b);
+    if (b.previousElementSibling !== box) host.insertBefore(box, b);
+    const v = PLAN.v || 'list';
+    if (sc && sc.dataset.vnPlan !== v) sc.dataset.vnPlan = v;
+    let html;
+    if (!PLAN.v) {
+      html = '<p class="vn-cmd-plede">Plan ahead, one part at a time.</p><div class="vn-list">' + planRows().map(r =>
+        '<button type="button" class="vn-row" data-p="' + r.k + '"><span class="vn-cmd-main">' + esc(r.t)
+        + '<small' + (r.late ? ' class="vn-late"' : '') + '>' + esc(r.s) + '</small></span><span class="vn-cmd-chev" aria-hidden="true">›</span></button>').join('') + '</div>';
+    } else {
+      html = '<button type="button" class="vn-cmd-pback" data-p="list">‹ Plan</button>';
+    }
+    if (box.__h !== html) { box.__h = html; box.innerHTML = html; }
   }
+  /* The plan's own words, plainly (the classic text, replaced in place). */
+  function planWords(b){
+    $$('div', b).forEach(d => {
+      if (d.__vnW || d.children.length > 1) return;
+      const t = txt(d);
+      if (/adversarial self-review/i.test(t)) { d.__vnW = 1; d.textContent = 'Enigma builds a month-by-month plan from your sales, product costs and bank spending, then checks its own sums before you see it. It runs on the server, so you can close the app while it works.'; }
+      else if (/^Four passes:/.test(t) || /Four passes: baseline analysis/.test(t)) { d.__vnW = 1; d.textContent = 'This takes a few minutes and runs on the server, so you can close the app. You’ll get a notification when it’s ready.'; }
+      else if (/^Last run failed — /.test(t)) {
+        d.__vnW = 1;
+        const job = (window.STATE || {}).finPlanJob || {};
+        const day = job.at ? niceDate(String(job.at).slice(0, 10)) : '';
+        d.textContent = 'The last try' + (day ? ', on ' + day + ',' : '') + ' didn’t finish. Build the plan to try again.';
+      }
+    });
+    $$('button', b).forEach(x => { if (/^Build the plan\s*→$/.test(txt(x))) { x.textContent = 'Build the plan'; x.classList.add('vn-cmd-pbuild'); } });
+    const g = document.getElementById('cmd-revenue');
+    if (g) relabel(g, GOAL_WORDS, null);
+  }
+  const GOAL_WORDS = { 'Set targets, track progress, get AI-recommended next moves.': 'What you’re aiming for, and how far along each goal is.',
+    '▶ AI Next Moves': 'Suggest next moves', 'Set / Update Goal': 'Add or change a goal', 'AI Revenue Strategy': 'Suggested next moves' };
 
   /* ── the one main action ──────────────────────────────────────────────── */
   /* Build 794: "Receipt" sits beside the main action on every Money page, so
@@ -646,7 +757,8 @@
     if (s === 'cmd-cfo') paintOverview();
     if (s === 'cmd-bank') paintCash();
     if (s === 'cmd-money') paintPL();
-    if (s === 'cmd-plan') paintPlan();
+    if (s === 'cmd-plan') paintPlan(sc); else if (PLAN.v) PLAN.v = null;
+    try { niceDates(sc); } catch(e){ console.warn('[VN money] dates', e); }
   }
 
   VN.module('cmd', {
