@@ -955,8 +955,37 @@
     ev.preventDefault(); socOpenPost(t.getAttribute('data-vn-plan'));
   });
   const dropAll = (list) => list.forEach(n => n.parentNode && n.parentNode.removeChild(n));
+  /* Build 822: the grid holds its pictures while it updates. Keeter, Dec 11
+     7:22 PM: "Why are these photos missing now" (Dec 12 and Dec 13 blank;
+     their photos were on file and reached the phone). Every classic redraw
+     (a Drive picture arriving, the photo list check, a post marked posted)
+     rebuilds the grid with new picture elements, and the phone shows each
+     one blank until it has loaded and decoded again. A tile whose picture
+     is the same as before now keeps the one already shown. A picture that
+     fails to load is asked for once more. Display only. */
+  const GRID_PICS = new Map();
+  function holdPics(g){
+    const now = new Map();
+    $$(':scope > .soc-tile img', g).forEach(im => {
+      const src = im.dataset.vnSrc || im.getAttribute('src') || '';
+      if (!src) return;
+      const old = GRID_PICS.get(src);
+      if (old && old !== im && !old.isConnected && old.complete && old.naturalWidth > 0) { im.replaceWith(old); im = old; }
+      if (!im.dataset.vnSrc) im.dataset.vnSrc = src;
+      if (!im.__vnRetry) {
+        im.__vnRetry = true;
+        im.addEventListener('error', () => {
+          if (im.__vnTried) return; im.__vnTried = true;
+          setTimeout(() => { if (im.isConnected) im.src = src + (src.indexOf('?') >= 0 ? '&' : '?') + 'vnr=1'; }, 1200);
+        });
+      }
+      now.set(src, im);
+    });
+    GRID_PICS.clear(); now.forEach((v, k) => GRID_PICS.set(k, v));
+  }
   function socGrid(sc){
     const g = $('#soc-grid', sc); if (!g) return;
+    holdPics(g);
     setCls(g, 'vn-mk-g', true);
     // planned: last out at top left. Once per classic render (a new grid
     // element comes with every render, so the flag goes with it).
