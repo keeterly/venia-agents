@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { store } from './store.js';
-import { inHost, tellHost } from './host.js';
+import { inHost, tellHost, vnLook } from './host.js';
 import { TEMPLATES, templateElements, legacyCardElements, boardCard } from './elements.js';
 import Board from './Board.jsx';
 import { NameBox } from './namebox.jsx';
@@ -89,6 +89,7 @@ async function ensureLegacyBoard(boards) {
 function Home({ fresh = false }) {
   const [boards, setBoards] = useState(null);
   const [trash, setTrash] = useState(false);
+  const [homeMenu, setHomeMenu] = useState(false);   // Build 830: the list's "…"
   const [q, setQ] = useState('');
   const [thumbs, setThumbs] = useState({});
   const [creating, setCreating] = useState(false);
@@ -232,21 +233,39 @@ function Home({ fresh = false }) {
     );
   }
 
+  // Build 830: the list's "…" (new design), as on every other screen: Trash
+  // lives here, not beside the search.
+  const homeDots = (cls) => vnLook && (
+    <div className={'pop-wrap ' + cls}>
+      <button className={'vn-dots' + (homeMenu ? ' on' : '')} onClick={() => setHomeMenu(m => !m)} aria-label="More" title="More" aria-expanded={homeMenu}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
+      </button>
+      {homeMenu && <>
+        <div className="vn-scrim" onClick={() => setHomeMenu(false)} />
+        <div className="vn-menu" role="menu" onClick={() => setHomeMenu(false)}>
+          <button onClick={() => setTrash(t => !t)}>{trash ? 'Back to boards' : 'Trash'}</button>
+        </div>
+      </>}
+    </div>
+  );
+
   return (
-    <div className="home">
+    <div className={'home' + (trash ? ' vn-in-trash' : '')}>
       <header className="home-head">
         <div className="home-brand">
           {!inHost && <a className="back-os" href="/">VENIA <span>OS</span></a>}
           {/* on a phone, the shared VENIA OS header: the name, its main action beside it (Build 670) */}
           <div className="home-title">
-            <h1>Boards</h1>
+            <h1>{vnLook && trash ? 'Trash' : 'Boards'}</h1>
             {!trash && store.canEdit && <button className="solid home-new" onClick={() => setCreating(true)}>New board</button>}
+            {homeDots('home-dots')}
           </div>
         </div>
         <div className="home-tools">
           <input className="search" placeholder="Search boards and what's on them" value={q} onChange={e => setQ(e.target.value)} />
           <button className={'ghost' + (trash ? ' on' : '')} onClick={() => setTrash(t => !t)}>{trash ? 'Back to boards' : 'Trash'}</button>
           {!trash && store.canEdit && <button className="solid tools-new" onClick={() => setCreating(true)}>New board</button>}
+          {homeDots('tools-dots')}
         </div>
       </header>
 
