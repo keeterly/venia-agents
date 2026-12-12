@@ -445,6 +445,61 @@
       [...head.childNodes].forEach(x => { if (x.nodeType === 3 && /From quote\s+\S+/.test(x.nodeValue)) x.nodeValue = x.nodeValue.replace(/From quote\s+(QT\S+|\[redacted\])/, 'From its quote'); });
     }
     isoDates(m);
+    trailPanel(m, o);
+  }
+  /* Build 833: an order shows the runs making its styles (each opens its run
+     page), the fabric those runs have on order, and what the buyer has paid.
+     Read-only, drawn from the same records the other modules use. */
+  const RUN_WORD = { draft: 'Draft, not placed', placed: 'Placed', confirmed: 'Confirmed', production: 'Being made', shipped: 'On its way', partial: 'Part received', received: 'Received' };
+  function runsFor(styleId){
+    return ((window.STATE && STATE.pos) || []).filter(p => p && p.kind === 'restock' && p.status !== 'cancelled'
+      && (p.styleId === styleId || (p.items || []).some(i => i && i.styleId === styleId)));
+  }
+  function fabricFor(run){
+    const pos = (window.STATE && STATE.pos) || [];
+    const ids = new Set(run.fabricPoIds || []);
+    return pos.filter(p => p && p.type === 'fabric' && p.status !== 'cancelled' && (ids.has(p.id) || p.runId === run.id));
+  }
+  function trailPanel(m, o){
+    const body = $('.modal-body', m); if (!body) return;
+    const seen = {}, rows = [];
+    (o.items || []).forEach(it => {
+      if (!it || !it.styleId || seen[it.styleId]) return; seen[it.styleId] = 1;
+      const nm = String(it.name || '').replace(/^\S+-\S+-\S+\s+/, '') || it.name || 'Style';
+      const runs = runsFor(it.styleId);
+      if (!runs.length) { rows.push('<button type="button" class="vn-row vn-tr-row" data-plan="1"><span class="vn-tr-sn"><b>' + esc(nm) + '</b><small class="vn-tr-warn">No run yet</small></span><i aria-hidden="true">›</i></button>'); return; }
+      runs.forEach(r => {
+        const fab = fabricFor(r); const notPlaced = fab.filter(f => f.status === 'draft').length;
+        const bits = [RUN_WORD[r.status] || 'Open'];
+        if (r.inStockBy) bits.push('in stock by ' + date(r.inStockBy)); else if (r.exFactory) bits.push('leaves the factory ' + date(r.exFactory));
+        const fl = fab.length ? 'Fabric: ' + fab.length + (fab.length === 1 ? ' order' : ' orders') + (notPlaced ? ', ' + notPlaced + ' not placed' : '') : '';
+        // A run whose product left the line can't open its page: say so.
+        const gone = !safe(() => rsStyle(r), null);
+        if (gone) bits.push('its product is no longer in the line');
+        rows.push('<button type="button" class="vn-row vn-tr-row"' + (gone ? ' disabled' : ' data-run="' + esc(r.id) + '"') + '><span class="vn-tr-sn"><b>' + esc(nm + (r.colour ? ' · ' + r.colour : '')) + '</b><small>' + esc(bits.join(' · ')) + '</small>'
+          + (fl ? '<small>' + esc(fl) + '</small>' : '') + '</span><i aria-hidden="true">›</i></button>');
+      });
+    });
+    const total = Number(o.total) || 0, paid = safe(() => slOrderPaidTotal(o), 0) || 0;
+    const payTxt = total ? 'Paid ' + money(paid, o.currency) + ' of ' + money(total, o.currency) + (paid >= total ? '' : ', ' + money(total - paid, o.currency) + ' to come') : '';
+    // More than three: the first three, then "Show all".
+    const more = rows.length > 3 ? '<button type="button" class="vn-row vn-tr-row vn-tr-more" data-more="1"><span class="vn-tr-sn"><b>Show all ' + rows.length + '</b></span></button>' : '';
+    const html = '<div class="vn-tr-h">Making it</div><div class="vn-list">' + rows.map((r, i) => i >= 3 ? r.replace('class="vn-row vn-tr-row"', 'class="vn-row vn-tr-row vn-tr-x"') : r).join('') + more + '</div>'
+      + (payTxt ? '<div class="vn-tr-h">Paid</div><div class="vn-tr-pay">' + esc(payTxt) + '</div>' : '');
+    let p = $(':scope > .vn-tr', body);
+    if (!p) {
+      p = document.createElement('div'); p.className = 'vn-tr';
+      p.addEventListener('click', ev => {
+        const b = ev.target.closest('.vn-tr-row'); if (!b) return;
+        if (b.dataset.more) { p.classList.add('vn-tr-all'); return; }
+        // The run page lives in Product's screen: go there, then open it.
+        if (b.dataset.run && has('rsOpen')) { const id = b.dataset.run; try { closeModal('sl-ord-modal'); } catch(e){} if (has('cpGoto')) cpGoto('plm'); setTimeout(() => window.rsOpen(id), 250); return; }
+        if (b.dataset.plan && has('cpGoto')) { try { closeModal('sl-ord-modal'); } catch(e){} cpGoto('plm'); setTimeout(() => { try { goTo('production'); } catch(e){} }, 300); }
+      });
+      const nx = $(':scope > .vn-sl-next', body);
+      if (nx) nx.insertAdjacentElement('afterend', p); else body.insertBefore(p, body.firstChild);
+    }
+    if (p.__html !== html) { p.__html = html; p.innerHTML = rows.length || payTxt ? html : ''; }
   }
 
   /* ── Build 832: the New quote form ─────────────────────────────────────

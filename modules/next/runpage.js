@@ -35,7 +35,7 @@
     if (!on()) return;
     const m = document.getElementById('rs-modal'); if (!m || m.__vnRp === m.innerHTML.length) return;
     const d = rsd(); if (!d) return;
-    head(m, d); late(m); todo(m, d); steps(m); saveState(m, d);
+    head(m, d); late(m); todo(m, d); orders(m, d); steps(m); saveState(m, d);
     m.__vnRp = m.innerHTML.length;
   }
 
@@ -92,6 +92,29 @@
       i.addEventListener('click', () => why.classList.toggle('open'));
       why.parentElement.insertBefore(i, why);
     }
+  }
+
+  /* Build 833: the buyers' orders this run is making (its style on an open
+     order); each opens the order. Read-only. */
+  function orders(m, d){
+    const sid = d.styleId || ((d.items || [])[0] || {}).styleId; if (!sid) return;
+    const ords = ((window.STATE && STATE.slOrders) || []).filter(o => o && ['cancelled', 'delivered'].indexOf(o.status) < 0 && (o.items || []).some(i => i && i.styleId === sid));
+    let box = $('.vn-rp-ords', m);
+    if (!ords.length) { if (box) box.remove(); return; }
+    const dt = (v) => { try { return window.veniaDate ? window.veniaDate(v) : String(v || '').slice(0, 10); } catch(e){ return String(v || '').slice(0, 10); } };
+    const rows = ords.map(o => {
+      const n = (o.items || []).filter(i => i && i.styleId === sid).reduce((a, i) => a + (Number(i.qty) || 0), 0);
+      const due = o.deliveryDate || o.shipStart || '';
+      return '<button type="button" class="vn-row vn-rp-ord" data-ord="' + esc(o.id) + '"><span><b>' + esc(o.account || 'Order') + '</b><small>' + esc(n + (n === 1 ? ' piece' : ' pieces') + (due ? ' · due ' + dt(due) : '')) + '</small></span><i aria-hidden="true">›</i></button>';
+    }).join('');
+    const html = '<div class="vn-rp-oh">For ' + (ords.length === 1 ? '1 order' : ords.length + ' orders') + '</div><div class="vn-list">' + rows + '</div>';
+    if (!box) {
+      box = document.createElement('div'); box.className = 'vn-rp-ords';
+      box.addEventListener('click', ev => { const b = ev.target.closest('.vn-rp-ord'); if (b && fn('slOpenOrderDetail')) window.slOpenOrderDetail(b.dataset.ord); });
+      const after = $('#rs-missing', m) || $('.rs-page-head', m);
+      if (after) after.insertAdjacentElement('afterend', box); else return;
+    }
+    if (box.__html !== html) { box.__html = html; box.innerHTML = html; }
   }
 
   /* what's left: one checklist, a button on every item */
