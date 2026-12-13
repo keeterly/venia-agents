@@ -539,7 +539,8 @@
           + (live ? '' : '<button type="button" class="vn-sp-x" data-sp="rm" aria-label="Remove photo ' + (k + 1) + '">×</button>')
           + '</div>').join('')
       + (up ? Array.from({ length: Math.min(up, 6) }).map(() => '<div class="vn-sp-t vn-sp-wait"><span class="vn-sp-spin"></span></div>').join('') : '')
-      + (live ? '' : '<button type="button" class="vn-sp-add" data-sp="up" aria-label="Upload photos"><span>+</span><small>Upload</small></button>')
+      // Build 883: with no photos yet the two buttons below say it; the + tile only adds more.
+      + (live || !ids.length ? '' : '<button type="button" class="vn-sp-add" data-sp="up" aria-label="Upload photos"><span>+</span><small>Upload</small></button>')
       + '</div>'
       + (live ? '' : '<div class="vn-sp-acts"><button type="button" class="vn-sp-btn" data-sp="up">Upload from device</button>'
           + '<button type="button" class="vn-sp-btn" data-sp="lib">Choose from Photos</button></div>'
