@@ -150,6 +150,7 @@
     fonts: 'Your design system, decks, posts and print',
     system: 'One look for every module, deck and page; Copy as CSS for the web',
     logo: 'For anyone making a deck, a post or something printed',
+    style: 'New line sheets, the press kit, decks and posts. Line sheets you already froze keep their look',
     look: 'Enigma reads this before every draft, in every module',
     voice: 'Every caption, pitch, email and product description',
     desc: 'Your press kit, and the paragraph editors paste'
@@ -170,12 +171,12 @@
       ...(setupDue() ? [{ k: 'setup', done: false, setup: true, text: 'Set up your brand', sub: 'A few questions about what you make and who it is for, then the modules that fit.', label: 'Start', go: () => VN.aboutBusiness() }] : []),
       { k: 'oneliner', done: !!val(p.oneliner), text: 'Add a one-line description', sub: 'The sentence that says what you make or do.', label: 'Add it', go: () => sheetWho('oneliner') },
       { k: 'customer', done: !!val(p.customer), text: 'Say who it is for', sub: 'The person you make it for, in a line.', label: 'Add it', go: () => sheetWho('customer') },
-      { k: 'colours', done: !!val(p.palette), text: 'Add your colours', sub: 'By name and code, so decks and posts match.', label: 'Add colours', go: sheetColours },
+      { k: 'colours', done: !!val(p.palette), text: 'Add your colours', sub: 'By name and code, so decks and posts match.', label: 'Add colours', go: () => sheetYourLook('colours') },
       { k: 'voice', done: !!val(p.voice) || !!td, text: 'Describe your voice in three words', sub: 'So every draft, and every new writer, sounds like you.', label: 'Add them', go: sheetVoice },
       { k: 'words', done: (n('approved') > 0 && n('avoid') > 0) || !!td, text: 'Add words to use and avoid', sub: 'Every draft is checked against them.', label: 'Add words', go: () => toRow('words') },
       { k: 'desc', done: !!(db && val(db.text)), text: 'Write your brand description', sub: 'The paragraph editors paste. The press kit uses it.', label: 'Write it', go: sheetDesc },
-      { k: 'fonts', done: !!(fb && val(fb.text)) || files('font').length > 0 || !!val(p.fontHead), text: 'Choose your fonts', sub: 'Pick a pairing to start, or add your own font files.', label: 'Choose fonts', go: sheetFonts },
-      { k: 'logo', done: !!(lb && val(lb.text)) || files('logo').length > 0, text: 'Add your logo', sub: 'The files, so anyone can download the right one.', label: 'Add it', go: sheetLogo }
+      { k: 'fonts', done: !!(fb && val(fb.text)) || files('font').length > 0 || !!val(p.fontHead), text: 'Choose your fonts', sub: 'Pick a pairing to start, or add your own font files.', label: 'Choose fonts', go: () => sheetYourLook('fonts') },
+      { k: 'logo', done: !!(lb && val(lb.text)) || files('logo').length > 0, text: 'Add your logo', sub: 'The files, so anyone can download the right one.', label: 'Add it', go: () => sheetYourLook('logo') }
     ];
   }
 
@@ -223,32 +224,6 @@
   function swatchHTML(cs){
     return cs.length ? '<span class="vn-br-sws">' + cs.map(c => '<span class="vn-br-sw"><span class="vn-br-chip' + (c.fill ? '' : ' blank') + '"' + (c.fill ? ' style="background:' + esc(c.fill) + '"' : '') + '></span>'
       + '<span class="vn-br-swt">' + esc(clip(c.name, 18)) + (c.code && c.code.toLowerCase() !== c.name.toLowerCase() ? '<small>' + esc(c.code) + '</small>' : '') + '</span></span>').join('') + '</span>' : '';
-  }
-  function sheetColours(){
-    const body = sheet('Colours',
-      fld('vbr-palette', 'One colour per line, by name and code', palLines(prefs().palette), { rows: 6, ph: 'Stone #D8D2C4\nInk #141414' })
-      + '<div class="vn-br-prev"></div>' + usedLine('colours'),
-      (b) => savePrefs({ palette: palJoin(v(b, 'vbr-palette')) }));
-    const ta = body.querySelector('#vbr-palette'), pv = body.querySelector('.vn-br-prev');
-    // Build 888: each colour with its own Copy (the code, or the name when there's no code).
-    const paint = () => {
-      const cs = colours(palJoin(ta.value));
-      pv.innerHTML = cs.length ? '<div class="vn-list vn-br-cols">' + cs.map((c, i) => '<div class="vn-row vn-br-col"><span class="vn-br-chip' + (c.fill ? '' : ' blank') + '"' + (c.fill ? ' style="background:' + esc(c.fill) + '"' : '') + '></span>'
-        + '<span class="vn-br-km"><span class="vn-br-kt">' + esc(c.name) + '</span>' + (c.code ? '<small>' + esc(c.code) + '</small>' : '') + '</span>'
-        + '<button type="button" class="vn-br-pill" data-i="' + i + '">Copy</button></div>').join('') + '</div>' : '';
-      pv.__cs = cs;
-    };
-    pv.addEventListener('click', ev => {
-      const b = ev.target.closest('[data-i]'); if (!b || !pv.__cs) return;
-      const c = pv.__cs[+b.dataset.i]; if (!c) return;
-      try { navigator.clipboard.writeText(c.code || c.name).then(() => toast('Copied ' + (c.code || c.name))); } catch(e){}
-    });
-    ta.addEventListener('input', paint); paint();
-  }
-  function blurbSheet(title, re, newTitle, label, ph, usedKey, rows){
-    const b = blurb(re);
-    sheet(title, fld('vbr-blurb', label, b ? b.text : '', { rows: rows || 4, ph: ph }) + usedLine(usedKey),
-      (body) => saveBlurb(b, newTitle, v(body, 'vbr-blurb')));
   }
   /* ── Build 888: logo and font FILES ───────────────────────────────────
      Kept in a private storage bucket (venia-brand), read back through
@@ -325,13 +300,6 @@
       again(); VN.schedule();
     };
   }
-  function kitSheet(title, kind, re, newTitle, label, ph, usedKey, rows){
-    const b = blurb(re);
-    const body = sheet(title, '<div class="vn-br-f"><span>Files</span><div class="vn-br-fbox"></div></div>'
-      + fld('vbr-blurb', label, b ? b.text : '', { rows: rows || 3, ph: ph }) + usedLine(usedKey),
-      (bd) => saveBlurb(b, newTitle, v(bd, 'vbr-blurb')));
-    fileList(kind, body.querySelector('.vn-br-fbox'));
-  }
   /* ── Build 891: choose fonts, and a design system to start from ────────
      Keeter, Dec 12: "allow users to select a font from a series of choices.
      It should be easy to approach and build out design systems from it".
@@ -387,62 +355,306 @@
       + '<div class="vn-br-pv-b" style="font-family:' + esc(stack(body)) + '">' + esc(clip(line, 140)) + '</div>'
       + (c.accent ? '<span class="vn-br-pv-a" style="background:' + esc(c.accent) + '"></span>' : '') + '</div>';
   }
-  function sheetFonts(){
-    const p = prefs(), b = blurb(FONT);
-    let head = val(p.fontHead), body = val(p.fontBody);
+  /* ── Build 892: ONE "YOUR LOOK" SCREEN ────────────────────────────────
+     Keeter, Dec 12: Brand should be "more intuitive and streamlined than
+     Figma Canva Claude Design". Colours, fonts, sizes and logo were four
+     sheets with Save buttons; now they are one screen with the brand drawn
+     big at the top, and every tap shows there at once. Changes keep
+     themselves (a moment after the last tap, and on close), and closing
+     offers one Undo that puts everything back as it was when the screen
+     opened. Stores are the same as before: the palette notes string
+     ("Name #code, …", which the Identity form also edits), and the brPrefs
+     text fields fontHead, fontBody, typeScale, colText, colBg, colAccent.
+     Build 893 adds starter looks, colours from a picture, a contrast check
+     and Suggest a look; Build 894 the brand on real things. */
+  const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+  const full = (h) => { h = val(h); if (!HEX.test(h)) return ''; if (h.length === 4) h = '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3]; return h.toUpperCase(); };
+  let cvs = null;
+  const ctx2d = () => safe(() => { cvs = cvs || document.createElement('canvas'); return cvs.getContext ? cvs.getContext('2d') : null; }, null);
+  function toHex(c){
+    if (!c) return ''; const f = full(c.code || c.fill || ''); if (f) return f;
+    const n = val(c.fill || c.name); if (!/^[a-z]{3,20}$/i.test(n) || !(window.CSS && CSS.supports && CSS.supports('color', n))) return '';
+    const x = ctx2d(); if (!x) return '';
+    try { x.fillStyle = '#000000'; x.fillStyle = n.toLowerCase(); return full(String(x.fillStyle)); } catch(e){ return ''; }
+  }
+  function palList(text){
+    return val(text).split(/[,;\n·|/]+|\s+and\s+/i).map(s => s.trim()).filter(Boolean).map(part => {
+      const hx = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3})\b/i.exec(part);
+      return { name: part.replace(hx ? hx[0] : '', '').replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim(), code: hx ? hx[0].toUpperCase() : '' };
+    });
+  }
+  const palString = (list) => list.map(c => [val(c.name), val(c.code)].filter(Boolean).join(' ')).filter(Boolean).join(', ');
+  /* Contrast as WCAG measures it: 4.5 to 1 is the usual floor for text. */
+  function lum(h){ h = full(h); if (!h) return null; return [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16) / 255).map(c => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0); }
+  function ratio(a, b){ const x = lum(a), y = lum(b); if (x == null || y == null) return null; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+  const onColour = (bgc) => (ratio('#FFFFFF', bgc) || 0) >= (ratio('#111111', bgc) || 0) ? '#FFFFFF' : '#111111';
+  const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1).replace(/\.0$/, '');
+  const LOOK_KEYS = ['palette', 'fontHead', 'fontBody', 'typeScale', 'colText', 'colBg', 'colAccent'];
+  const snapLook = () => { const p = prefs(), o = {}; LOOK_KEYS.forEach(k => { o[k] = val(p[k]); }); return o; };
+
+  /* The logo, drawn small. A signed link lasts ten minutes; one is kept for nine. */
+  const IMG = /^image\/(png|jpeg|svg\+xml|webp|gif)$/;
+  const logoFile = () => files('logo').find(f => IMG.test(f.type || '')) || null;
+  const urlCache = {};
+  async function logoUrl(){
+    const f = logoFile(); if (!f) return '';
+    const c = urlCache[f.path]; if (c && c.until > Date.now()) return c.url;
+    const cl = sbc(); if (!cl) return '';
+    try {
+      const r = await cl.storage.from(BUCKET).createSignedUrl(f.path, 600);
+      const url = r && r.data && r.data.signedUrl; if (!url) return '';
+      urlCache[f.path] = { url, until: Date.now() + 540000 };
+      return url;
+    } catch(e){ return ''; }
+  }
+  const cachedLogo = () => { const f = logoFile(); const c = f && urlCache[f.path]; return c && c.until > Date.now() ? c.url : ''; };
+
+  /* Everything a preview needs, with white paper and near-black ink when a
+     role is not chosen yet. */
+  function lookOf(L){
+    const p = prefs(), bgc = full(L.bg) || '#FFFFFF', txc = full(L.text) || '#111111', acc = full(L.accent) || txc;
+    return { head: L.head, body: L.body || L.head, bg: bgc, text: txc, accent: acc, btn: onColour(acc), size: SCALES[L.scale] ? L.scale : 'standard',
+      name: bizName() || 'Your brand', line: val(p.oneliner) || 'One sentence that says what you make or do.',
+      codes: L.pal.map(c => full(c.code) || toHex(c)).filter(Boolean), logo: cachedLogo() };
+  }
+  const ff = (f) => esc(stack(f));
+  const logoTag = (E, h) => E.logo ? '<img class="vn-br-lk-logo" src="' + esc(E.logo) + '" alt="" style="max-height:' + h + 'px">' : '';
+  function bigPreview(E){
+    const r = SCALES[E.size][1], hs = Math.min(Math.round(16 * Math.pow(r, 4)), 44);
+    return '<div class="vn-br-lk-big" style="background:' + E.bg + ';color:' + E.text + '">'
+      + logoTag(E, 40)
+      + '<div class="vn-br-lk-n" style="font-family:' + ff(E.head) + ';font-size:' + hs + 'px">' + esc(E.name) + '</div>'
+      + '<div class="vn-br-lk-l" style="font-family:' + ff(E.body) + '">' + esc(clip(E.line, 140)) + '</div>'
+      + '<span class="vn-br-lk-btn" style="background:' + E.accent + ';color:' + E.btn + ';font-family:' + ff(E.body) + '">Learn more</span>'
+      + (E.codes.length ? '<span class="vn-br-lk-strip">' + E.codes.map(c => '<i style="background:' + c + '"></i>').join('') + '</span>' : '')
+      + '</div>';
+  }
+  function contrastHTML(L){
+    const E = lookOf(L), out = [];
+    const t = ratio(E.text, E.bg), a = ratio(E.accent, E.bg);
+    // Said once a text or background colour is chosen, not about the defaults.
+    if (t != null && (full(L.text) || full(L.bg))) out.push(t < 4.5
+      ? '<p class="vn-br-ct warn">Text is hard to read on this background (' + r1(t) + ' to 1). Most readers need 4.5 to 1 or more, so try a darker text or a lighter background.</p>'
+      : '<p class="vn-br-ct">Text reads well on this background (' + r1(t) + ' to 1).</p>');
+    if (full(L.accent) && a != null && a < 3) out.push('<p class="vn-br-ct warn">Your accent is faint on the background (' + r1(a) + ' to 1), so buttons and links may be hard to see.</p>');
+    return out.join('');
+  }
+
+  /* ── Build 894: the brand on real things ────────────────────────────── */
+  const ON = [['post', 'Post'], ['button', 'Buttons'], ['email', 'Email'], ['sheet', 'Line sheet'], ['card', 'Card']];
+  function onThing(k, E){
+    const H = 'font-family:' + ff(E.head), B = 'font-family:' + ff(E.body);
+    const mark = E.logo ? logoTag(E, 22) : '<b style="' + H + '">' + esc(clip(E.name, 28)) + '</b>';
+    if (k === 'post') return '<div class="vn-br-on-post" style="background:' + E.bg + ';color:' + E.text + '"><div class="vn-br-on-top">' + mark + '</div>'
+      + '<div class="vn-br-on-big" style="' + H + '">' + esc(clip(E.line, 70)) + '</div><span class="vn-br-on-bar" style="background:' + E.accent + '"></span></div>';
+    if (k === 'button') return '<div class="vn-br-on-btns" style="background:' + E.bg + ';color:' + E.text + ';' + B + '">'
+      + '<span class="vn-br-lk-btn" style="background:' + E.accent + ';color:' + E.btn + '">Shop the collection</span>'
+      + '<span class="vn-br-lk-btn ghost" style="box-shadow:inset 0 0 0 1.5px ' + E.text + ';color:' + E.text + '">Learn more</span>'
+      + '<span class="vn-br-on-link" style="color:' + E.accent + '">Read the story</span></div>';
+    if (k === 'email') return '<div class="vn-br-on-mail" style="' + B + '"><div class="vn-br-on-mh" style="background:' + E.bg + ';color:' + E.text + '">' + mark + '</div>'
+      + '<div class="vn-br-on-mb"><div style="' + H + ';font-size:20px;line-height:1.2">A note from ' + esc(clip(E.name, 40)) + '</div>'
+      + '<p>' + esc(clip(E.line, 120)) + '</p><span class="vn-br-lk-btn" style="background:' + E.accent + ';color:' + E.btn + '">See what is new</span></div></div>';
+    if (k === 'sheet') return '<div class="vn-br-on-ls" style="color:' + E.text + ';' + B + '"><div class="vn-br-on-lh" style="' + H + ';border-color:' + E.accent + '">' + esc(clip(E.name, 40)) + '<small>Line sheet</small></div>'
+      + '<div class="vn-br-on-lr"><span>Style one</span><span>—</span><span>—</span></div><div class="vn-br-on-lr"><span>Style two</span><span>—</span><span>—</span></div>'
+      + '<div class="vn-br-on-lf" style="border-color:' + E.accent + '">New line sheets print in this look</div></div>';
+    return '<div class="vn-br-on-card" style="background:' + E.bg + ';color:' + E.text + '">' + mark
+      + '<div class="vn-br-on-cn" style="' + B + '"><span style="' + H + ';font-size:15px">Your name</span><small>Your role</small></div><span class="vn-br-on-bar" style="background:' + E.accent + '"></span></div>';
+  }
+
+  /* ── Build 893: looks to start from, and colours from a picture ─────── */
+  const LOOKS = [
+    ['Quiet', [['Bone', '#EDE8DF'], ['Ink', '#1C1C1C'], ['Stone', '#6F6A62']], 'Manrope', 'Manrope', 'standard'],
+    ['Classic', [['Ivory', '#FAF7F0'], ['Navy', '#1F2A44'], ['Oxblood', '#6E1F2A']], 'Cormorant Garamond', 'Inter', 'standard'],
+    ['Editorial', [['Paper', '#FFFFFF'], ['Black', '#111111'], ['Red', '#C8102E']], 'Playfair Display', 'Source Serif 4', 'bold'],
+    ['Natural', [['Oat', '#F1EADB'], ['Bark', '#3B2F25'], ['Olive', '#5E6B2F']], 'Fraunces', 'DM Sans', 'standard'],
+    ['Bright', [['White', '#FFFFFF'], ['Charcoal', '#222222'], ['Cobalt', '#2952E3']], 'Space Grotesk', 'Inter', 'bold'],
+    ['Studio', [['Concrete', '#E6E6E3'], ['Graphite', '#2B2B2B'], ['Signal', '#D2461F']], 'IBM Plex Sans', 'IBM Plex Mono', 'compact']
+  ];
+  const NAMED = [['Black', 20, 20, 20], ['White', 250, 250, 250], ['Grey', 128, 128, 128], ['Light grey', 205, 205, 205], ['Charcoal', 60, 60, 60], ['Red', 200, 30, 40], ['Orange', 230, 120, 30],
+    ['Yellow', 235, 200, 40], ['Green', 50, 140, 70], ['Olive', 110, 120, 50], ['Teal', 30, 130, 130], ['Blue', 40, 90, 210], ['Navy', 25, 35, 75], ['Purple', 110, 60, 150],
+    ['Pink', 230, 130, 170], ['Brown', 110, 70, 40], ['Tan', 200, 170, 130], ['Cream', 240, 232, 210], ['Burgundy', 110, 25, 40]];
+  const hexOf = (r, g, b) => '#' + [r, g, b].map(n => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')).join('').toUpperCase();
+  const rgbOf = (h) => { h = full(h); return h ? [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)) : null; };
+  const dist = (a, b) => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
+  const nameOf = (rgb) => NAMED.reduce((m, n) => { const d = dist(rgb, n.slice(1)); return d < m[1] ? [n[0], d] : m; }, ['Colour', 1e9])[0];
+  /* The few colours a picture is mostly made of: pixels grouped into
+     buckets, the biggest buckets kept, near-duplicates and see-through
+     pixels left out. Done on this device; the picture goes nowhere. */
+  function coloursIn(data){
+    const b = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      const k = (data[i] >> 4) + ',' + (data[i + 1] >> 4) + ',' + (data[i + 2] >> 4);
+      const e = b.get(k) || [0, 0, 0, 0]; e[0] += data[i]; e[1] += data[i + 1]; e[2] += data[i + 2]; e[3]++; b.set(k, e);
+    }
+    const out = [];
+    [...b.values()].sort((x, y) => y[3] - x[3]).forEach(e => {
+      if (out.length >= 5) return;
+      const c = [e[0] / e[3], e[1] / e[3], e[2] / e[3]];
+      if (out.every(o => dist(o, c) > 48)) out.push(c);
+    });
+    return out.map(c => ({ name: nameOf(c), code: hexOf(c[0], c[1], c[2]) }));
+  }
+  function readPicture(src, cross){
+    return new Promise((res, rej) => {
+      const im = new Image(); if (cross) im.crossOrigin = 'anonymous';
+      im.onload = () => {
+        try {
+          const n = 64, x = ctx2d(); if (!x) throw new Error('no canvas');
+          cvs.width = n; cvs.height = n; x.clearRect(0, 0, n, n);
+          const s = Math.min(n / (im.naturalWidth || n), n / (im.naturalHeight || n));
+          x.drawImage(im, 0, 0, Math.max(1, (im.naturalWidth || n) * s), Math.max(1, (im.naturalHeight || n) * s));
+          res(coloursIn(x.getImageData(0, 0, n, n).data));
+        } catch(e){ rej(e); }
+      };
+      im.onerror = () => rej(new Error('picture'));
+      im.src = src;
+    });
+  }
+
+  function sheetYourLook(focus){
+    const p = prefs(), S0 = snapLook(), fb = blurb(FONT), lb = blurb(LOGO);
+    const L = { pal: palList(p.palette), palDirty: false, text: full(p.colText), bg: full(p.colBg), accent: full(p.colAccent),
+      head: val(p.fontHead), body: val(p.fontBody), scale: SCALES[p.typeScale] ? p.typeScale : 'standard', on: 'post' };
     loadFonts(FONTS.map(f => f[0]));
-    const bd = sheet('Fonts',
-      '<div class="vn-br-f"><span>Start from a pairing</span><div class="vn-br-pairs">' + PAIRS.map((x, i) => '<button type="button" class="vn-br-pill" data-pair="' + i + '">' + esc(x[0]) + '</button>').join('') + '</div></div>'
-      + '<div class="vn-br-prevslot"></div>'
-      + '<div class="vn-br-f"><span>Headings</span>' + fontPicker('vbr-fh', head) + '</div>'
-      + '<div class="vn-br-f"><span>Body text</span>' + fontPicker('vbr-fb', body) + '</div>'
-      + '<div class="vn-br-f"><span>Your own font files</span><div class="vn-br-fbox"></div></div>'
-      + fld('vbr-blurb', 'Notes, like where each font is used', b ? b.text : '', { rows: 2, ph: 'Headings in caps, body at 16px' }) + usedLine('fonts'),
-      (x) => { const a = savePrefs({ fontHead: head, fontBody: body }); const c = saveBlurb(b, 'Fonts', v(x, 'vbr-blurb')); return a || c; });
-    const slot = bd.querySelector('.vn-br-prevslot');
-    const paint = () => {
-      slot.innerHTML = previewHTML(head, body, system());
-      [['#vbr-fh', head], ['#vbr-fb', body]].forEach(([sel, cur]) => bd.querySelectorAll(sel + ' .vn-br-fopt').forEach(o => { const on = o.dataset.f === cur; o.classList.toggle('on', on); o.setAttribute('aria-selected', String(on)); }));
+    let timer = 0;
+    const commit = () => {
+      clearTimeout(timer); timer = 0;
+      const o = { fontHead: L.head, fontBody: L.body, typeScale: L.scale, colText: L.text, colBg: L.bg, colAccent: L.accent };
+      if (L.palDirty) o.palette = palString(L.pal);
+      if (savePrefs(o)) VN.schedule();
     };
-    bd.addEventListener('click', ev => {
-      const pr = ev.target.closest('[data-pair]'), op = ev.target.closest('.vn-br-fopt');
-      if (pr) { const x = PAIRS[+pr.dataset.pair]; head = x[1]; body = x[2]; paint(); }
-      else if (op) { if (op.parentElement.id === 'vbr-fh') head = op.dataset.f; else body = op.dataset.f; paint(); }
+    const later = () => { clearTimeout(timer); timer = setTimeout(commit, 500); };
+    const sec = (k, title, html, sub) => '<section class="vn-br-lk-sec" data-sec="' + k + '"><div class="vn-br-lk-h">' + esc(title) + '</div>' + (sub ? '<small class="vn-br-lk-sub">' + esc(sub) + '</small>' : '') + html + '</section>';
+    const bd = VN.sheet('Your look', '<div class="vn-br-form vn-br-look">'
+      + '<div class="vn-br-lk-pv"></div><div class="vn-br-lk-ct"></div>'
+      + '<div class="vn-br-lk-on"><div class="vn-br-pairs vn-br-on-tabs">' + ON.map(x => '<button type="button" class="vn-br-pill" data-on="' + x[0] + '">' + esc(x[1]) + '</button>').join('') + '</div><div class="vn-br-on-box"></div></div>'
+      + sec('start', 'Start from a look', '<div class="vn-br-pairs">' + LOOKS.map((x, i) => '<button type="button" class="vn-br-pill vn-br-lkstart" data-look="' + i + '"><i style="background:' + x[1][0][1] + '"></i><i style="background:' + x[1][1][1] + '"></i><i style="background:' + x[1][2][1] + '"></i>' + esc(x[0]) + '</button>').join('') + '</div>', 'Sets your colours, fonts and sizes in one tap. Undo puts yours back.')
+      + sec('colours', 'Colours', '<div class="vn-list vn-br-lkcols"></div><div class="vn-br-pairs"><button type="button" class="vn-br-pill" data-act="add">Add a colour</button><button type="button" class="vn-br-pill" data-act="pic">Colours from your logo</button><input type="file" accept="image/*" hidden class="vn-br-lkpic"></div>',
+        'Tap a swatch to change it. Text, Background and Accent say what each colour is for.')
+      + sec('fonts', 'Fonts', '<div class="vn-br-pairs">' + PAIRS.map((x, i) => '<button type="button" class="vn-br-pill" data-pair="' + i + '">' + esc(x[0]) + '</button>').join('') + '</div>'
+        + '<div class="vn-br-f"><span>Headings</span>' + fontPicker('vbr-fh', L.head) + '</div><div class="vn-br-f"><span>Body text</span>' + fontPicker('vbr-fb', L.body) + '</div>'
+        + '<div class="vn-br-f"><span>Your own font files</span><div class="vn-br-fbox" data-kind="font"></div></div>'
+        + fld('vbr-fnotes', 'Notes, like where each font is used', fb ? fb.text : '', { rows: 2, ph: 'Headings in caps, body at 16px' }))
+      + sec('sizes', 'Sizes', '<div class="vn-br-pairs">' + Object.keys(SCALES).map(k => '<button type="button" class="vn-br-pill" data-s="' + k + '">' + SCALES[k][0] + '</button>').join('') + '</div><small class="vn-br-sizes"></small>')
+      + sec('logo', 'Logo', '<div class="vn-br-fbox" data-kind="logo"></div>' + fld('vbr-lnotes', 'Notes, like where the full set lives', lb ? lb.text : '', { rows: 2, ph: 'A link or a folder' }))
+      + usedLine('style') + '</div>', {
+      more: [{ label: 'Suggest a look with Enigma', run: () => { VN.closeSheet(); VN.askEnigma(suggestPrompt()); } },
+        { label: 'Copy as CSS', run: () => { commit(); try { navigator.clipboard.writeText(system().css).then(() => toast('Copied')); } catch(e){} } },
+        { label: 'Copy colours', run: () => { try { navigator.clipboard.writeText(palString(L.pal)).then(() => toast('Copied')); } catch(e){} } }],
+      onClose: () => {
+        commit();
+        const fbNow = blurb(FONT), lbNow = blurb(LOGO);
+        saveBlurb(fbNow, 'Fonts', notes.f); saveBlurb(lbNow, 'Logo', notes.l);
+        const now = snapLook();
+        if (LOOK_KEYS.some(k => now[k] !== S0[k]) && VN.undoBar) VN.undoBar('Your look is updated', () => { savePrefs(S0); VN.schedule(); });
+        VN.schedule();
+      }
     });
-    paint();
-    fileList('font', bd.querySelector('.vn-br-fbox'));
-  }
-  function sheetSystem(){
-    const p = prefs(), cs = colours().filter(c => c.code || c.fill);
-    let pick = { text: val(p.colText), background: val(p.colBg), accent: val(p.colAccent) }, sc = SCALES[p.typeScale] ? p.typeScale : 'standard';
-    const sys = system(); loadFonts([sys.fonts.heading, sys.fonts.body]);
-    const roleRow = (k, label) => '<div class="vn-br-f"><span>' + esc(label) + '</span><div class="vn-br-roles" data-role="' + k + '">'
-      + (cs.length ? cs.map(c => { const code = c.code || c.fill; return '<button type="button" class="vn-br-role' + (pick[k] && pick[k].toLowerCase() === String(code).toLowerCase() ? ' on' : '') + '" data-c="' + esc(code) + '" title="' + esc(c.name) + '"><span class="vn-br-chip" style="background:' + esc(c.fill || code) + '"></span>' + esc(clip(c.name, 14)) + '</button>'; }).join('')
-        : '<span class="vn-br-none">Add your colours first</span>') + '</div></div>';
-    const bd = sheet('Design system',
-      '<div class="vn-br-prevslot"></div>'
-      + roleRow('text', 'Text colour') + roleRow('background', 'Background') + roleRow('accent', 'Accent, for buttons and links')
-      + '<div class="vn-br-f"><span>Type sizes</span><div class="vn-br-pairs" data-scale>' + Object.keys(SCALES).map(k => '<button type="button" class="vn-br-pill' + (k === sc ? ' on' : '') + '" data-s="' + k + '">' + SCALES[k][0] + '</button>').join('') + '</div><small class="vn-br-sizes"></small></div>'
-      + '<p class="vn-br-used">Fonts are chosen in Fonts. Other modules and Enigma read this system, and Copy as CSS hands it to a web designer.</p>',
-      () => savePrefs({ colText: pick.text, colBg: pick.background, colAccent: pick.accent, typeScale: sc }),
-      [{ label: 'Copy as CSS', run: () => { const css = system().css; try { navigator.clipboard.writeText(css).then(() => toast('Copied')); } catch(e){} } },
-       { label: 'Choose fonts', run: () => sheetFonts() }]);
+    const notes = { f: fb ? fb.text : '', l: lb ? lb.text : '' };
+    const fn = bd.querySelector('#vbr-fnotes'), ln = bd.querySelector('#vbr-lnotes');
+    fn.addEventListener('input', () => { notes.f = fn.value; });
+    ln.addEventListener('input', () => { notes.l = ln.value; });
+    const pv = bd.querySelector('.vn-br-lk-pv'), ct = bd.querySelector('.vn-br-lk-ct'), box = bd.querySelector('.vn-br-on-box'), list = bd.querySelector('.vn-br-lkcols');
     const paint = () => {
-      const r = SCALES[sc][1], sz = [4, 3, 2, 1].map(n => Math.round(16 * Math.pow(r, n)));
-      const s2 = system(); s2.colours = pick; s2.sizes.h2 = sz[1];
-      bd.querySelector('.vn-br-prevslot').innerHTML = previewHTML(s2.fonts.heading, s2.fonts.body, s2);
-      bd.querySelector('.vn-br-sizes').textContent = 'Headings ' + sz.join(', ') + ' · body 16 · small ' + Math.round(16 / r) + ' (pixels)';
-      bd.querySelectorAll('[data-role]').forEach(g => g.querySelectorAll('.vn-br-role').forEach(b => b.classList.toggle('on', !!pick[g.dataset.role] && pick[g.dataset.role].toLowerCase() === b.dataset.c.toLowerCase())));
-      bd.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === sc));
+      const E = lookOf(L);
+      pv.innerHTML = bigPreview(E); ct.innerHTML = contrastHTML(L); box.innerHTML = onThing(L.on, E);
+      bd.querySelectorAll('[data-on]').forEach(b => b.classList.toggle('on', b.dataset.on === L.on));
+      [['#vbr-fh', L.head], ['#vbr-fb', L.body]].forEach(([sel, cur]) => bd.querySelectorAll(sel + ' .vn-br-fopt').forEach(o => { const on = o.dataset.f === cur; o.classList.toggle('on', on); o.setAttribute('aria-selected', String(on)); }));
+      bd.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === L.scale));
+      const r = SCALES[L.scale][1];
+      bd.querySelector('.vn-br-sizes').textContent = 'Headings ' + [4, 3, 2, 1].map(n => Math.round(16 * Math.pow(r, n))).join(', ') + ' · body 16 · small ' + Math.round(16 / r) + ' (pixels)';
     };
-    bd.addEventListener('click', ev => {
-      const r = ev.target.closest('.vn-br-role'), s = ev.target.closest('[data-s]');
-      if (r) { const k = r.parentElement.dataset.role; pick[k] = pick[k] === r.dataset.c ? '' : r.dataset.c; paint(); }
-      else if (s) { sc = s.dataset.s; paint(); }
+    const roleBtn = (c, k, label) => { const code = full(c.code) || toHex(c); return '<button type="button" class="vn-br-lkr' + (code && L[k] === code ? ' on' : '') + '" data-role="' + k + '"' + (code ? '' : ' disabled') + '>' + label + '</button>'; };
+    const drawList = () => {
+      list.innerHTML = L.pal.length ? L.pal.map((c, i) => { const code = full(c.code) || toHex(c);
+        return '<div class="vn-row vn-br-lkc" data-i="' + i + '"><label class="vn-br-wheel" style="background:' + (code || 'transparent') + '" title="Change colour"><input type="color" value="' + (code || '#000000') + '" aria-label="Change colour"></label>'
+          + '<span class="vn-br-lkm"><input class="vn-br-lkn" value="' + esc(c.name) + '" placeholder="Name" aria-label="Colour name"><small>' + esc(val(c.code) || code || 'No code yet') + '</small></span>'
+          + '<span class="vn-br-lkrs">' + roleBtn(c, 'text', 'Text') + roleBtn(c, 'bg', 'Background') + roleBtn(c, 'accent', 'Accent') + '</span>'
+          + '<button type="button" class="vn-br-lkx" data-act="del" aria-label="Remove ' + esc(c.name || 'colour') + '">×</button></div>'; }).join('')
+        : '<p class="vn-br-none">No colours yet. Start from a look above, take them from your logo, or add one.</p>';
+    };
+    const changed = () => { paint(); later(); };
+    list.addEventListener('input', ev => {
+      const row = ev.target.closest('[data-i]'); if (!row) return; const c = L.pal[+row.dataset.i]; if (!c) return;
+      if (ev.target.type === 'color') {
+        const old = full(c.code) || toHex(c), nu = full(ev.target.value); if (!nu) return;
+        c.code = nu; L.palDirty = true;
+        ['text', 'bg', 'accent'].forEach(k => { if (old && L[k] === old) L[k] = nu; });
+        row.querySelector('.vn-br-wheel').style.background = nu; row.querySelector('small').textContent = nu;
+        row.querySelectorAll('.vn-br-lkr').forEach(b => { b.disabled = false; });
+      } else if (ev.target.classList.contains('vn-br-lkn')) { c.name = ev.target.value; L.palDirty = true; }
+      changed();
     });
-    paint();
+    // A colour input only says "change" once the picker closes; keep both.
+    list.addEventListener('change', ev => { if (ev.target.type === 'color') drawList(); });
+    bd.addEventListener('click', ev => {
+      const t = ev.target;
+      const on = t.closest('[data-on]'), pr = t.closest('[data-pair]'), op = t.closest('.vn-br-fopt'), s = t.closest('[data-s]'), lk = t.closest('[data-look]'), rl = t.closest('.vn-br-lkr'), act = t.closest('[data-act]');
+      if (on) { L.on = on.dataset.on; paint(); return; }
+      if (pr) { const x = PAIRS[+pr.dataset.pair]; L.head = x[1]; L.body = x[2]; return changed(); }
+      if (op) { if (op.parentElement.id === 'vbr-fh') L.head = op.dataset.f; else L.body = op.dataset.f; return changed(); }
+      if (s) { L.scale = s.dataset.s; return changed(); }
+      if (lk) return applyLook(+lk.dataset.look);
+      if (rl && !rl.disabled) { const c = L.pal[+rl.closest('[data-i]').dataset.i]; const code = c && (full(c.code) || toHex(c)); const k = rl.dataset.role; if (!code) return; L[k] = L[k] === code ? '' : code; drawList(); return changed(); }
+      if (!act) return;
+      if (act.dataset.act === 'add') {
+        const used = L.pal.map(c => full(c.code)), pick = ['#1C1C1C', '#F4F1EA', '#8A7F72', '#2952E3', '#C8102E'].find(h => used.indexOf(h) < 0) || '#777777';
+        L.pal.push({ name: '', code: pick }); L.palDirty = true; drawList(); changed();
+        const ins = list.querySelectorAll('.vn-br-lkn'); const last = ins[ins.length - 1]; if (last && !VN.isPhone()) try { last.focus(); } catch(e){}
+      } else if (act.dataset.act === 'del') {
+        const i = +act.closest('[data-i]').dataset.i, c = L.pal[i]; if (!c) return;
+        const code = full(c.code) || toHex(c), before = JSON.parse(JSON.stringify(L));
+        L.pal.splice(i, 1); L.palDirty = true; ['text', 'bg', 'accent'].forEach(k => { if (code && L[k] === code) L[k] = ''; });
+        drawList(); changed();
+        if (VN.undoBar) VN.undoBar('Removed ' + (val(c.name) || code || 'a colour'), () => { restore(before); });
+      } else if (act.dataset.act === 'pic') fromLogo();
+    });
+    const restore = (st) => { Object.assign(L, st, { on: L.on }); L.palDirty = true; drawList(); changed(); };
+    function applyLook(i){
+      const x = LOOKS[i]; if (!x) return;
+      const before = JSON.parse(JSON.stringify(L));
+      L.pal = x[1].map(c => ({ name: c[0], code: c[1] })); L.palDirty = true;
+      L.bg = x[1][0][1]; L.text = x[1][1][1]; L.accent = x[1][2][1]; L.head = x[2]; L.body = x[3]; L.scale = x[4];
+      drawList(); changed(); commit();
+      if (VN.undoBar) VN.undoBar('Started from the ' + x[0] + ' look', () => restore(before));
+    }
+    const addFound = (found, where) => {
+      const have = L.pal.map(c => rgbOf(full(c.code) || toHex(c))).filter(Boolean);
+      const add = found.filter(f => { const c = rgbOf(f.code); return have.every(h => dist(h, c) > 30) && (have.push(c), true); });
+      if (!add.length) { toast('No new colours in ' + where); return; }
+      const before = JSON.parse(JSON.stringify(L));
+      L.pal = L.pal.concat(add); L.palDirty = true; drawList(); changed(); commit();
+      if (VN.undoBar) VN.undoBar('Added ' + plural(add.length, 'colour') + ' from ' + where, () => restore(before));
+    };
+    const picIn = bd.querySelector('.vn-br-lkpic');
+    picIn.addEventListener('change', () => {
+      const f = picIn.files && picIn.files[0]; picIn.value = ''; if (!f) return;
+      const u = URL.createObjectURL(f);
+      readPicture(u, false).then(fs => addFound(fs, 'your picture')).catch(() => toast('That picture couldn’t be read')).then(() => { try { URL.revokeObjectURL(u); } catch(e){} });
+    });
+    async function fromLogo(){
+      const u = logoFile() ? await logoUrl() : '';
+      if (!u) { picIn.click(); return; }
+      try { addFound(await readPicture(u, true), 'your logo'); }
+      catch(e){ toast('Choose the picture from your device instead'); picIn.click(); }
+    }
+    bd.querySelectorAll('.vn-br-fbox').forEach(b => fileList(b.dataset.kind, b));
+    // A logo added here shows in the preview as soon as its link is ready.
+    bd.querySelector('.vn-br-fbox[data-kind="logo"]').addEventListener('change', () => setTimeout(() => logoUrl().then(u => { if (u) paint(); }), 1500));
+    drawList(); paint();
+    if (logoFile() && !cachedLogo()) logoUrl().then(u => { if (u && bd.isConnected) paint(); });
+    if (focus) setTimeout(() => { const el = bd.querySelector('[data-sec="' + focus + '"]'); if (el && el.scrollIntoView) try { el.scrollIntoView({ block: 'start' }); } catch(e){} }, 60);
+    return bd;
   }
-  const sheetLogo = () => kitSheet('Logo', 'logo', LOGO, 'Logo', 'Notes, like where the full set lives', 'A link or a folder', 'logo', 2);
+  function suggestPrompt(){
+    const p = prefs();
+    const bits = [bizName() && 'Name: ' + bizName(), val(p.oneliner) && 'What we make or do: ' + val(p.oneliner), val(p.customer) && 'Who it is for: ' + val(p.customer),
+      val(p.voice) && 'Voice: ' + val(p.voice), val(p.aesthetic) && 'Mood: ' + val(p.aesthetic), val(p.refs) && 'References: ' + val(p.refs)].filter(Boolean);
+    return 'Suggest a look for our brand. Give three to five colours, each with a name and a hex code, and say which is for text, which for the background and which for the accent. '
+      + 'Then pick a heading font and a body font from these free fonts: ' + FONTS.map(f => f[0]).join(', ') + '. Check that the text colour reads well on the background. '
+      + 'Keep it short so I can enter it in Brand under Your look.' + (bits.length ? '\n\n' + bits.join('\n') : '');
+  }
   function sheetDesc(){
     const db = descBlurb();
     sheet('Description', fld('vbr-desc', 'The paragraph about your brand', db ? db.text : '', { rows: 7, ph: 'Who you are, what you make and why, in a short paragraph' }) + usedLine('desc'),
@@ -467,7 +679,7 @@
       (body) => savePrefs({ voice: v(body, 'vbr-voice') }),
       [{ label: 'Words to use and avoid', run: () => toRow('words') }, { label: 'Open Voice', run: () => { VN.closeSheet(); VN.clickNav('br', "'tone'"); VN.schedule(); } }]);
   }
-  const SHEET = { who: () => sheetWho(), colours: sheetColours, fonts: sheetFonts, system: sheetSystem, logo: sheetLogo, look: sheetLook, voice: sheetVoice, desc: sheetDesc };
+  const SHEET = { who: () => sheetWho(), style: () => sheetYourLook(), colours: () => sheetYourLook('colours'), fonts: () => sheetYourLook('fonts'), system: () => sheetYourLook('sizes'), logo: () => sheetYourLook('logo'), look: sheetLook, voice: sheetVoice, desc: sheetDesc };
 
   /* ── the home page ────────────────────────────────────────────────────── */
   /* Build 889: once the kit is complete, one small prompt that keeps the
@@ -502,10 +714,16 @@
   }
   // Build 891: the chosen pair, each name in its own face.
   const fontsLine = (p) => [...new Set([val(p.fontHead), val(p.fontBody)].filter(Boolean))].map(f => '<span style="font-family:' + esc(stack(f)) + '">' + esc(f) + '</span>').join(' / ');
-  function systemMini(p){
+  /* Build 892: one row for the whole look, drawn in the brand's own type
+     and colours, with what is still missing said underneath. */
+  function lookMini(p, cs){
     const sys = system(); loadFonts([sys.fonts.heading, sys.fonts.body]);
-    if (!(sys.fonts.heading || sys.colours.text || sys.colours.accent)) return '<span class="vn-br-none">Pick fonts and colour roles to start one</span>';
-    return previewHTML(sys.fonts.heading, sys.fonts.body, sys);
+    const nf = files('logo').length, miss = [!cs.length && 'colours', !val(p.fontHead) && 'fonts', !nf && !(blurb(LOGO) && val(blurb(LOGO).text)) && 'logo'].filter(Boolean);
+    if (miss.length === 3) return none('Colours, fonts and logo in one place');
+    return previewHTML(sys.fonts.heading, sys.fonts.body, sys)
+      + (cs.length ? swatchHTML(cs.slice(0, 6)) : '')
+      + (fontsLine(p) ? '<span class="vn-br-lkline">' + fontsLine(p) + (nf ? ' · ' + esc(plural(nf, 'logo file')) : '') + '</span>' : nf ? '<span class="vn-br-lkline">' + esc(plural(nf, 'logo file')) + '</span>' : '')
+      + (miss.length ? '<span class="vn-br-none">Still to add: ' + esc(miss.join(', ')) + '</span>' : '');
   }
   const withFiles = (text, n) => [text, n ? esc(plural(n, 'file')) : ''].filter(Boolean).join(' · ');
   function homeHTML(){
@@ -524,11 +742,8 @@
     return hero + nextHTML(all)
       + '<div class="vn-br-sec">Your kit</div>'
       + '<div class="vn-list vn-br-klist">'
-      + row('colours', 'Colours', cs.length ? swatchHTML(cs.slice(0, 6)) : none(), !cs.length)
-      + row('fonts', 'Fonts', withFiles(fontsLine(p) || (fb && val(fb.text) ? lines(fb.text, 3) : ''), files('font').length) || none(), !fontsLine(p) && !(fb && val(fb.text)) && !files('font').length)
-      + row('system', 'Design system', systemMini(p), !(val(p.fontHead) || val(p.colText) || val(p.colAccent)))
-      + row('logo', 'Logo', withFiles(lb && val(lb.text) ? lines(lb.text, 2) : '', files('logo').length) || none(), !(lb && val(lb.text)) && !files('logo').length)
-      + row('look', 'Look and feel', look ? esc(clip(look, 120)) : none(), !look)
+      + row('style', 'Your look', lookMini(p, cs), !cs.length && !val(p.fontHead) && !files('logo').length)
+      + row('look', 'Mood and references', look ? esc(clip(look, 120)) : none(), !look)
       + row('voice', 'Voice', voiceV || none(), !voiceV)
       + row('desc', 'Description', dtext ? esc(clip(dtext, 140)) : none(), !dtext)
       + '</div>';
@@ -554,7 +769,7 @@
      have no order and no "finished" or "later", so they don't drag or swipe. */
   function copyText(key){
     const p = prefs(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb();
-    const t = key === 'system' ? system().css : key === 'colours' ? palJoin(palLines(p.palette)) : key === 'fonts' ? (fb && fb.text) : key === 'logo' ? (lb && lb.text) : key === 'look' ? [p.aesthetic, p.refs].filter(x => val(x)).join('\n') : key === 'voice' ? p.voice : key === 'desc' ? (db && db.text) : '';
+    const t = key === 'style' ? [palJoin(palLines(p.palette)), [p.fontHead, p.fontBody].filter(x => val(x)).join(' / '), system().css].filter(x => val(x)).join('\n\n') : key === 'system' ? system().css : key === 'colours' ? palJoin(palLines(p.palette)) : key === 'fonts' ? (fb && fb.text) : key === 'logo' ? (lb && lb.text) : key === 'look' ? [p.aesthetic, p.refs].filter(x => val(x)).join('\n') : key === 'voice' ? p.voice : key === 'desc' ? (db && db.text) : '';
     return val(t);
   }
   /* gestures.js loads after this file, so the list registers on first paint. */
