@@ -148,7 +148,7 @@
         run: () => { if (has('bankLandingAct')) bankLandingAct('sync'); else if (has('bankSyncTxns')) bankSyncTxns(); } });
     }
     if (c.unfiled > 0) out.push({ k: 'sort', text: 'Sort ' + c.unfiled.toLocaleString() + ' bank transaction' + (c.unfiled === 1 ? '' : 's'),
-      sub: 'Until they’re sorted, what you spend and the months ahead are a guess.', label: 'Start sorting', run: () => { if (has('finReviewOpen')) finReviewOpen(); } });
+      sub: 'Until they’re sorted, what you spend and the months ahead are a guess.', label: 'Start sorting', run: () => sorter() });
     c.alerts.forEach((a, i) => {
       if (/^bank data from/i.test(a.text) || /uncategori[sz]ed|unfiled|not sorted/i.test(a.text)) return;   // said above
       out.push({ k: 'alert' + i, text: cap(plain(a.text)), sub: '', label: 'Open', late: a.high, run: () => clickAlert(i) });
@@ -188,18 +188,21 @@
     const cin = w30.reduce((s, w) => s + (w.in || 0), 0), cout = w30.reduce((s, w) => s + (w.out || 0), 0);
     const lo = lowest(c.cal30), floor = c.floor;
     let verdict, why, tone = '';
-    if (lo.endCash < 0) { verdict = 'Not on today’s numbers'; why = 'Cash runs out ' + weekOf(lo) + '.'; tone = 'neg'; }
-    else if (floor > 0 && lo.endCash < floor) { verdict = 'Yes, but it gets tight'; why = 'Cash falls to ' + money(lo.endCash) + ' ' + weekOf(lo) + ', under your ' + money(floor) + ' floor.'; tone = 'warn'; }
-    else { verdict = 'Yes'; why = 'Cash stays at ' + money(lo.endCash) + ' or more.'; }
+    // Build 913: the lowest point is said once, by its tile; the line under
+    // the answer says only what it means.
+    if (lo.endCash < 0) { verdict = 'Not on today’s numbers'; why = 'Cash runs out before then.'; tone = 'neg'; }
+    else if (floor > 0 && lo.endCash < floor) { verdict = 'Yes, but it gets tight'; why = 'It dips under your ' + money(floor) + ' floor.'; tone = 'warn'; }
+    else { verdict = 'Yes'; why = floor > 0 ? 'It stays above your ' + money(floor) + ' floor.' : ''; }
     // Further out (the 90-day calendar the Cash page shows).
     let later = '';
     const w90 = (c.cal90 && c.cal90.weeks) || [];
     const neg = w90.findIndex(w => w.endCash < 0);
     const lo90 = lowest(c.cal90);
-    if (neg >= 0 && !(lo.endCash < 0)) later = 'Further out, cash runs out the week of ' + shortDate(w90[neg].start) + '. Lowest ' + money(lo90.endCash) + ', ' + weekOf(lo90) + '.';
-    else if (neg >= 0) later = 'Over 90 days the lowest point is ' + money(lo90.endCash) + ', ' + weekOf(lo90) + '.';
-    else if (c.cal90 && c.cal90.floorBreach && !(floor > 0 && lo.endCash < floor)) later = 'Further out, cash falls under your floor the week of ' + shortDate(c.cal90.floorBreach.start) + '.';
-    else if (lo90) later = 'Over 90 days the lowest point is ' + money(lo90.endCash) + ', ' + weekOf(lo90) + '.';
+    // Build 913: past 30 days, only news (cash running out, or the floor
+    // broken later); a second "lowest point" figure is not repeated here.
+    if (neg >= 0 && !(lo.endCash < 0)) later = 'Further out, cash runs out the week of ' + shortDate(w90[neg].start) + '.';
+    else if (c.cal90 && c.cal90.floorBreach && !(floor > 0 && lo.endCash < floor) && !(lo.endCash < 0)) later = 'Further out, cash falls under your floor the week of ' + shortDate(c.cal90.floorBreach.start) + '.';
+    else if (lo90) later = 'The next 90 days';
     // Build 805: said once. Unsorted spending is the Next step's to say; the
     // rest of the note is behind ⓘ by the question.
     const note = 'Bills and payments with dates, plus costs estimated from your bank history.';
@@ -207,14 +210,14 @@
       + '<span class="vn-cmd-hl">Next 30 days: can you pay what’s due? <button type="button" class="vn-cmd-i" data-act="why-fine" aria-label="How this is worked out" aria-expanded="' + whyOpen.fine + '">ⓘ</button></span>'
       + (whyOpen.fine ? '<small class="vn-cmd-fine">' + esc(note) + (c.sync ? ' Bank as of ' + esc(niceDate(c.sync)) + '.' : '') + ' Read-only: nothing here can move money.</small>' : '')
       + '<b class="vn-cmd-verdict' + (tone ? ' ' + tone : '') + '">' + esc(verdict) + '</b>'
-      + '<span class="vn-cmd-why">' + esc(why) + '</span>'
+      + (why ? '<span class="vn-cmd-why">' + esc(why) + '</span>' : '')
       + '<div class="vn-cmd-figs">'
       + fig('Cash now', cash ? cash.v : money(c.cal30.startCash), owed, cash && cash.neg ? 'neg' : '')
       + fig('Coming in', money(cin), 'payments due to you')
       + fig('Going out', money(cout), 'bills and regular costs')
       + fig('Lowest point', money(lo.endCash), lo.i < 0 ? 'today' : cap(weekOf(lo)), lo.endCash < 0 ? 'neg' : (floor > 0 && lo.endCash < floor) ? 'warn' : '')
       + '</div>'
-      + (later ? '<div class="vn-cmd-later"><span>' + esc(later) + '</span> <button type="button" class="vn-cmd-link" data-act="cal">See the cash calendar</button></div>' : '')
+      + (later ? '<div class="vn-cmd-later">' + (later === 'The next 90 days' ? '' : '<span>' + esc(later) + '</span> ') + '<button type="button" class="vn-cmd-link" data-act="cal">See the next 90 days</button></div>' : '')
       + '</section>';
   }
 
@@ -378,6 +381,20 @@
     try { tidyLedger(body); } catch(e){ console.warn('[VN money] ledger', e); }
     try { relabel(body, CASH_WORDS, CASH_RES); paintCalendar(body); } catch(e){ console.warn('[VN money] calendar', e); }
     try { agreeTiles(body); } catch(e){ console.warn('[VN money] tiles', e); }
+    // Build 913: receipts belong with spending, one row at the top.
+    try {
+      const host = body.parentElement; if (!host) return;
+      let rr = $(':scope > .vn-cmd-rrow', host);
+      if (!window.vnReceipts) { if (rr) rr.remove(); return; }
+      if (!rr) {
+        rr = document.createElement('div'); rr.className = 'vn-list vn-cmd-rrow';
+        rr.addEventListener('click', ev => { if (ev.target.closest('[data-r="add"]')) window.vnReceipts.capture(); else if (ev.target.closest('[data-r="open"]')) window.vnReceipts.open(); });
+      }
+      if (body.previousElementSibling !== rr) host.insertBefore(rr, body);
+      const n = safe(() => window.vnReceipts.count(), 0);
+      const h = '<div class="vn-row vn-cmd-row"><button type="button" class="vn-cmd-main vn-cmd-rmain" data-r="open">Receipts<small>' + (n ? n + ' saved. Each is matched to its bank line.' : 'Snap one and it’s matched to its bank line.') + '</small></button><button type="button" class="vn-cmd-ghost vn-cmd-radd" data-r="add">Add</button></div>';
+      if (rr.__h !== h) { rr.__h = h; rr.innerHTML = h; }
+    } catch(e){ console.warn('[VN money] receipts row', e); }
   }
   /* Build 857: the tiles said "Months of cash left: —, more comes in than
      goes out" (the past 90 days on average) right above "Cash runs out the
@@ -608,8 +625,8 @@
     'DTC revenue': 'Online store sales', 'Booked this year': 'Wholesale booked', 'Wholesale collected': 'Wholesale paid to us',
     'Operating expense': 'Running costs', 'Operating': 'Profit or loss', 'Operating, before cost of goods': 'Profit or loss, before cost of goods', 'Not yet categorized': 'Not sorted yet'
   };
-  const PL_RES = [[/ is still uncategorized, so operating is flattered by up to that much\. File it in Cash →/, ' isn’t sorted yet, so the profit figure may look better than it is by up to that much. Sort it in Cash ›'],
-    [/· left out of operating until filed in Cash/, '· left out until sorted in Cash'], [/still open — see AR below$/, 'still open, see Who owes us']];
+  const PL_RES = [[/ is still uncategorized, so operating is flattered by up to that much\. File it in Cash →/, ' isn’t sorted yet, so the profit figure may look better than it is by up to that much. Sort it in Spending ›'],
+    [/· left out of operating until filed in Cash/, '· left out until sorted in Spending'], [/still open — see AR below$/, 'still open, see Who owes us']];
   const PLAN_WORDS = {
     'Money Watch': 'Money alerts', 'Runway floor': 'Months of cash, at least', 'Burn spike': 'Spending jump', '30d spend above the 90d average': 'Last 30 days above the 90-day average',
     'Margin floor': 'Lowest margin', 'Flag styles under this wholesale margin': 'Flag products under this wholesale margin',
@@ -619,9 +636,18 @@
   };
   const PLAN_RES = [[/^\s*Alerts join your Today brief and the 7 AM push, so you hear about money without going looking\. Set the lines that matter to you — nothing here is a default opinion about your business\.\s*$/, 'Alerts show in Today and in the 7 AM notification. Set the lines that matter to you.'],
     [/^(\s*)The CFO builds a month-by-month plan from your live data — revenue by channel, COGS from real landed costs,/, '$1The assistant builds a month-by-month plan from your live numbers: sales by channel, cost of goods from real product costs,']];
+  /* Build 913: cost of goods worked from rough costs (no cost sheet, the
+     product's own guess) reads as an estimate, as product margins do (881). */
+  function roughShare(){
+    const ss = ((window.STATE || {}).styles || []).filter(s => s && s.status !== 'archived' && parseFloat(s.retail) > 0);
+    if (!ss.length || typeof VN.roughCost !== 'function') return 0;
+    return ss.filter(s => { try { return VN.roughCost(s); } catch(e){ return false; } }).length / ss.length;
+  }
   function paintPL(){
     const b = document.getElementById('cmd-money-body'); if (!b) return;
-    relabel(b, PL_WORDS, PL_RES);
+    const est = roughShare() > 0.5;
+    relabel(b, Object.assign({}, PL_WORDS, est ? { '· landed × units sold': '· an estimate, from rough costs', '· landed × order units': '· an estimate, from rough costs' }
+      : { '· landed × units sold': '· what the items sold cost to make', '· landed × order units': '· what the orders cost to make' }), PL_RES);
     const host = b.parentElement; if (!host) return;
     let lede = $(':scope > .vn-cmd-lede', host);
     if (!lede) { lede = document.createElement('div'); lede.className = 'vn-cmd-lede'; lede.innerHTML = 'What came in, what it cost and what is left, this year. <small>Also called P&amp;L.</small>'; }
@@ -713,6 +739,80 @@
   const GOAL_WORDS = { 'Set targets, track progress, get AI-recommended next moves.': 'What you’re aiming for, and how far along each goal is.',
     '▶ AI Next Moves': 'Suggest next moves', 'Set / Update Goal': 'Add or change a goal', 'AI Revenue Strategy': 'Suggested next moves' };
 
+  /* ── Build 913: sort spending one at a time ─────────────────────────────
+     Keeter Dec 13: relook at Money with the guiding principles. Each bank
+     line not sorted yet, newest first, one at a time: what it was, the
+     category its payee was given before (if any) as one button, the other
+     categories, Skip. A pick is the classic bankSetCategory for that one
+     line, exactly as the Spending list's own picker does; the last pick can
+     be undone. Nothing is filed in bulk. */
+  const SORT = { skip: new Set(), last: null };
+  function sortQueue(){
+    return ((window.STATE || {}).finTxns || []).filter(t => t && t.status !== 'void' && !SORT.skip.has(t.id) && !safe(() => finTxnCat(t), ''))
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  }
+  function suggestFor(t){
+    const k = safe(() => finMerchantKey(t.desc), ''); if (!k) return '';
+    const n = {};
+    ((window.STATE || {}).finTxns || []).forEach(x => {
+      if (!x || x === t || x.status === 'void') return;
+      const c = safe(() => finTxnCat(x), ''); if (!c) return;
+      if (safe(() => finMerchantKey(x.desc), '') !== k) return;
+      n[c] = (n[c] || 0) + 1;
+    });
+    const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0] || '';
+    return best ? { c: best, n: n[best] } : '';
+  }
+  const catL = c => safe(() => finCatLabel(c), c);
+  // The bank account's own name ("Chase ••1234"), never its connection id.
+  const acctName = id => {
+    const a = (((window.STATE || {}).finBank || {}).accounts || []).find(x => x && x.id === id);
+    if (a) return safe(() => bankAcctLabel(a), a.name || '');
+    return /^fca_/.test(String(id || '')) ? '' : String(id || '');
+  };
+  function sorterHTML(){
+    const q = sortQueue(), t = q[0];
+    let h = '';
+    if (SORT.last) h += '<div class="vn-cmd-sortlast"><span>' + esc(SORT.last.what + ': ' + catL(SORT.last.cat)) + '</span><button type="button" class="vn-cmd-link" data-s="undo">Undo</button></div>';
+    if (!t) return h + '<div class="vn-cmd-sortdone"><b>Nothing left to sort</b><small>' + (SORT.skip.size ? SORT.skip.size + ' skipped for now.' : 'Every bank line has a category.') + '</small></div>';
+    const amt = t.amount || 0;
+    const sug = suggestFor(t);
+    const cats = safe(() => finAllCats(), []).filter(c => !sug || c !== sug.c);
+    h += '<p class="vn-cmd-sortn">' + q.length.toLocaleString() + ' left to sort</p>'
+      + '<div class="vn-cmd-sortcard"><b>' + esc(t.desc || 'Bank line') + '</b><small>' + esc([niceDate(t.date), acctName(t.acct)].filter(Boolean).join(' · ')) + '</small>'
+      + '<span class="vn-cmd-sortamt' + (amt < 0 ? '' : ' in') + '">' + esc((amt < 0 ? '−' : '+') + money(Math.abs(amt))) + '</span></div>'
+      + (sug ? '<button type="button" class="vn-pri vn-cmd-sortsug" data-c="' + esc(sug.c) + '">' + esc(catL(sug.c)) + '</button><p class="vn-cmd-sorthint">Suggested: this payee was ' + esc(catL(sug.c)) + ' ' + (sug.n === 1 ? 'once' : sug.n + ' times') + ' before.</p>' : '')
+      + '<div class="vn-cmd-sortcats">' + cats.map(c => '<button type="button" data-c="' + esc(c) + '">' + esc(catL(c)) + '</button>').join('') + '</div>'
+      + '<button type="button" class="vn-cmd-link vn-cmd-sortskip" data-s="skip">Skip for now</button>';
+    return h;
+  }
+  function sorter(){
+    if (!has('bankSetCategory')) { if (has('finReviewOpen')) finReviewOpen(); return; }
+    SORT.last = null;
+    const body = VN.sheet('Sort spending', '<div class="vn-cmd-sort">' + sorterHTML() + '</div>');
+    const w = body.closest('.vn-sheet') || body;
+    const box = $('.vn-cmd-sort', w);
+    const redraw = () => { if (box) box.innerHTML = sorterHTML(); };
+    w.addEventListener('click', ev => {
+      const c = ev.target.closest('[data-c]'), s2 = ev.target.closest('[data-s]');
+      if (c && box && box.contains(c)) {
+        const t = sortQueue()[0]; if (!t) return;
+        bankSetCategory(t.id, c.dataset.c);
+        if (safe(() => finTxnCat(t), '') === c.dataset.c) SORT.last = { id: t.id, cat: c.dataset.c, what: (t.desc || 'Bank line').slice(0, 40) };
+        redraw(); VN.schedule(); return;
+      }
+      if (!s2 || !box || !box.contains(s2)) return;
+      if (s2.dataset.s === 'skip') { const t = sortQueue()[0]; if (t) SORT.skip.add(t.id); redraw(); return; }
+      if (s2.dataset.s === 'undo' && SORT.last) {
+        const id = SORT.last.id; SORT.last = null;
+        window.__lastCatSet = null;   // the classic guard against a stray clear within 600 ms
+        bankSetCategory(id, '');
+        redraw(); VN.schedule();
+      }
+    });
+  }
+  VN.moneySort = () => sorter();
+
   /* ── the one main action ──────────────────────────────────────────────── */
   /* Build 794: "Receipt" sits beside the main action on every Money page, so
      a receipt can be snapped the moment it's in hand. */
@@ -736,8 +836,8 @@
     if (!n) { if (b) b.remove(); return null; }
     if (!b) {
       b = document.createElement('button'); b.type = 'button'; b.className = 'ag-btn ag-btn-primary ag-btn-sm vn-cmd-file';
-      b.title = 'Group every unsorted bank line by who it was paid to, and sort each one in a tap';
-      b.addEventListener('click', () => { if (has('finReviewOpen')) finReviewOpen(); });
+      b.title = 'Sort each bank line, one at a time, with a suggested category';
+      b.addEventListener('click', () => sorter());
       act.insertBefore(b, $(':scope > .vn-cmd-rcpt-w', act) || act.firstChild);
     }
     const t = 'Sort ' + n.toLocaleString() + ' transaction' + (n === 1 ? '' : 's');
@@ -773,9 +873,8 @@
     title: 'Money',
     views: [
       { label: 'Overview', nav: "'cmd-cfo'", also: ["'cmd-overview'"] },
-      { label: 'Cash', nav: "'cmd-bank'" },
-      { label: 'Profit', nav: "'cmd-money'" },
-      { label: 'Plan', nav: "'cmd-plan'", also: ["'cmd-revenue'", "'cmd-budget'"] }
+      { label: 'Spending', nav: "'cmd-bank'" },
+      { label: 'Profit', nav: "'cmd-money'" }
     ],
     more: [
       { label: 'Sync bank', when: () => has('bankSyncTxns') && safe(() => finBankData().connected, false), go: () => bankSyncTxns() },
@@ -791,6 +890,8 @@
       { label: 'Add a receipt', when: () => !!window.vnReceipts, go: () => window.vnReceipts.capture() },
       { get label(){ const n = window.vnReceipts ? window.vnReceipts.count() : 0; return 'Receipts' + (n ? ' (' + n + ')' : ''); }, when: () => !!window.vnReceipts, go: () => window.vnReceipts.open() },
       { head: 'Pages' },
+      /* Build 913: the plan, alerts, goals and budget, one page from "…". */
+      { label: 'Plan ahead: plan, alerts, goals, budget', nav: "'cmd-plan'" },
       { label: 'Past summaries and plans', nav: "'cmd-briefs'" },
       { label: 'Online orders', nav: "'cmd-orders'" }
     ],
