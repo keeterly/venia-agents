@@ -448,6 +448,20 @@ export const store = {
   // is yours alone (venia_personal). `dump` and `dumpMap` are the team's;
   // `mine` and `myMap` are yours, and only ever go on a board nobody else
   // can see (see syncFromBrainstorm).
+  // Build 908: the concept made from this board, if there is one, so the
+  // board can show it beside its title. Read only; null when none or when
+  // concepts aren't set up yet.
+  async conceptFor(boardId) {
+    if (this.mode !== 'cloud' || !boardId) return null;
+    try {
+      const { data, error } = await sb.from('venia_concepts').select('id,name,status')
+        .eq('workspace_id', WS).eq('board_id', boardId).in('status', ['active', 'draft'])
+        .order('updated_at', { ascending: false }).limit(1);
+      if (error || !data || !data.length) return null;
+      return data[0];
+    } catch (e) { return null; }
+  },
+
   async brainstormData() {
     if (this.mode !== 'cloud') return null;
     const { data, error } = await sb.from('venia_module_data').select('dump:data->dump, dumpMap:data->dumpMap')
