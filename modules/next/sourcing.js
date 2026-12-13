@@ -281,7 +281,8 @@
         const gone = !ln.styleId && ln.poId && String(ln.label).indexOf(ln.poId) >= 0;
         const nm = gone ? (runName(ln.poId) || 'A product no longer in the line') : ln.label;
         const what = [gone ? 'No longer in the line' : (ln.kind === 'run' ? 'Production run' : 'On an order'), ln.placement].filter(Boolean).join(' · ');
-        return '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(nm) + '</b>' + (what ? '<small>' + esc(what) + '</small>' : '') + '</span>'
+        // Build 878: a run whose product is gone still counts, so say so and open the run.
+        return '<div class="vn-row' + (gone ? ' vn-src-gone" role="button" tabindex="0" data-run="' + esc(ln.poId) : '') + '"><span class="vn-src-nm"><b>' + esc(nm) + '</b>' + (what ? '<small>' + esc(what) + '</small>' : '') + (gone ? '<small class="vn-src-gonehint">Its run is still open, so it counts here. Tap to see the run.</small>' : '') + '</span>'
           + '<span class="vn-rt"><b>' + esc(own(ln.qty, u).main) + '</b><small>' + esc(plural(ln.units, 'piece', 'pieces') + ' × ' + per + (ln.waste ? ' + ' + num(ln.waste) + '% waste' : '') + (ln.shrink ? ' + ' + num(ln.shrink) + '% shrinkage' : '')) + '</small></span></div>';
       }).join('') + '</div>';
     } else h += '<div class="vn-src-note">No open run or order uses it with an amount per piece yet.</div>';
@@ -428,14 +429,43 @@
     if (body && typeof window.vnBsHere === 'function') window.vnBsHere('material', id, m.name || '', body);   // Build 855: the pencil knows
     if (gs.length && body) body.addEventListener('click', ev => { const b = ev.target.closest('[data-g]'); if (b) window.vnBsOpenGoalFrom(b.getAttribute('data-g')); });
   }
+  /* Build 878: a run whose product is no longer on file can't open its run
+     page (the classic page needs the product), so it kept asking for fabric
+     with no way to clear it. Its own small sheet says what it is and offers
+     the classic Delete (which asks first and cancels its draft fabric
+     orders, as on the run page). */
+  function goneRun(rid, m){
+    const po = (typeof window.poList === 'function' ? safePo() : []).find(x => x && x.id === rid);
+    if (!po) return;
+    const it = (po.items || [])[0] || {};
+    const units = it.qty || po.units || 0;
+    const nm = runName(rid) || 'A product no longer on file';
+    const html = '<p class="vn-src-p">This run is for <b>' + esc(nm) + '</b>, a product that is no longer on file, so its run page can\'t open. While the run stays open it still counts toward what you need of ' + esc(m.name || 'this material') + '.</p>'
+      + '<div class="vn-list"><div class="vn-row vn-src-fact"><span>Run</span><span class="vn-rt">' + esc(rid) + '</span></div>'
+      + '<div class="vn-row vn-src-fact"><span>Units</span><span class="vn-rt">' + esc(String(units)) + '</span></div>'
+      + '<div class="vn-row vn-src-fact"><span>Status</span><span class="vn-rt">' + esc(String(po.status || 'draft').replace(/^./, c => c.toUpperCase())) + '</span></div></div>'
+      + '<p class="vn-src-p">If you\'re not making it, delete the run. You\'ll be asked first, and its draft fabric orders are cancelled with it. Orders already placed with a mill stay.</p>'
+      + '<button type="button" class="vn-src-del">Delete this run</button>';
+    const body = VN.sheet('Run for a product no longer on file', html);
+    const b = body && $('.vn-src-del', body);
+    if (b) b.addEventListener('click', async () => {
+      let keep = null; try { keep = RS_DRAFT; } catch(e){ return; }   // the classic page's run being edited (a top-level let)
+      try { RS_DRAFT = JSON.parse(JSON.stringify(po)); } catch(e){ return; }
+      VN.closeSheet();
+      try { await window.rsDelete(); } finally { try { if (RS_DRAFT && RS_DRAFT.id === rid) RS_DRAFT = keep; } catch(e){} }
+      VN.schedule();
+    });
+  }
+  function safePo(){ try { return window.poList() || []; } catch(e){ return []; } }
   function openFabric(id){
     const d = rows(); const r = d && d.rows.find(x => x.m.id === id); if (!r) return;
     // Same handlers as the classic row's two buttons, and the classic PO.
-    const opts = r.vendor ? {} : { action: { label: 'Order this material', run: () => { VN.closeSheet(); call('poOrderFabric', id); VN.schedule(); } } };
+    const opts = r.vendor ? {} : { action: { label: 'Order', run: () => { VN.closeSheet(); call('poOrderFabric', id); VN.schedule(); } } };
     opts.more = [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }];
     const body = VN.sheet(r.m.name || 'Fabric', fabricHtml(r), opts);
     body.addEventListener('click', ev => {
       const p = ev.target.closest('[data-po]'); if (p) { const po = p.dataset.po; VN.closeSheet(); call('poOpenModal', po); return; }
+      const rn = ev.target.closest('[data-run]'); if (rn) { goneRun(rn.dataset.run, r.m); return; }   // Build 878
       const a = ev.target.closest('[data-act="open"]'); if (!a) return;
       VN.closeSheet(); call('openMatModal', id);
     });
