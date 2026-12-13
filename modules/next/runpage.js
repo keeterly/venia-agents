@@ -61,6 +61,14 @@
       if (pill && /not dated/i.test(pill.textContent || '')) $$('span', facts).forEach(sp => { if (/^No in-stock date$/i.test((sp.textContent || '').trim())) sp.classList.add('vn-rp-hide'); });
     }
     if (pill) { pill.classList.add('vn-rp-pill'); if (facts) facts.after(pill); else if (meta) meta.appendChild(pill); }
+    // Build 912: a one-off piece says who it is for, one quiet line.
+    try {
+      if (d && d.oneOff && meta) {
+        const o = document.createElement('div'); o.className = 'vn-rp-for vn-rp-one';
+        o.innerHTML = '<span>One-off</span>' + (d.oneOff.who ? '<em>for ' + VN.esc(d.oneOff.who) + '</em>' : '<em>not part of the season plan</em>');
+        meta.appendChild(o);
+      }
+    } catch(e){}
     // Build 853: the Brainstorm goals this run is for, one quiet line.
     try {
       const rid0 = del && (/rsDelete\('([^']+)'/.exec(del.getAttribute('onclick') || '') || [])[1];

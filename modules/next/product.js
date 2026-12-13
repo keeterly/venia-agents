@@ -66,6 +66,8 @@
     /* "+ Run" is the primary on Production; these are its other ways in. */
     { grp: 'make', label: 'Start a production run', when: () => !onProd(), go: () => call('rsPickStyle') },
     { grp: 'make', label: 'Run for another product', when: onProd, go: () => call('rsPickStyle') },
+    /* Build 912: one piece for someone, next to any season run. */
+    { grp: 'make', label: 'Make a one-off piece', when: () => curPage() === 'production' && !!(VN.production && VN.production.oneOff), go: () => VN.production.oneOff() },
     { grp: 'make', label: 'SKUs', when: () => onProd() && invOn(), go: () => goPage('articles'), is: () => curPage() === 'articles' },
     { grp: 'make', label: 'New purchase order', when: onProd, go: () => call('poNewChoose') },
     /* Same onclick as the rail's "Sourcing →" and "Line Sheets →" items. */
@@ -217,6 +219,8 @@
   const tlAll = b => /^all seasons$/i.test((b.textContent || '').trim());
   function seasonNow(){
     if (seasonView() === 'tl') { const a = tlPills().find(b => b.classList.contains('active')); return a && !tlAll(a) ? a.textContent.trim() : ''; }
+    // Build 912: Production opens on every season (VN.ppAll, memory only).
+    if (seasonView() === 'prod' && VN.ppAll !== false) return '';
     const sel = viewSel(seasonView()); return sel ? sel.value : '';
   }
   function useSelect(sel, v){
@@ -236,6 +240,12 @@
       run: () => { b.click(); VN.schedule(); setTimeout(VN.schedule, 150); } })));
     const sel = viewSel(v);
     const opts = sel ? [...sel.options].map(o => ({ v: o.value, l: o.value ? o.textContent.trim() : 'All seasons' })) : [];
+    if (v === 'prod') {
+      // Build 912: Production's own "All seasons" (the classic select has none).
+      const rp = () => { VN.schedule(); setTimeout(() => { try { VN.production.repaint(); } catch(e){} VN.schedule(); }, 60); };
+      return [{ head: 'Season' }, { label: 'All seasons', on: VN.ppAll !== false, run: () => { VN.ppAll = true; rp(); } }]
+        .concat(opts.map(o => ({ label: o.l, on: VN.ppAll === false && o.v === now, run: () => { VN.ppAll = false; useSelect(ppSel(), o.v); rp(); } })));
+    }
     return [{ head: 'Season' }].concat(opts.map(o => ({ label: o.l, on: o.v === now, run: () => pickSeason(o.v) })));
   }
   function openSeasonMenu(b){
