@@ -499,8 +499,10 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     VN.closeSheet();
     try { window.showToast && window.showToast('Set up. Change it any time in Brand and Settings › Modules'); } catch(e){}
     render(true);
-    // Then Brand, where the kit carries on from these answers.
+    // Then Brand, where the kit carries on from these answers, and (Build 896)
+    // the first questions about the brand, starting after the ones just answered.
     try { window.cpGoto('br'); } catch(e){}
+    setTimeout(() => { try { if (VN.brandInterview) VN.brandInterview('basics'); } catch(e){} }, 400);
   }
   VN.aboutBusiness = aboutSheet;
 

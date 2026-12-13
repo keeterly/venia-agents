@@ -169,6 +169,7 @@
     const n = (k) => Array.isArray(t[k]) ? t[k].length : 0;
     return [
       ...(setupDue() ? [{ k: 'setup', done: false, setup: true, text: 'Set up your brand', sub: 'A few questions about what you make and who it is for, then the modules that fit.', label: 'Start', go: () => VN.aboutBusiness() }] : []),
+      { k: 'basics', done: (() => { const c = sessCount(SESSIONS[0]); return c.done === c.all; })(), text: 'Tell us about your brand', sub: 'Five quick questions, the way a good agency starts. Skip any you like.', label: 'Start', go: () => interview('basics') },
       { k: 'oneliner', done: !!val(p.oneliner), text: 'Add a one-line description', sub: 'The sentence that says what you make or do.', label: 'Add it', go: () => sheetWho('oneliner') },
       { k: 'customer', done: !!val(p.customer), text: 'Say who it is for', sub: 'The person you make it for, in a line.', label: 'Add it', go: () => sheetWho('customer') },
       { k: 'colours', done: !!val(p.palette), text: 'Add your colours', sub: 'By name and code, so decks and posts match.', label: 'Add colours', go: () => sheetYourLook('colours') },
@@ -681,6 +682,198 @@
   }
   const SHEET = { who: () => sheetWho(), style: () => sheetYourLook(), colours: () => sheetYourLook('colours'), fonts: () => sheetYourLook('fonts'), system: () => sheetYourLook('sizes'), logo: () => sheetYourLook('logo'), look: sheetLook, voice: sheetVoice, desc: sheetDesc };
 
+  /* ── Builds 896-899: GETTING TO KNOW THE BRAND ──────────────────────────
+     Keeter, Dec 12: brand onboarding "through a series of simple questions
+     the best Creative Agency would do to onboard a client and develop them",
+     so Brand has "a comprehensive understanding on who the user / business
+     is". Six short sessions, one question at a time; any can be skipped,
+     each answer is kept the moment it's given, and a session picks up where
+     it was left. Answers live in one new optional field, brPrefs.answers
+     {id: {a, at, prev, skip}}. A question about something Brand already
+     keeps (name, one-liner, customer, beliefs, voice, mood, references)
+     reads and writes that field instead, so nothing is asked or kept twice.
+     Nothing here names any one brand or assumes what it makes. */
+  const SESSIONS = [
+    { k: 'basics', t: 'The basics', sub: 'What you make, and why', qs: [
+      { id: 'name', q: 'What is your brand called?', ph: 'Your brand name', field: 'name' },
+      { id: 'make', q: 'What do you make or do?', ph: 'In your own words', chips: ['Clothing', 'Accessories', 'Homeware', 'Beauty', 'Food and drink', 'Art and objects', 'A service'], multi: true },
+      { id: 'oneliner', q: 'Say it in one sentence.', hint: 'The line you would want someone to repeat about you.', ph: 'We make…', field: 'oneliner' },
+      { id: 'why', q: 'Why did you start it?', hint: 'The real reason, not the pitch.', rows: 3 },
+      { id: 'where', q: 'Where do people buy from you?', chips: ['Your website', 'Shops and stockists', 'Markets and events', 'Social media', 'By appointment'], multi: true }
+    ] },
+    { k: 'customer', t: 'Who it is for', sub: 'The person you make it for', qs: [
+      { id: 'customer', q: 'Who is it for?', hint: 'One person, as specifically as you can.', ph: 'Someone who…', field: 'customer' },
+      { id: 'life', q: 'What is going on in their life when they find you?', rows: 3 },
+      { id: 'instead', q: 'What would they buy if you did not exist?' },
+      { id: 'feel', q: 'How should they feel when they use what you make?', chips: ['Confident', 'Calm', 'Seen', 'Excited', 'Looked after', 'Curious', 'Free'], multi: true },
+      { id: 'find', q: 'Where do they hear about brands like yours?', chips: ['Instagram', 'TikTok', 'Friends', 'Press', 'Shops', 'Search', 'Events'], multi: true }
+    ] },
+    { k: 'stand', t: 'What you stand for', sub: 'Beliefs, limits and voice', qs: [
+      { id: 'believe', q: 'What do you believe that others in your field do not?', rows: 3, field: 'manifesto' },
+      { id: 'never', q: 'What would you never do?', hint: 'A limit you would keep even if it cost you sales.', rows: 2 },
+      { id: 'voice', q: 'Three words for how you sound.', chips: ['Calm', 'Warm', 'Exact', 'Playful', 'Bold', 'Quiet', 'Witty', 'Poetic', 'Direct'], multi: true, field: 'voice' },
+      { id: 'person', q: 'If the brand were a person, who would they be?', hint: 'How they dress, talk, and spend a Sunday.', rows: 3 }
+    ] },
+    { k: 'sit', t: 'Where you sit', sub: 'Who you are next to, and how you differ', qs: [
+      { id: 'admire', q: 'Which brands do you admire, and why?', hint: 'Two or three, from any field.', rows: 3 },
+      { id: 'notlike', q: 'Which brands are you not like?', hint: 'The ones people might mix you up with.', rows: 2 },
+      { id: 'different', q: 'What makes you different from them?', rows: 3 },
+      { id: 'price', q: 'Where do your prices sit?', chips: ['Accessible', 'Mid-range', 'Premium', 'Luxury'] }
+    ] },
+    { k: 'going', t: 'Where you are going', sub: 'Goals, and what is in the way', qs: [
+      { id: 'year', q: 'What do you want to be true a year from now?', rows: 3 },
+      { id: 'three', q: 'And in three years?', rows: 3 },
+      { id: 'win', q: 'How will you know it is working?', hint: 'A number, a name, or a feeling.', rows: 2 },
+      { id: 'block', q: 'What is most in the way right now?', rows: 2 }
+    ] },
+    { k: 'look', t: 'Look and feel', sub: 'Mood, references, and what to avoid', qs: [
+      { id: 'mood', q: 'A few words for the mood.', chips: ['Quiet', 'Raw', 'Polished', 'Warm', 'Bold', 'Playful', 'Dark', 'Light', 'Natural', 'Technical'], multi: true, field: 'aesthetic' },
+      { id: 'refs', q: 'Films, places, artists or eras you look to.', rows: 2, field: 'refs' },
+      { id: 'ownColours', q: 'Which colours feel like yours?', ph: 'Like stone, ink and a deep red' },
+      { id: 'avoid', q: 'What should it never look like?', rows: 2 }
+    ] }
+  ];
+  const ALLQ = SESSIONS.flatMap(s => s.qs.map(q => Object.assign({ s: s.k }, q)));
+  const answers = () => safe(() => { const a = prefs().answers; return a && typeof a === 'object' && !Array.isArray(a) ? a : {}; }, {});
+  const fieldVal = (q) => q.field === 'name' ? bizName() : q.field ? val(prefs()[q.field]) : '';
+  const ansOf = (q) => q.field ? fieldVal(q) : val((answers()[q.id] || {}).a);
+  const isDone = (q) => !!ansOf(q) || !!(answers()[q.id] || {}).skip;
+  const sessOf = (k) => SESSIONS.find(s => s.k === k) || SESSIONS[0];
+  const sessCount = (s) => ({ n: s.qs.filter(q => !!ansOf(q)).length, done: s.qs.filter(isDone).length, all: s.qs.length });
+  function setAnswer(q, text, skip){
+    const S = window.STATE; if (!S) return false;
+    if (!S.brPrefs || typeof S.brPrefs !== 'object' || Array.isArray(S.brPrefs)) S.brPrefs = {};
+    const A = (S.brPrefs.answers && typeof S.brPrefs.answers === 'object' && !Array.isArray(S.brPrefs.answers)) ? S.brPrefs.answers : (S.brPrefs.answers = {});
+    const was = A[q.id] || {}, now = new Date().toISOString();
+    text = skip ? '' : val(text);
+    if (!text) {
+      // Skip, or Next on an empty box: an answer already given stays.
+      if (ansOf(q)) return false;
+      A[q.id] = { at: now, skip: true };
+    } else if (q.field) {
+      if (q.field === 'name') { if (text !== bizName() && typeof window.careDefaultsSet === 'function') { try { window.careDefaultsSet('brand', text); } catch(e){} } }
+      else if (text !== val(S.brPrefs[q.field])) S.brPrefs[q.field] = text;
+      A[q.id] = { at: now };
+    } else {
+      // When it was answered (Build 899 asks again after 90 days), and the
+      // answer before, so a change never loses the old one.
+      const old = val(was.a), rec = { at: now, a: text };
+      if (old && old !== text) rec.prev = old; else if (was.prev) rec.prev = was.prev;
+      A[q.id] = rec;
+    }
+    try { if (typeof window.dbSet === 'function') window.dbSet('brPrefs', S.brPrefs); } catch(e){}
+    try { if (typeof window.save === 'function') window.save(); } catch(e){}
+    return true;
+  }
+  /* One question at a time. Quick picks fill the box; the box is the answer. */
+  function interview(key, startId, single){
+    const s = sessOf(key);
+    let i = startId ? Math.max(0, s.qs.findIndex(q => q.id === startId)) : s.qs.findIndex(q => !isDone(q));
+    if (i < 0) i = 0;
+    const bd = VN.sheet(s.t, '<div class="vn-br-form vn-br-ask"></div>', { onClose: () => VN.schedule() });
+    const box = bd.querySelector('.vn-br-ask');
+    const keep = (skip) => { const q = s.qs[i], ta = box.querySelector('#vbr-ans'); setAnswer(q, skip ? '' : (ta ? ta.value : ''), skip); };
+    const nextSession = () => SESSIONS.find(x => x.k !== s.k && sessCount(x).done < x.qs.length) || null;
+    const paint = () => {
+      if (i >= s.qs.length || (single && i !== s.qs.findIndex(q => q.id === startId))) return finish();
+      const q = s.qs[i], cur = ansOf(q);
+      const picked = new Set(cur.split(/\s*,\s*/).map(x => x.toLowerCase()).filter(Boolean));
+      box.innerHTML = (single ? '' : '<div class="vn-br-ask-p"><span>' + (i + 1) + ' of ' + s.qs.length + '</span><span class="vn-br-bar"><i style="width:' + Math.round(i / s.qs.length * 100) + '%"></i></span></div>')
+        + '<div class="vn-br-ask-q">' + esc(q.q) + '</div>' + (q.hint ? '<small class="vn-br-ask-h">' + esc(q.hint) + '</small>' : '')
+        + (q.chips ? '<div class="vn-br-pairs vn-br-ask-c">' + q.chips.map(c => '<button type="button" class="vn-br-pill' + (picked.has(c.toLowerCase()) ? ' on' : '') + '" data-chip="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' : '')
+        + (q.rows ? '<textarea class="vn-br-in" id="vbr-ans" rows="' + q.rows + '" placeholder="' + esc(q.ph || 'In your own words') + '">' + esc(cur) + '</textarea>'
+          : '<input class="vn-br-in" id="vbr-ans" value="' + esc(cur) + '" placeholder="' + esc(q.ph || (q.chips ? 'Pick above, or write your own' : 'In your own words')) + '">')
+        + '<div class="vn-br-ask-b">' + (i > 0 && !single ? '<button type="button" class="vn-br-pill" data-a="back">Back</button>' : '<span></span>')
+        + '<span class="vn-br-ask-r"><button type="button" class="vn-br-pill vn-br-ask-skip" data-a="skip">Skip</button><button type="button" class="vn-br-next-b" data-a="next">' + (single || i === s.qs.length - 1 ? 'Done' : 'Next') + '</button></span></div>';
+      if (!VN.isPhone()) setTimeout(() => { const el = box.querySelector('#vbr-ans'); if (el) try { el.focus(); } catch(e){} }, 40);
+    };
+    const finish = () => {
+      const c = sessCount(s), nx = single ? null : nextSession();
+      box.innerHTML = '<div class="vn-br-ask-q">' + (single ? 'Kept.' : esc(s.t) + ': ' + c.n + ' of ' + c.all + ' answered.') + '</div>'
+        + '<small class="vn-br-ask-h">' + esc(single ? 'Your brand brief has it now.' : 'Your brand brief and Enigma use these from now on. You can change any answer from the brief.') + '</small>'
+        + (s.k === 'look' && !single ? '<small class="vn-br-ask-h">' + esc('Try the ' + LOOKS[suggestLook()][0] + ' look as a starting point in Your look.') + '</small>' : '')
+        + '<div class="vn-br-ask-b"><span></span><span class="vn-br-ask-r">'
+        + (s.k === 'look' && !single ? '<button type="button" class="vn-br-pill" data-a="look">Open Your look</button>' : '')
+        + (nx ? '<button type="button" class="vn-br-pill" data-a="close">Later</button><button type="button" class="vn-br-next-b" data-a="go" data-k="' + nx.k + '">Next: ' + esc(nx.t) + '</button>'
+              : '<button type="button" class="vn-br-next-b" data-a="close">Close</button>') + '</span></div>';
+      VN.schedule();
+    };
+    box.addEventListener('click', ev => {
+      const ch = ev.target.closest('[data-chip]'), b = ev.target.closest('[data-a]');
+      if (ch) {
+        const q = s.qs[i], ta = box.querySelector('#vbr-ans'); if (!ta) return;
+        const c = ch.dataset.chip;
+        if (!q.multi) { ta.value = c; box.querySelectorAll('[data-chip]').forEach(x => x.classList.toggle('on', x === ch)); return; }
+        const list = ta.value.split(/\s*,\s*/).filter(Boolean), at = list.findIndex(x => x.toLowerCase() === c.toLowerCase());
+        if (at >= 0) list.splice(at, 1); else list.push(c);
+        ta.value = list.join(', '); ch.classList.toggle('on', at < 0);
+        return;
+      }
+      if (!b) return;
+      const a = b.dataset.a;
+      if (a === 'next') { keep(false); i++; paint(); }
+      else if (a === 'skip') { keep(true); i++; paint(); }
+      else if (a === 'back') { i = Math.max(0, i - 1); paint(); }
+      else if (a === 'close') VN.closeSheet();
+      else if (a === 'go') interview(b.dataset.k);
+      else if (a === 'look') sheetYourLook('start');
+    });
+    box.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); const n = box.querySelector('[data-a="next"]'); if (n) n.click(); } });
+    paint();
+    return bd;
+  }
+  VN.brandInterview = interview;
+  // The starter look closest to the mood words they picked.
+  function suggestLook(){
+    const m = (ansOf(ALLQ.find(q => q.id === 'mood')) || '').toLowerCase();
+    const map = [[/quiet|calm|minimal/, 0], [/polished|classic|elegant/, 1], [/bold|dark|editorial/, 2], [/warm|natural|raw/, 3], [/playful|light|bright/, 4], [/technical|industrial/, 5]];
+    const hit = map.find(x => x[0].test(m));
+    return hit ? hit[1] : 0;
+  }
+
+  /* ── Build 898: the brand brief ─────────────────────────────────────── */
+  function briefSections(){
+    return SESSIONS.map(s => ({ s, rows: s.qs.map(q => ({ q, a: ansOf(q) })).filter(r => r.a) })).filter(x => x.rows.length);
+  }
+  function briefText(){
+    const nm = bizName() || 'The brand';
+    return nm + ': brand brief\n\n' + briefSections().map(x => x.s.t.toUpperCase() + '\n' + x.rows.map(r => r.q.q + ' ' + r.a).join('\n')).join('\n\n');
+  }
+  window.veniaBrandBrief = () => safe(() => briefSections().map(x => ({ section: x.s.t, items: x.rows.map(r => ({ id: r.q.id, question: r.q.q, answer: r.a })) })), []);
+  function sheetBrief(){
+    const secs = briefSections();
+    const bd = VN.sheet('Brand brief', '<div class="vn-br-form vn-br-brief">'
+      + (secs.length ? secs.map(x => '<section class="vn-br-lk-sec"><div class="vn-br-lk-h">' + esc(x.s.t) + '</div><div class="vn-list">'
+          + x.rows.map(r => '<button type="button" class="vn-row vn-br-krow" data-s="' + x.s.k + '" data-q="' + r.q.id + '"><span class="vn-br-km"><span class="vn-br-kt">' + esc(r.q.q) + '</span><span class="vn-br-kv">' + esc(r.a) + '</span></span><span class="vn-br-chev" aria-hidden="true">›</span></button>').join('')
+          + '</div></section>').join('')
+        : '<p class="vn-br-none">Nothing yet. Answer a few questions and the brief writes itself.</p>')
+      + '<p class="vn-br-used">Enigma reads this before every draft. Tap an answer to change it.</p></div>', {
+      action: { label: 'Answer more', run: () => { const s = SESSIONS.find(x => sessCount(x).done < x.qs.length) || SESSIONS[0]; interview(s.k); } },
+      more: [{ label: 'Write it up with Enigma', run: () => { VN.closeSheet(); VN.askEnigma('Write our brand brief as a short, well-made document a new designer or agency could read in five minutes, from these answers. Keep every fact as it is and add nothing we did not say. Then save it to the Brand library.\n\n' + briefText()); } },
+        { label: 'Copy the brief', run: () => { try { navigator.clipboard.writeText(briefText()).then(() => toast('Copied')); } catch(e){} } }]
+    });
+    bd.addEventListener('click', ev => { const r = ev.target.closest('[data-q]'); if (r) interview(r.dataset.s, r.dataset.q, true); });
+  }
+  function briefHTML(){
+    const tot = SESSIONS.reduce((m, s) => { const c = sessCount(s); m.n += c.n; m.all += c.all; return m; }, { n: 0, all: 0 });
+    const rows = SESSIONS.map(s => { const c = sessCount(s);
+      return '<button type="button" class="vn-row vn-br-krow vn-br-srow" data-ask="' + s.k + '"><span class="vn-br-km"><span class="vn-br-kt">' + esc(s.t) + '</span><small>' + esc(s.sub) + '</small></span>'
+        + '<span class="vn-br-scount' + (c.done === c.all ? ' done' : '') + '">' + (c.done === c.all ? (c.n === c.all ? 'Done' : c.n + ' of ' + c.all) : c.n ? c.n + ' of ' + c.all : 'Start') + '</span></button>'; }).join('');
+    return '<div class="vn-br-sec vn-br-sec-row"><span>Your brand, in your words</span>' + (tot.n ? '<button type="button" class="vn-br-pill" data-go="brief">Read the brief</button>' : '') + '</div>'
+      + '<div class="vn-list vn-br-klist vn-br-slist">' + rows + '</div>';
+  }
+
+  /* ── Build 899: it keeps developing ──────────────────────────────────── */
+  const OLD = 90 * 86400000;
+  function nextQuestion(){
+    const A = answers();
+    const open = ALLQ.find(q => !isDone(q));
+    if (open) return { q: open, kind: 'open' };
+    const stale = ALLQ.filter(q => !q.field && val((A[q.id] || {}).a) && Date.now() - Date.parse((A[q.id] || {}).at || 0) > OLD)
+      .sort((x, y) => Date.parse(A[x.id].at) - Date.parse(A[y.id].at))[0];
+    return stale ? { q: stale, kind: 'stale' } : null;
+  }
+  function stillTrue(q){ const a = answers()[q.id]; if (!a) return; setAnswer(q, a.a, false); toast('Kept'); VN.schedule(); }
   /* ── the home page ────────────────────────────────────────────────────── */
   /* Build 889: once the kit is complete, one small prompt that keeps the
      brand looked after, a different one each week (no storage). */
@@ -692,6 +885,13 @@
   ];
   const weekNo = () => Math.floor((Date.now() / 86400000 + 3) / 7);
   function careHTML(){
+    // Build 899: the brand keeps developing. The next question nobody has
+    // answered, or once everything is answered, one answer over 90 days old.
+    const nq = safe(nextQuestion, null);
+    if (nq && nq.kind === 'open') return '<div class="vn-br-next vn-br-care"><div class="vn-br-next-t"><span>This week’s question · ' + esc(sessOf(nq.q.s).t) + '</span><b>' + esc(nq.q.q) + '</b>' + (nq.q.hint ? '<small>' + esc(nq.q.hint) + '</small>' : '') + '</div>'
+      + '<button type="button" class="vn-br-next-b vn-br-next-q" data-go="ask1" data-q="' + nq.q.id + '">Answer</button></div>';
+    if (nq && nq.kind === 'stale') return '<div class="vn-br-next vn-br-care"><div class="vn-br-next-t"><span>Is this still true?</span><b>' + esc(nq.q.q) + '</b><small>' + esc(clip(ansOf(nq.q), 160)) + '</small></div>'
+      + '<span class="vn-br-ask-r"><button type="button" class="vn-br-next-b vn-br-next-q" data-go="ask1" data-q="' + nq.q.id + '">Change it</button><button type="button" class="vn-br-next-b" data-go="still" data-q="' + nq.q.id + '">Still true</button></span></div>';
     const c = CARE[weekNo() % CARE.length];
     return '<div class="vn-br-next vn-br-care"><div class="vn-br-next-t"><span>Your kit is complete · this week</span><b>' + esc(c.text) + '</b><small>' + esc(c.sub) + '</small></div>'
       + '<button type="button" class="vn-br-next-b vn-br-next-q" data-go="care" data-care="' + c.k + '">' + esc(c.label) + '</button></div>';
@@ -739,7 +939,7 @@
     const voiceV = val(p.voice) ? esc(clip(p.voice, 60)) + (td ? ' · tone document in use' : '') : td ? 'Tone document in use' : (ap || av) ? esc(ap + ' words to use · ' + av + ' to avoid') : '';
     const look = [val(p.aesthetic), val(p.refs)].filter(Boolean).join(' · ');
     const dtext = db && val(db.text);
-    return hero + nextHTML(all)
+    return hero + nextHTML(all) + briefHTML()
       + '<div class="vn-br-sec">Your kit</div>'
       + '<div class="vn-list vn-br-klist">'
       + row('style', 'Your look', lookMini(p, cs), !cs.length && !val(p.fontHead) && !files('logo').length)
@@ -753,9 +953,13 @@
     if (!k) {
       k = document.createElement('div'); k.className = 'vn-br-kit';
       k.addEventListener('click', ev => {
+        const sk = ev.target.closest('[data-ask]'); if (sk) { interview(sk.dataset.ask); return; }
         const b = ev.target.closest('[data-go]'); if (!b) return;
         const g = b.dataset.go;
         if (g === 'next') { const n = parts().find(x => !x.done); if (n) n.go(); }
+        else if (g === 'brief') sheetBrief();
+        else if (g === 'ask1') { const q = ALLQ.find(x => x.id === b.dataset.q); if (q) interview(q.s, q.id, true); }
+        else if (g === 'still') { const q = ALLQ.find(x => x.id === b.dataset.q); if (q) stillTrue(q); }
         else if (g === 'care') { const k = b.dataset.care; if (k === 'words') toRow('words'); else if (SHEET[k]) SHEET[k](); }
         else if (SHEET[g]) SHEET[g]();
         VN.schedule();
