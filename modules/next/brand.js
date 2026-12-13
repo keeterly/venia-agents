@@ -173,8 +173,8 @@
       { k: 'voice', done: !!val(p.voice) || !!td, text: 'Describe your voice in three words', sub: 'So every draft, and every new writer, sounds like you.', label: 'Add them', go: sheetVoice },
       { k: 'words', done: (n('approved') > 0 && n('avoid') > 0) || !!td, text: 'Add words to use and avoid', sub: 'Every draft is checked against them.', label: 'Add words', go: () => toRow('words') },
       { k: 'desc', done: !!(db && val(db.text)), text: 'Write your brand description', sub: 'The paragraph editors paste. The press kit uses it.', label: 'Write it', go: sheetDesc },
-      { k: 'fonts', done: !!(fb && val(fb.text)), text: 'Name your fonts', sub: 'So decks and posts use the same type.', label: 'Add fonts', go: sheetFonts },
-      { k: 'logo', done: !!(lb && val(lb.text)), text: 'Say where your logo files are', sub: 'A link or a folder anyone can find.', label: 'Add it', go: sheetLogo }
+      { k: 'fonts', done: !!(fb && val(fb.text)) || files('font').length > 0, text: 'Name your fonts', sub: 'So decks and posts use the same type.', label: 'Add fonts', go: sheetFonts },
+      { k: 'logo', done: !!(lb && val(lb.text)) || files('logo').length > 0, text: 'Add your logo', sub: 'The files, so anyone can download the right one.', label: 'Add it', go: sheetLogo }
     ];
   }
 
@@ -229,7 +229,19 @@
       + '<div class="vn-br-prev"></div>' + usedLine('colours'),
       (b) => savePrefs({ palette: palJoin(v(b, 'vbr-palette')) }));
     const ta = body.querySelector('#vbr-palette'), pv = body.querySelector('.vn-br-prev');
-    const paint = () => { pv.innerHTML = swatchHTML(colours(palJoin(ta.value))); };
+    // Build 888: each colour with its own Copy (the code, or the name when there's no code).
+    const paint = () => {
+      const cs = colours(palJoin(ta.value));
+      pv.innerHTML = cs.length ? '<div class="vn-list vn-br-cols">' + cs.map((c, i) => '<div class="vn-row vn-br-col"><span class="vn-br-chip' + (c.fill ? '' : ' blank') + '"' + (c.fill ? ' style="background:' + esc(c.fill) + '"' : '') + '></span>'
+        + '<span class="vn-br-km"><span class="vn-br-kt">' + esc(c.name) + '</span>' + (c.code ? '<small>' + esc(c.code) + '</small>' : '') + '</span>'
+        + '<button type="button" class="vn-br-pill" data-i="' + i + '">Copy</button></div>').join('') + '</div>' : '';
+      pv.__cs = cs;
+    };
+    pv.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-i]'); if (!b || !pv.__cs) return;
+      const c = pv.__cs[+b.dataset.i]; if (!c) return;
+      try { navigator.clipboard.writeText(c.code || c.name).then(() => toast('Copied ' + (c.code || c.name))); } catch(e){}
+    });
     ta.addEventListener('input', paint); paint();
   }
   function blurbSheet(title, re, newTitle, label, ph, usedKey, rows){
@@ -237,8 +249,90 @@
     sheet(title, fld('vbr-blurb', label, b ? b.text : '', { rows: rows || 4, ph: ph }) + usedLine(usedKey),
       (body) => saveBlurb(b, newTitle, v(body, 'vbr-blurb')));
   }
-  const sheetFonts = () => blurbSheet('Fonts', FONT, 'Fonts', 'Your fonts and where each one is used', 'Headings: …\nBody text: …', 'fonts');
-  const sheetLogo = () => blurbSheet('Logo', LOGO, 'Logo', 'Where your logo files are', 'A link or a folder', 'logo', 3);
+  /* ── Build 888: logo and font FILES ───────────────────────────────────
+     Kept in a private storage bucket (venia-brand), read back through
+     short-lived links; anyone with access can download, anyone who can edit
+     Brand can add. The list is a new optional field, brPrefs.files
+     [{id, kind:'logo'|'font', name, path, type, size, at, removed}], so a
+     removed file is only hidden (with Undo) and its stored copy is kept. */
+  const BUCKET = 'venia-brand', MAXB = 25 * 1024 * 1024;
+  const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', svg: 'image/svg+xml', webp: 'image/webp', gif: 'image/gif', pdf: 'application/pdf',
+    ai: 'application/postscript', eps: 'application/postscript', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', zip: 'application/zip' };
+  const ACCEPT = { logo: '.png,.jpg,.jpeg,.svg,.webp,.gif,.pdf,.ai,.eps,.zip', font: '.woff,.woff2,.ttf,.otf,.zip' };
+  const sbc = () => window.__sbClient || null;
+  const files = (kind) => safe(() => { const f = prefs().files; return Array.isArray(f) ? f.filter(x => x && x.path && !x.removed && (!kind || x.kind === kind)) : []; }, []);
+  function setFiles(next){
+    const S = window.STATE; if (!S) return;
+    if (!S.brPrefs || typeof S.brPrefs !== 'object' || Array.isArray(S.brPrefs)) S.brPrefs = {};
+    S.brPrefs.files = next;
+    try { if (typeof window.dbSet === 'function') window.dbSet('brPrefs', S.brPrefs); } catch(e){}
+    try { if (typeof window.save === 'function') window.save(); } catch(e){}
+  }
+  const allFiles = () => { const f = prefs().files; return Array.isArray(f) ? f.slice() : []; };
+  const size = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  async function upload(kind, file){
+    const ext = String(file.name || '').split('.').pop().toLowerCase();
+    const type = TYPES[ext];
+    if (!type || ACCEPT[kind].split(',').indexOf('.' + ext) < 0) { toast('That kind of file can’t be kept here'); return false; }
+    if (file.size > MAXB) { toast('Files up to 25 MB'); return false; }
+    const cl = sbc(); if (!cl) { toast('Sign in to keep files'); return false; }
+    const safeName = String(file.name).replace(/[^\w.\- ]+/g, '').replace(/\s+/g, '-').slice(-80) || ('file.' + ext);
+    const path = 'main/' + kind + '/' + Date.now().toString(36) + '-' + safeName;
+    try {
+      const up = await cl.storage.from(BUCKET).upload(path, file, { upsert: false, contentType: type });
+      if (up && up.error) throw up.error;
+    } catch(e){ console.warn('[VN brand] upload', e); toast('The file didn’t upload. Try again in a moment'); return false; }
+    const all = allFiles();
+    all.push({ id: 'BF' + Date.now().toString(36), kind, name: String(file.name).slice(0, 120), path, type, size: file.size, at: new Date().toISOString() });
+    setFiles(all);
+    return true;
+  }
+  async function download(f){
+    const cl = sbc(); if (!cl) { toast('Sign in to download'); return; }
+    try {
+      const r = await cl.storage.from(BUCKET).createSignedUrl(f.path, 600, { download: f.name });
+      const url = r && r.data && r.data.signedUrl; if (!url) throw new Error('no link');
+      const a = document.createElement('a'); a.href = url; a.rel = 'noopener'; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+    } catch(e){ console.warn('[VN brand] download', e); toast('The file didn’t download. Try again in a moment'); }
+  }
+  function removeFile(id, again){
+    const before = allFiles(), i = before.findIndex(x => x && x.id === id); if (i < 0) return;
+    const name = before[i].name;
+    const next = before.map(x => x && x.id === id ? Object.assign({}, x, { removed: true }) : x);
+    setFiles(next); again(); VN.schedule();
+    if (VN.undoBar) VN.undoBar('Removed ' + clip(name, 40), () => { setFiles(allFiles().map(x => x && x.id === id ? Object.assign({}, x, { removed: false }) : x)); again(); });
+  }
+  function fileList(kind, box){
+    const fs = files(kind);
+    box.innerHTML = (fs.length ? '<div class="vn-list vn-br-files">' + fs.map(f => '<div class="vn-row vn-br-file" data-id="' + esc(f.id) + '">'
+        + '<span class="vn-br-km"><span class="vn-br-kt">' + esc(f.name) + '</span><small>' + esc(size(+f.size || 0)) + '</small></span>'
+        + '<button type="button" class="vn-br-pill" data-act="get">Download</button><button type="button" class="vn-dots vn-br-fmore" data-act="more" aria-label="More">…</button></div>').join('') + '</div>' : '')
+      + '<label class="vn-br-add"><input type="file" accept="' + ACCEPT[kind] + '" hidden><span>' + (fs.length ? 'Add another file' : (kind === 'logo' ? 'Add a logo file' : 'Add a font file')) + '</span></label>';
+    const again = () => fileList(kind, box);
+    box.onclick = (ev) => {
+      const b = ev.target.closest('[data-act]'); if (!b) return;
+      const f = files(kind).find(x => x.id === b.closest('.vn-br-file').dataset.id); if (!f) return;
+      if (b.dataset.act === 'get') download(f);
+      else VN.menu(b, [{ label: 'Download', run: () => download(f) }, { label: 'Remove', run: () => removeFile(f.id, again) }]);
+    };
+    const inp = box.querySelector('input[type=file]');
+    inp.onchange = async () => {
+      const list = Array.from(inp.files || []); if (!list.length) return;
+      const lab = box.querySelector('.vn-br-add span'); if (lab) lab.textContent = 'Uploading…';
+      let n = 0; for (const f of list) { if (await upload(kind, f)) n++; }
+      if (n) toast(n === 1 ? 'File kept' : n + ' files kept');
+      again(); VN.schedule();
+    };
+  }
+  function kitSheet(title, kind, re, newTitle, label, ph, usedKey, rows){
+    const b = blurb(re);
+    const body = sheet(title, '<div class="vn-br-f"><span>Files</span><div class="vn-br-fbox"></div></div>'
+      + fld('vbr-blurb', label, b ? b.text : '', { rows: rows || 3, ph: ph }) + usedLine(usedKey),
+      (bd) => saveBlurb(b, newTitle, v(bd, 'vbr-blurb')));
+    fileList(kind, body.querySelector('.vn-br-fbox'));
+  }
+  const sheetFonts = () => kitSheet('Fonts', 'font', FONT, 'Fonts', 'Your fonts and where each one is used', 'Headings: …\nBody text: …', 'fonts', 3);
+  const sheetLogo = () => kitSheet('Logo', 'logo', LOGO, 'Logo', 'Notes, like where the full set lives', 'A link or a folder', 'logo', 2);
   function sheetDesc(){
     const db = descBlurb();
     sheet('Description', fld('vbr-desc', 'The paragraph about your brand', db ? db.text : '', { rows: 7, ph: 'Who you are, what you make and why, in a short paragraph' }) + usedLine('desc'),
@@ -282,6 +376,7 @@
       + '<span class="vn-br-km"><span class="vn-br-kt">' + esc(title) + '</span><span class="vn-br-kv">' + value + '</span><small>' + esc(USED[key]) + '</small></span>'
       + '<span class="vn-br-chev" aria-hidden="true">›</span></button>';
   }
+  const withFiles = (text, n) => [text, n ? esc(plural(n, 'file')) : ''].filter(Boolean).join(' · ');
   function homeHTML(){
     const all = parts(), p = prefs(), t = tone(), cs = colours(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb(), td = toneDoc();
     const nm = bizName();
@@ -299,8 +394,8 @@
       + '<div class="vn-br-sec">Your kit</div>'
       + '<div class="vn-list vn-br-klist">'
       + row('colours', 'Colours', cs.length ? swatchHTML(cs.slice(0, 6)) : none(), !cs.length)
-      + row('fonts', 'Fonts', fb && val(fb.text) ? lines(fb.text, 3) : none(), !(fb && val(fb.text)))
-      + row('logo', 'Logo', lb && val(lb.text) ? lines(lb.text, 2) : none(), !(lb && val(lb.text)))
+      + row('fonts', 'Fonts', withFiles(fb && val(fb.text) ? lines(fb.text, 3) : '', files('font').length) || none(), !(fb && val(fb.text)) && !files('font').length)
+      + row('logo', 'Logo', withFiles(lb && val(lb.text) ? lines(lb.text, 2) : '', files('logo').length) || none(), !(lb && val(lb.text)) && !files('logo').length)
       + row('look', 'Look and feel', look ? esc(clip(look, 120)) : none(), !look)
       + row('voice', 'Voice', voiceV || none(), !voiceV)
       + row('desc', 'Description', dtext ? esc(clip(dtext, 140)) : none(), !dtext)
