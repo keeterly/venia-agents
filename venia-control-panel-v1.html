@@ -4477,11 +4477,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=914';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=915';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=914'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=915'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4615,8 +4615,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=914">
-<script src="/modules/goods/goods.js?b=914" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=915">
+<script src="/modules/goods/goods.js?b=915" defer></script>
 </head>
 <body>
 <script>
@@ -4774,7 +4774,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '914';
+  const BUILD = '915';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -21357,12 +21357,14 @@ function poOwed(po){
 // land: sold (accepted quotes), units already on POs, and units in stock.
 // Gap to commit = forecast − on-PO − stock: what you still owe the factory.
 let PO_DEMAND_SEASON = null;
-// Build 912: units on open one-off runs for a product (made for someone, so
-// the season plan does not count them as its own).
+// Build 912/915: a run with no season (Start production > No season), or a
+// 912 one-off, is outside every season plan: it is not a season's run for its
+// product, and its units are not stock for the plan.
+function ppOutsidePlan(po){ return !!(po && po.kind === 'restock' && (po.oneOff || !String(po.season || '').trim())); }
 function ppOneOffUnits(styleId){
   let n = 0;
   (STATE.pos||[]).forEach(po => {
-    if (!po.oneOff || po.status === 'cancelled' || po.status === 'received' || po.type === 'fabric') return;
+    if (!ppOutsidePlan(po) || po.status === 'cancelled' || po.status === 'received' || po.type === 'fabric') return;
     (po.items||[]).forEach(it => { if (it.styleId === styleId) n += Math.max(0, (it.qty||0) - (it.receivedQty||0)); });
   });
   return n;
@@ -22145,7 +22147,7 @@ function ppRows(season){
   const runsBy = {};
   // Build 912: a one-off run (one piece for someone, po.oneOff) is not the
   // season's run for its product, and its units are not stock for the plan.
-  rsOpenRuns().forEach(po => { if (po.oneOff) return; const sid = po.styleId || ((po.items||[])[0]||{}).styleId; if (sid && !runsBy[sid]) runsBy[sid] = po; });
+  rsOpenRuns().forEach(po => { if (ppOutsidePlan(po)) return; const sid = po.styleId || ((po.items||[])[0]||{}).styleId; if (sid && !runsBy[sid]) runsBy[sid] = po; });
   const cal = (STATE.seasonCal||{})[season] || {};
   return (STATE.styles||[]).filter(s => s.status !== 'archived' && String(s.season||'').trim() === season).map(s => {
     const ord = ppOrderedFor(s.id, season);
@@ -24080,24 +24082,73 @@ window.rsStart = function(styleId, path){
   RS_DRAFT = rsNewDraft(s, path);
   rsRender(null);
 };
-// Build 912: a one-off run. Keeter Dec 13: "Could I add one off production
-// for 1 piece of things?" One piece (or a few) of a product for someone (a
-// customer, a sample, a custom piece), next to any season run the product
-// has. It opens the run page unsaved, like + Produce; nothing is stored until
-// Save. o = { qty, size, colour, who, by }.
-window.rsStartOneOff = function(styleId, o){
-  const s = (STATE.styles||[]).find(x => x.id === styleId); if (!s) return;
-  o = o || {};
-  const qty = Math.max(1, parseInt(o.qty, 10) || 1);
-  const d = rsNewDraft(s);
-  d.qty = qty;
-  const sizes = rsSizesFor(s);
-  d.sizes = o.size && sizes.indexOf(o.size) >= 0 ? { [o.size]: qty } : (sizes.length ? poSpreadSizes(sizes, qty) : {});
-  if (o.colour) d.colour = String(o.colour).trim();
-  if (o.by) d.inStockBy = o.by;
-  d.oneOff = { who: String(o.who || '').trim(), at: new Date().toISOString() };
-  RS_DRAFT = d;
-  rsRender(null);
+// Build 915: one way to start production. Keeter Dec 13: "Shouldn't it just
+// be 1 button like start production then ask for what season. If a style
+// doesn't have a season it would just be season less. Additional styles
+// beginning production that are already in a season get their quantities
+// added to the existing run". lines = [{ styleId, qty }]; season '' = none.
+// A product with an open DRAFT run in that season, in the same colour, gets
+// the units added to that run; a run already placed with a factory is never
+// changed here (returned in placed, for the person to open). Anything else
+// starts a draft run: the plan's own draft when the season plan has the
+// product (its dates worked back from delivery), else a plain one.
+function ppRunForStyle(s, season){
+  const col = String(s.colors || '').trim().toLowerCase();
+  return rsOpenRuns().filter(po => (po.styleId || ((po.items||[])[0]||{}).styleId) === s.id
+    && String(po.season || '').trim() === season && !po.oneOff
+    && (!col || !String(po.colour || '').trim() || String(po.colour).trim().toLowerCase() === col))[0] || null;
+}
+window.ppRunFor = function(styleId, season){ const s = (STATE.styles||[]).find(x => x.id === styleId); return s ? ppRunForStyle(s, String(season || '').trim()) : null; };
+function ppAddSizes(base, s, q){
+  const sizes = rsSizesFor(s); const out = Object.assign({}, base || {});
+  if (!sizes.length) return out;
+  const add = poSpreadSizes(sizes, q);
+  Object.keys(add).forEach(k => { out[k] = (out[k] || 0) + (add[k] || 0); });
+  return out;
+}
+window.ppStartProduction = function(season, lines){
+  season = String(season || '').trim();
+  const res = { created: [], added: [], placed: [] };
+  const rows = season ? ppRows(season) : [];
+  const keep = RS_DRAFT;
+  try {
+    (lines || []).forEach(l => {
+      const q = Math.max(0, parseInt(l && l.qty, 10) || 0); if (!q) return;
+      const s = (STATE.styles||[]).find(x => x.id === (l && l.styleId)); if (!s) return;
+      const run = ppRunForStyle(s, season);
+      if (run) {
+        if ((run.status || 'draft') !== 'draft') { res.placed.push(run.id); return; }
+        const it = (run.items || [])[0] || {};
+        RS_DRAFT = JSON.parse(JSON.stringify(run));
+        RS_DRAFT.qty = (it.qty || run.units || 0) + q;
+        RS_DRAFT.sizes = ppAddSizes(it.sizes, s, q);
+        RS_DRAFT.cost = it.cost || 0;
+        if (RS_DRAFT.bomShared) RS_DRAFT.bom = rsBomFromStyle(s);
+        rsCommit({ keepStyleBom: true });
+        res.added.push(run.id);
+        return;
+      }
+      const r = rows.find(x => x.s.id === s.id);
+      let d;
+      if (r && r.toPlan > 0) {
+        d = ppDraft(r, season, PP_BUFFER);
+        if (q !== d.qty) { d.qty = q; d.sizes = ppAddSizes({}, s, q); }
+      } else {
+        d = rsNewDraft(s);
+        d.qty = q; d.sizes = ppAddSizes({}, s, q);
+      }
+      d.season = season;
+      RS_DRAFT = d;
+      res.created.push(rsCommit({ keepStyleBom: true }));
+    });
+  } finally { RS_DRAFT = keep; }
+  if (res.created.length || res.added.length) {
+    save();
+    try { logActivity('Start production ' + (season || 'with no season') + ': ' + res.created.length + ' new draft run' + (res.created.length === 1 ? '' : 's') + ', ' + res.added.length + ' added to'); } catch(e){}
+    try { renderProduction(); } catch(e){}
+    try { buildTodayFocus(); } catch(e){}
+  }
+  return res;
 };
 // A new run for a style, as + Produce starts it. Build 719: shared with Plan
 // production, which starts several at once from a season's orders.
