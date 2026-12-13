@@ -351,14 +351,15 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const fb = S.finBank || {};
     let bank = (fb.accounts || []).filter(a => a && a.status !== 'disconnected').length > 0 || n(S.finTxns) > 0;
     try { if (!bank && fn('shopifyConnected') && window.shopifyConnected()) bank = true; } catch(e){}
-    let voice = n(S.brTone) > 0;
+    let voice = n(S.brTone) > 0 || !!String(((S.brPrefs && typeof S.brPrefs === 'object') ? S.brPrefs.voice : '') || '').trim();
     try { const d = fn('veniaToneDoc') ? window.veniaToneDoc() : null; if (d && String(d.body || '').trim()) voice = true; } catch(e){}
     // Build 763: with Goods on, "Add your first product" goes to Goods; the
     // apparel step stays (as "style") only where Product is on as well.
     const goodsOn = modOn('goods');
     let goodsN = 0; try { goodsN = fn('goodsCount') ? +window.goodsCount() || 0 : n(S.goodsItems); } catch(e){}
     const steps = [
-      { id: 'about', mod: 'settings', done: aboutDone(), t: 'Tell us about your business', m: 'Your name, what you sell, and the modules that fit' },
+      // Build 887: setup starts with the brand, which every module reads.
+      { id: 'about', mod: 'brand', done: aboutDone(), t: 'Set up your brand', m: 'A few questions, then the modules that fit' },
       ...(goodsOn ? [{ id: 'goods', mod: 'goods', done: goodsN > 0, t: 'Add your first product', m: 'Anything you make or sell, from a balm to a candle' }] : []),
       { id: 'product', mod: 'product', done: styles > 0, t: goodsOn ? 'Add your first clothing style' : 'Add your first product', m: goodsOn ? 'Styles, tech packs and sizes' : 'Anything you sell, from a mug to a serum' },
       { id: 'shop', mod: 'sales', done: buyers > 0, t: 'Add a shop you sell to', m: 'A store or stockist that buys from you' },
@@ -424,25 +425,33 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     };
   }
   function aboutSheet(){
-    const a = { name: '', makes: [], sells: [] };
+    const a = { name: '', makes: [], sells: [], oneliner: '', customer: '', voice: '' };
+    try { const bp = (window.STATE && STATE.brPrefs) || {}; ['oneliner', 'customer', 'voice'].forEach(k => { a[k] = String(bp[k] || ''); }); } catch(e){}
     try { const cd = (window.STATE && STATE.product && STATE.product.careDefaults) || (window.STATE && STATE.careDefaults) || {}; a.name = String(cd.brand || ''); } catch(e){}
     try { const prev = JSON.parse(localStorage.getItem(ABOUT_KEY) || 'null'); if (prev) { a.makes = prev.makes || []; a.sells = prev.sells || []; } } catch(e){}
     const chips = (list, sel, key) => '<div class="vn-ab-chips" data-key="' + key + '">' + list.map(x => '<button type="button" class="vn-ab-chip' + (sel.indexOf(x[0]) >= 0 ? ' on' : '') + '" data-v="' + x[0] + '" aria-pressed="' + (sel.indexOf(x[0]) >= 0) + '">' + esc(x[1]) + '</button>').join('') + '</div>';
     const page1 = () => {
       const el = document.createElement('div'); el.className = 'vn-ab';
       el.innerHTML = '<p class="vn-ab-lede">So coreOS only shows what you need. You can change all of it later.</p>'
-        + '<label class="vn-ab-h" for="vn-ab-name">Business name</label><input id="vn-ab-name" class="vn-ab-in" type="text" autocomplete="organization" placeholder="Your business">'
+        + '<label class="vn-ab-h" for="vn-ab-name">Brand name</label><input id="vn-ab-name" class="vn-ab-in" type="text" autocomplete="organization" placeholder="Your brand">'
+        // Build 887: the three brand questions; each goes to Brand when Done is pressed.
+        + '<label class="vn-ab-h" for="vn-ab-one">In one line, what do you make or do?</label><input id="vn-ab-one" class="vn-ab-in" type="text" placeholder="One sentence">'
+        + '<label class="vn-ab-h" for="vn-ab-who">Who is it for?</label><input id="vn-ab-who" class="vn-ab-in" type="text" placeholder="The person you make it for">'
+        + '<label class="vn-ab-h" for="vn-ab-voice">Your voice in three words</label><input id="vn-ab-voice" class="vn-ab-in" type="text" placeholder="Like calm, exact, warm">'
         + '<div class="vn-ab-h">What do you make or sell? <span>Pick all that fit</span></div>' + chips(MAKES, a.makes, 'makes')
         + '<div class="vn-ab-h">Where do you sell?</div>' + chips(SELLS, a.sells, 'sells');
       $('#vn-ab-name', el).value = a.name;
       $('#vn-ab-name', el).addEventListener('input', ev => { a.name = ev.target.value; });
+      [['#vn-ab-one', 'oneliner'], ['#vn-ab-who', 'customer'], ['#vn-ab-voice', 'voice']].forEach(f => {
+        const i = $(f[0], el); i.value = a[f[1]]; i.addEventListener('input', ev => { a[f[1]] = ev.target.value; });
+      });
       el.addEventListener('click', ev => {
         const c = ev.target.closest('.vn-ab-chip'); if (!c) return;
         const arr = a[c.parentElement.dataset.key], v = c.dataset.v, i = arr.indexOf(v);
         if (i >= 0) arr.splice(i, 1); else arr.push(v);
         c.classList.toggle('on', i < 0); c.setAttribute('aria-pressed', String(i < 0));
       });
-      VN.sheet('About your business', el, { action: { label: 'Next', run: page2 } });
+      VN.sheet('Set up your brand', el, { action: { label: 'Next', run: page2 } });
     };
     let pick = null;
     const page2 = () => {
@@ -476,9 +485,22 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     try { if (pick.goods && !modOn('goods') && fn('goodsSetOn')) window.goodsSetOn(true); } catch(e){ console.warn('[VN today] goods', e); }
     Object.keys(pick).forEach(id => { if (id === 'goods' && !modOn('goods')) return; try { if (VN.canHide && VN.canHide(id) && VN.setHidden) VN.setHidden(id, !pick[id]); } catch(e){} });
     try { localStorage.setItem(ABOUT_KEY, JSON.stringify({ at: new Date().toISOString(), makes: a.makes, sells: a.sells })); } catch(e){}
+    // Build 887: the brand answers go into Brand (only what was typed and changed),
+    // through the same store and saves as Brand's own sheets.
+    try {
+      const S = window.STATE;
+      if (S) {
+        if (!S.brPrefs || typeof S.brPrefs !== 'object' || Array.isArray(S.brPrefs)) S.brPrefs = {};
+        let changed = false;
+        ['oneliner', 'customer', 'voice'].forEach(k => { const v = String(a[k] || '').replace(/\s+/g, ' ').trim(); if (v && v !== String(S.brPrefs[k] || '').trim()) { S.brPrefs[k] = v; changed = true; } });
+        if (changed) { if (fn('dbSet')) window.dbSet('brPrefs', S.brPrefs); if (fn('save')) window.save(); }
+      }
+    } catch(e){ console.warn('[VN today] brand', e); }
     VN.closeSheet();
-    try { window.showToast && window.showToast('Set up. Change it any time in Settings › Modules'); } catch(e){}
+    try { window.showToast && window.showToast('Set up. Change it any time in Brand and Settings › Modules'); } catch(e){}
     render(true);
+    // Then Brand, where the kit carries on from these answers.
+    try { window.cpGoto('br'); } catch(e){}
   }
   VN.aboutBusiness = aboutSheet;
 
