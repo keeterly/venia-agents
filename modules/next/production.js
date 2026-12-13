@@ -26,6 +26,14 @@
 
   /* view state (not stored): which folded parts are open */
   const V = { qty: false, all: false, gone: false, held: false };
+  /* Build 912: Keeter Dec 13: "It should help all pieces that need to be
+     produced." Production opens on every season at once (Core's runs were
+     hidden while SS27 was picked); the title's season pill narrows it. In
+     memory only, for this visit. One-off runs (po.oneOff) are their own list. */
+  VN.ppAll = VN.ppAll !== false;
+  const allSea = () => VN.ppAll !== false;
+  const seasonsAll = () => { try { return window.rpSeasons() || []; } catch(e){ return []; } };
+  const isOne = po => !!(po && po.oneOff);
 
   const ACTION = [
     [/^no factory/, 'Pick a factory'],
@@ -70,16 +78,19 @@
     const d = data0(); memo = { t: now, sea: d.sea, d }; return d;
   }
   function data0(){
-    const sea = season();
+    const all = allSea();
+    const sea = all ? 'All seasons' : season();
+    const seas = all ? seasonsAll() : (sea ? [sea] : []);
     let rows = [], runs = [];
-    try { rows = sea && fn('ppRows') ? window.ppRows(sea) : []; } catch(e){ rows = []; }
-    try { runs = fn('rsRuns') ? window.rsRuns().filter(p => (fn('poOpen') ? window.poOpen(p) : true) && String(p.season || '').trim() === sea) : []; } catch(e){ runs = []; }
+    seas.forEach(x => { try { if (fn('ppRows')) rows = rows.concat(window.ppRows(x).map(r => Object.assign(r, { sea: x }))); } catch(e){} });
+    try { runs = fn('rsRuns') ? window.rsRuns().filter(p => (fn('poOpen') ? window.poOpen(p) : true) && (all || isOne(p) || String(p.season || '').trim() === sea)) : []; } catch(e){ runs = []; }
     const make = rows.filter(r => r.toMake > 0);
     const cands = rows.filter(r => r.toPlan > 0 && !r.run && !r.s.ppHold);   // Build 797: held products wait
-    const info = runs.map(runInfo);
+    const ones = runs.filter(isOne).map(runInfo);
+    const info = runs.filter(p => !isOne(p)).map(runInfo);
     const order = { bad: 0, warn: 1, ok: 2 };
     info.sort((a, b) => (order[a.st] - order[b.st]) || String((a.s || {}).name || '').localeCompare(String((b.s || {}).name || '')));
-    return { sea, rows, make, cands, info };
+    return { sea, all, rows, make, cands, info, ones };
   }
 
   function topHtml(d){
@@ -113,7 +124,9 @@
     // A line named "VN-SS27-UB01 HORDEUM SHORTS": the code reads under the name.
     const mm = !x.s && /^([A-Z]{2,}-[A-Z0-9-]+)\s+(.+)$/.exec(nm); if (mm) { code = mm[1]; nm = mm[2]; }
     const col = x.po.colour || (x.s && x.s.colors) || '';
-    const sub = [col, x.units + ' unit' + (x.units === 1 ? '' : 's'), x.who, code].filter(Boolean).join(' · ');
+    const one = x.po.oneOff ? (x.po.oneOff.who ? 'for ' + x.po.oneOff.who : 'one-off') : '';
+    const sea = allSea() && !x.po.oneOff ? String(x.po.season || '').trim() : '';
+    const sub = [one, col, x.units + ' unit' + (x.units === 1 ? '' : 's'), x.who, sea || code].filter(Boolean).join(' · ');
     // Build 820: one next step per run; the rest to settle is on its run page.
     const why = st === 'bad' ? (x.dc.short || ST_L.bad) : '';
     return '<button type="button" class="vn-row vn-pp-run vn-g-row" data-run="' + esc(x.po.id) + '"><span class="vn-pp-dot ' + st + '" aria-hidden="true"></span>'
@@ -188,7 +201,7 @@
     // longer in the line have their own row and are not counted here).
     const bits = [plural2(make.length, 'product') + ', ' + units + ' units', plural2(d.info.filter(x => x.s).length, 'run')];
     if (c.bad) bits.push(c.bad + " can't make delivery");
-    let h = '<div class="vn-pp-hrow"><div class="vn-pp-h">' + esc(d.sea) + ' plan</div><button type="button" class="vn-pp-info" data-a="info" aria-label="How the plan works">ⓘ</button></div>'
+    let h = '<div class="vn-pp-hrow"><div class="vn-pp-h">' + esc(d.all ? 'Everything to make' : d.sea + ' plan') + '</div><button type="button" class="vn-pp-info" data-a="info" aria-label="How the plan works">ⓘ</button></div>'
       + '<div class="vn-pp-line">' + esc(bits.join(' · ')) + '</div>';
     // Build 831: the same fabric total Sourcing shows (VN.fabricTotal), so
     // the two never disagree. This season's runs are part of it.
@@ -203,7 +216,7 @@
     if (needs.length) {
       h += secH('Needs a run', needs.length, 'warn') + '<div class="vn-list">' + needs.map(r => {
         const del = r.deliverBy ? 'deliver by ' + vDate(r.deliverBy) : '';
-        const sub = ['Make ' + r.toPlan, rowSizes(r), del].filter(Boolean).join(' · ');
+        const sub = ['Make ' + r.toPlan, rowSizes(r), del, d.all ? r.sea : ''].filter(Boolean).join(' · ');
         return '<button type="button" class="vn-row vn-pp-run vn-pp-need vn-g-row" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot warn" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || 'Untitled') + '</b><small>' + esc(sub) + '</small></span>'
           + '<span class="vn-pp-nx"><b class="warn">Start run</b></span><i aria-hidden="true">›</i></button>';
       }).join('') + '</div>';
@@ -220,6 +233,8 @@
       }
       h += '</div>';
     }
+    h += secH('One-off pieces', d.ones.length || '', '') + '<div class="vn-list vn-pp-ones">' + d.ones.map(x => runRow(x, x.st)).join('')
+      + '<button type="button" class="vn-row vn-pp-allrow vn-pp-oneadd" data-a="oneoff"><span class="vn-pp-sn"><b>+ Make a one-off piece</b><small>One piece, or a few, for a customer, a sample or a custom order</small></span><i aria-hidden="true">›</i></button></div>';
     const done = d.rows.filter(r => r.toMake > 0 && r.toPlan <= 0 && !r.run);
     if (done.length) {
       h += secH('Done', done.length, 'ok') + '<div class="vn-list">' + done.map(r => {
@@ -231,8 +246,8 @@
       h += '<div class="vn-list vn-pp-heldw"><button type="button" class="vn-row vn-pp-allrow" data-a="held"><span class="vn-pp-sn"><b>' + plural2(held.length, 'product') + ' on hold</b><small>Kept out of the plan until released: ' + esc(held.slice(0, 3).map(r => r.s.name).join(', ')) + '</small></span><span class="vn-rt">' + (V.held ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>'
         + (V.held ? held.map(r => '<button type="button" class="vn-row vn-pp-run" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || '') + '</b><small>' + esc('Make ' + r.toPlan + ' when released') + '</small></span><i aria-hidden="true">›</i></button>').join('') : '') + '</div>';
     }
-    if (!needs.length && !d.info.length && !done.length) h += '<div class="vn-pp-empty">Nothing to make for ' + esc(d.sea) + ' yet. Add Extra to a product to plan stock.</div>';
-    h += '<div class="vn-list vn-pp-qtyw"><button type="button" class="vn-row vn-pp-allrow" data-a="qty"><span class="vn-pp-sn"><b>Quantities for every ' + esc(d.sea) + ' product</b><small>Ordered, Extra and what is in hand, as a table</small></span><span class="vn-rt">' + (V.qty ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button></div>';
+    if (!needs.length && !d.info.length && !done.length) h += '<div class="vn-pp-empty">Nothing to make for ' + esc(d.all ? 'any season' : d.sea) + ' yet. Add Extra to a product to plan stock.</div>';
+    if (!d.all) h += '<div class="vn-list vn-pp-qtyw"><button type="button" class="vn-row vn-pp-allrow" data-a="qty"><span class="vn-pp-sn"><b>Quantities for every ' + esc(d.sea) + ' product</b><small>Ordered, Extra and what is in hand, as a table</small></span><span class="vn-rt">' + (V.qty ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button></div>';
     return h;
   }
   function infoSheet(){
@@ -267,7 +282,7 @@
   function prodSheet(id){
     const d = data();
     const r = d.rows.find(x => x.s.id === id); if (!r) return;
-    const s = r.s, run = r.run;
+    const s = r.s, run = r.run, rsea = r.sea || d.sea;
     const fig = (k, v, sub) => '<div class="vn-row vn-pp-fig"><span>' + esc(k) + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span><span class="vn-rt">' + v + '</span></div>';
     const ordSz = Object.keys(Object.assign({}, r.ord.sizes || {}, r.ord.shippedSizes || {})).length > 1 ? sizesTxt(s, (function(){ const o = Object.assign({}, r.ord.sizes || {}); Object.entries(r.ord.shippedSizes || {}).forEach(([k, v]) => { o[k] = (o[k] || 0) + v; }); return o; })()) : '';
     const have = [r.onPo ? r.onPo + ' on a run or PO' : '', r.stock ? r.stock + ' in stock' : '', r.shipped ? r.shipped + ' shipped' : ''].filter(Boolean).join(' · ') || 'Nothing yet';
@@ -276,7 +291,7 @@
     const runLine = run ? (function(){ let dc = {}; try { dc = window.rsDeliveryCheck(run); } catch(e){} return esc(run.id) + ' · ' + has + ' units' + (dc.short ? ' · ' + esc(dc.short) : ''); })() : (s.ppHold ? 'On hold' : r.toPlan > 0 ? 'No run yet' : '—');
     const delivery = r.deliverBy ? vDate(r.deliverBy) : run && (run.deliverBy || run.inStockBy) ? (run.deliverBy ? vDate(run.deliverBy) : 'in stock by ' + vDate(run.inStockBy)) : 'No date yet';
     const body = '<div class="vn-pp-ps">'
-      + '<p class="vn-pp-psub">' + esc([s.styleId, d.sea, s.colors].filter(Boolean).join(' · ')) + '</p>'
+      + '<p class="vn-pp-psub">' + esc([s.styleId, rsea, s.colors].filter(Boolean).join(' · ')) + '</p>'
       + '<div class="vn-list">'
       + fig('Ordered', '<b>' + r.ord.units + '</b>', ordSz)
       + '<div class="vn-row vn-pp-fig"><span>Extra<small>' + esc(r.extraFromRun ? r.extraFromRun + ' come from the run' : 'Units on top of orders') + '</small></span><span class="vn-rt"><input type="number" min="0" inputmode="numeric" class="vn-pp-extra" value="' + (r.extra || '') + '" placeholder="0" aria-label="Extra units"></span></div>'
@@ -295,7 +310,7 @@
       + (run && want !== has && (run.status || 'draft') !== 'draft' ? '<p class="vn-pp-fnote">The run is placed at ' + has + '; the plan says ' + want + '. Open the run to change it, and tell the factory.</p>' : '')
       + '</div>';
     const canStart = !run && r.toPlan > 0 && !s.ppHold;
-    const b = VN.sheet(s.name || 'Product', body, canStart ? { action: { label: 'Start run', run: () => { const f = fn('ppStartOne'); if (f) { const nid = f(id, d.sea); try { VN.closeSheet(); } catch(e){} if (nid) setTimeout(() => call('rsOpen', nid), 120); } } } } : null);
+    const b = VN.sheet(s.name || 'Product', body, canStart ? { action: { label: 'Start run', run: () => { const f = fn('ppStartOne'); if (f) { const nid = f(id, rsea); try { VN.closeSheet(); } catch(e){} if (nid) setTimeout(() => call('rsOpen', nid), 120); } } } } : null);
     const w = b.closest('.vn-sheet') || b;
     const ex = $('.vn-pp-extra', w);
     if (ex) ex.addEventListener('change', () => { call('ppSetExtra', id, ex.value); setTimeout(() => prodSheet(id), 60); });
@@ -304,9 +319,52 @@
       const k = a.dataset.pa;
       if (k === 'sizes') { if (fn('vnSizesSheet')) window.vnSizesSheet(id); }
       if (k === 'open') { try { VN.closeSheet(); } catch(e){} call('rsOpen', run.id); }
-      if (k === 'update') { call('ppUpdateRun', id, d.sea); setTimeout(() => prodSheet(id), 80); }
+      if (k === 'update') { call('ppUpdateRun', id, rsea); setTimeout(() => prodSheet(id), 80); }
       if (k === 'hold') { call('ppSetHold', id, !s.ppHold); setTimeout(() => prodSheet(id), 60); }
     });
+  }
+  /* ── Build 912: a one-off piece ──────────────────────────────────────
+     Keeter Dec 13: "Could I add one off production for 1 piece of things?"
+     Pick the product, then colour, size, how many, who it's for and when it
+     is needed. "Set up the run" opens the run page (rsStartOneOff) with
+     those filled in, unsaved, where the maker, fabric and dates are set as
+     for any run; nothing is stored until Save there. */
+  function oneOffSheet(){
+    const styles = (ST().styles || []).filter(s => s && s.status !== 'archived').slice()
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    const line = s => [s.colors, s.styleId, s.season].filter(Boolean).join(' · ');
+    const body = '<div class="vn-pp-one"><input type="search" class="vn-pp-oneq" placeholder="Find a product" aria-label="Find a product" autocomplete="off">'
+      + '<div class="vn-list vn-pp-onelist">' + styles.map(s => '<button type="button" class="vn-row vn-pp-allrow" data-sid="' + esc(s.id) + '" data-n="' + esc(((s.name || '') + ' ' + line(s)).toLowerCase()) + '"><span class="vn-pp-sn"><b>' + esc(s.name || 'Untitled') + '</b><small>' + esc(line(s)) + '</small></span><i aria-hidden="true">›</i></button>').join('') + '</div>'
+      + '<p class="vn-pp-fnote">Not on file yet? <button type="button" class="vn-link" data-a="newprod">Add the product</button> first, then pick it here.</p></div>';
+    const b = VN.sheet('Make a one-off piece', body);
+    const w = b.closest('.vn-sheet') || b;
+    const q = $('.vn-pp-oneq', w);
+    if (q) q.addEventListener('input', () => {
+      const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      $$('[data-sid]', w).forEach(r => { r.hidden = words.length > 0 && !words.every(x => r.dataset.n.indexOf(x) >= 0); });
+    });
+    w.addEventListener('click', ev => {
+      const t = ev.target.closest('[data-sid]'); if (t) { oneOffForm(t.dataset.sid); return; }
+      if (ev.target.closest('[data-a="newprod"]')) { try { VN.closeSheet(); } catch(e){} call('openStyleModal'); }
+    });
+  }
+  function oneOffForm(sid){
+    const s = (ST().styles || []).find(x => x && x.id === sid); if (!s) return;
+    let sizes = []; try { sizes = window.rsSizesFor(s) || []; } catch(e){}
+    const fld = (l, h) => '<label class="vn-row vn-pp-fig vn-pp-onef"><span>' + esc(l) + '</span><span class="vn-rt">' + h + '</span></label>';
+    const body = '<div class="vn-pp-ps"><p class="vn-pp-psub">' + esc([s.styleId, s.season].filter(Boolean).join(' · ')) + '</p><div class="vn-list">'
+      + fld('Colour', '<input type="text" data-f="colour" value="' + esc(s.colors || '') + '">')
+      + (sizes.length ? fld('Size', '<select data-f="size">' + sizes.map(z => '<option value="' + esc(z) + '">' + esc(z) + '</option>').join('') + '</select>') : '')
+      + fld('How many', '<input type="number" min="1" inputmode="numeric" data-f="qty" value="1">')
+      + fld('For', '<input type="text" data-f="who" placeholder="A customer, a sample…">')
+      + fld('Needed by', '<input type="date" data-f="by">')
+      + '</div><p class="vn-pp-fnote">The run page opens next, for the maker, fabric and dates. Nothing is saved until you save it there. The season plan does not count it.</p></div>';
+    const b = VN.sheet(s.name || 'One-off piece', body, { action: { label: 'Set up the run', run: () => {
+      const w = b.closest('.vn-sheet') || b, v = k => { const el = $('[data-f="' + k + '"]', w); return el ? el.value : ''; };
+      const o = { colour: v('colour'), size: v('size'), qty: v('qty'), who: v('who'), by: v('by') };
+      try { VN.closeSheet(); } catch(e){}
+      setTimeout(() => call('rsStartOneOff', sid, o), 80);
+    } } });
   }
   function allHtml(){
     let pos = []; try { pos = window.poList() || []; } catch(e){}
@@ -331,7 +389,21 @@
   function act(a){
     const root = document.getElementById('production-content');
     if (a === 'qty') { V.qty = !V.qty; paint(root, true); if (V.qty) { const t = document.getElementById('pp-season'); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); } return; }
-    if (a === 'plan') { const b = document.getElementById('pp-plan-btn'); if (b) b.click(); else call('ppOpen', season()); return; }
+    if (a === 'plan') {
+      const d = data();
+      if (d.all) {
+        // Build 912: every season at once. One season waiting: its own Plan
+        // production sheet; several: pick which season to start.
+        const by = {}; d.cands.forEach(r => { by[r.sea] = (by[r.sea] || 0) + 1; });
+        const seas = Object.keys(by);
+        if (seas.length === 1) { call('ppOpen', seas[0]); return; }
+        const b = VN.sheet('Start runs for which season?', '<div class="vn-list">' + seas.map(x => '<button type="button" class="vn-row vn-pp-allrow" data-sea="' + esc(x) + '"><span class="vn-pp-sn"><b>' + esc(x) + '</b><small>' + esc(plural2(by[x], 'product') + ' to make with no run yet') + '</small></span><i aria-hidden="true">›</i></button>').join('') + '</div>');
+        (b.closest('.vn-sheet') || b).addEventListener('click', ev => { const t = ev.target.closest('[data-sea]'); if (!t) return; try { VN.closeSheet(); } catch(e){} setTimeout(() => call('ppOpen', t.dataset.sea), 80); });
+        return;
+      }
+      const b = document.getElementById('pp-plan-btn'); if (b) b.click(); else call('ppOpen', season()); return;
+    }
+    if (a === 'oneoff') { oneOffSheet(); return; }
     if (a === 'produce') { call('rsPickStyle'); return; }
     if (a === 'runs') { const t = document.getElementById('vn-pp-runs-h'); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
     if (a === 'all') { V.all = !V.all; paint(root, true); return; }
@@ -348,7 +420,7 @@
     const d = data();
     if (!d.sea) return;
     const flag = (k, on) => { if (root.classList.contains(k) !== on) root.classList.toggle(k, on); };
-    flag('vn-pp-on', true); flag('vn-pp-qty', V.qty); flag('vn-pp-all', V.all);
+    flag('vn-pp-on', true); flag('vn-pp-qty', V.qty && !d.all); flag('vn-pp-all', V.all);
     const top = host(root, 'vn-pp-top', null);
     const anchor = document.getElementById('pp-season') || top;
     const runs = host(root, 'vn-pp-runs', anchor);
@@ -881,5 +953,5 @@
     });
   }
 
-  VN.production = { paint, primary, timeline, inventory, stock };
+  VN.production = { paint, primary, timeline, inventory, stock, oneOff: () => oneOffSheet(), repaint: () => { memo = null; const r = document.getElementById('production-content'); if (r) paint(r, true); } };
 })();

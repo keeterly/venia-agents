@@ -4477,11 +4477,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=911';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=912';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=911'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=912'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4615,8 +4615,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=911">
-<script src="/modules/goods/goods.js?b=911" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=912">
+<script src="/modules/goods/goods.js?b=912" defer></script>
 </head>
 <body>
 <script>
@@ -4774,7 +4774,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '911';
+  const BUILD = '912';
   const BUILD_DATE = '2026.12.12';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -21357,6 +21357,16 @@ function poOwed(po){
 // land: sold (accepted quotes), units already on POs, and units in stock.
 // Gap to commit = forecast − on-PO − stock: what you still owe the factory.
 let PO_DEMAND_SEASON = null;
+// Build 912: units on open one-off runs for a product (made for someone, so
+// the season plan does not count them as its own).
+function ppOneOffUnits(styleId){
+  let n = 0;
+  (STATE.pos||[]).forEach(po => {
+    if (!po.oneOff || po.status === 'cancelled' || po.status === 'received' || po.type === 'fabric') return;
+    (po.items||[]).forEach(it => { if (it.styleId === styleId) n += Math.max(0, (it.qty||0) - (it.receivedQty||0)); });
+  });
+  return n;
+}
 function poUnitsForStyle(styleId){
   // OUTSTANDING units only: received units live in s.stock — counting them
   // here too double-counted the same garments in the demand gap (pre-existing
@@ -22133,7 +22143,9 @@ function ppOrderedFor(styleId, season){
 function ppHasExtra(s){ return s && s.planExtra !== undefined && s.planExtra !== null && s.planExtra !== ''; }
 function ppRows(season){
   const runsBy = {};
-  rsOpenRuns().forEach(po => { const sid = po.styleId || ((po.items||[])[0]||{}).styleId; if (sid && !runsBy[sid]) runsBy[sid] = po; });
+  // Build 912: a one-off run (one piece for someone, po.oneOff) is not the
+  // season's run for its product, and its units are not stock for the plan.
+  rsOpenRuns().forEach(po => { if (po.oneOff) return; const sid = po.styleId || ((po.items||[])[0]||{}).styleId; if (sid && !runsBy[sid]) runsBy[sid] = po; });
   const cal = (STATE.seasonCal||{})[season] || {};
   return (STATE.styles||[]).filter(s => s.status !== 'archived' && String(s.season||'').trim() === season).map(s => {
     const ord = ppOrderedFor(s.id, season);
@@ -22141,7 +22153,7 @@ function ppRows(season){
     // Extra on top of orders. A forecast set before Build 719 (a total to
     // make) shows as the part orders don't cover yet, until Extra is typed.
     let extra = ppHasExtra(s) ? (parseInt(s.planExtra,10)||0) : Math.max(0, f - ord.units);
-    const onPo = poUnitsForStyle(s.id);
+    const onPo = Math.max(0, poUnitsForStyle(s.id) - ppOneOffUnits(s.id));
     // Build 727: units already shipped to buyers are made; ones on their way
     // are still in the stock figure until delivered, so they come off it.
     const shipped = ord.shipped || 0;
@@ -24066,6 +24078,25 @@ window.rsStart = function(styleId, path){
   const open = rsOpenRuns().find(po => po.styleId === s.id);
   if (open){ rsOpen(open.id); showToast('This style already has an open production run — opened it'); return; }
   RS_DRAFT = rsNewDraft(s, path);
+  rsRender(null);
+};
+// Build 912: a one-off run. Keeter Dec 13: "Could I add one off production
+// for 1 piece of things?" One piece (or a few) of a product for someone (a
+// customer, a sample, a custom piece), next to any season run the product
+// has. It opens the run page unsaved, like + Produce; nothing is stored until
+// Save. o = { qty, size, colour, who, by }.
+window.rsStartOneOff = function(styleId, o){
+  const s = (STATE.styles||[]).find(x => x.id === styleId); if (!s) return;
+  o = o || {};
+  const qty = Math.max(1, parseInt(o.qty, 10) || 1);
+  const d = rsNewDraft(s);
+  d.qty = qty;
+  const sizes = rsSizesFor(s);
+  d.sizes = o.size && sizes.indexOf(o.size) >= 0 ? { [o.size]: qty } : (sizes.length ? poSpreadSizes(sizes, qty) : {});
+  if (o.colour) d.colour = String(o.colour).trim();
+  if (o.by) d.inStockBy = o.by;
+  d.oneOff = { who: String(o.who || '').trim(), at: new Date().toISOString() };
+  RS_DRAFT = d;
   rsRender(null);
 };
 // A new run for a style, as + Produce starts it. Build 719: shared with Plan
