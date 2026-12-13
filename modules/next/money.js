@@ -393,13 +393,21 @@
         const t = (sub.textContent || '').replace(/^90d avg, trading only/, 'past 90 days on average, before the bills ahead');
         if (sub.textContent !== t) sub.textContent = t;
       }
-      if (lt === 'Months of cash left' && d && d.neg && v && sub) {
+      // Build 879: when the tile counts weeks to when cash runs out, its
+      // label says so ("Cash lasts: About 6 weeks", not "Months of cash left").
+      if ((lt === 'Months of cash left' || lt === 'Cash lasts') && d && d.neg && v && sub) {
+        if (lt !== 'Cash lasts') l.textContent = 'Cash lasts';
         const wk = Math.max(0, Math.round((new Date(String(d.neg).slice(0, 10) + 'T12:00:00') - Date.now()) / (7 * 864e5)));
         const val = wk <= 1 ? 'Under 2 weeks' : wk < 13 ? 'About ' + wk + ' weeks' : 'About ' + Math.round(wk / 4.35) + ' months';
         const s2 = 'until the week of ' + shortDate(d.neg) + ', with the bills ahead';
         if (txt(v) !== val) v.textContent = val;
         if (!v.classList.contains('vn-late')) v.classList.add('vn-late');
         if (sub.textContent !== s2) sub.textContent = s2;
+      } else if (lt === 'Months of cash left' && d && !d.neg && v && /^[—–-]$/.test(txt(v))) {
+        // The cash calendar stays above zero for the next 90 days.
+        l.textContent = 'Cash lasts';
+        v.textContent = 'Past the next 90 days';
+        if (sub && !sub.children.length) sub.textContent = 'with the bills and payments ahead';
       }
     });
   }
