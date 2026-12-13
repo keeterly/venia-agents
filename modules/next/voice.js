@@ -381,6 +381,31 @@
      every open or return; the panel follows it, once per state). Its button
      only scrolls to the first item still out, or clicks the sheet's own
      classic Edit button for a draft. Under html.vn-on only (next.css). */
+  /* Build 882: the sample sheet says each thing once, in plain dates. The
+     title is the client (the code stays once, top right); the client's name
+     isn't repeated under it; "Sheet emailed" and "Signed" read as dates, not
+     8/29/2026, 10:23:07 PM; the alias note goes (the From address says who
+     it came from). Text only, under html.vn-on; the classic page redraws it
+     on every open. */
+  function tidySheet(body, p){
+    const t = document.getElementById('pr-detail-title');
+    if (t && p.client && p.invoiceNo && (t.textContent || '').trim() === p.invoiceNo + ' — ' + p.client) t.textContent = p.client;
+    const nm = $$('div', body).find(d => !d.children.length && (d.textContent || '').trim() === String(p.client || '').trim() && /Archivo/.test(d.getAttribute('style') || ''));
+    if (nm && !nm.classList.contains('vn-pr-dupe')) nm.classList.add('vn-pr-dupe');
+    $$('div', body).forEach(d => {
+      const tx = (d.textContent || '').trim();
+      if (/^✉ Sheet emailed /.test(tx) && !d.__vn882) {
+        d.__vn882 = true;
+        d.textContent = 'Sheet emailed ' + prDate(p.emailedAt) + (p.email ? ' to ' + p.email : '') + (p.emailedFrom ? ', from ' + p.emailedFrom : '') + (p.emailedCc ? ', cc ' + p.emailedCc : '');
+      }
+      if (/^Return by:/.test(tx) && p.returnDate) { const b = $('strong', d); if (b && (b.textContent || '').trim() === p.returnDate) b.textContent = prDate(p.returnDate); }
+    });
+    const g = p.signature;
+    if (g && g.at) $$('span', body).forEach(sp => {
+      const tx = (sp.textContent || '').trim();
+      if (/^· \d{1,2}\/\d{1,2}\/\d{4}/.test(tx)) sp.textContent = '· ' + prDate(g.at) + (g.remote ? ' · remotely' : '');
+    });
+  }
   function sheetPanel(){
     const body = document.getElementById('pr-detail-body'); if (!body) return;
     const H = document.documentElement;
@@ -397,6 +422,7 @@
     else if (isLate(p)) st = { text: plural(left, 'item') + ' ' + (left === 1 ? 'is ' : 'are ') + plural(Math.abs(d), 'day') + ' late', sub: 'Due back ' + prDate(p.returnDate) + (left < n ? ', ' + (n - left) + ' of ' + n + ' back so far' : '') + '. Tap Return on each item as it comes back.', label: 'Go to items', act: 'items', late: true };
     else if (p.returnDate) st = { text: plural(left, 'item') + ' due back ' + prDate(p.returnDate), sub: [cap(inDays(d)), left < n ? (n - left) + ' of ' + n + ' back so far' : '', 'Tap Return on each item as it comes back.'].filter(Boolean).join('. ').replace('..', '.'), label: 'Go to items', act: 'items' };
     else st = { text: plural(left, 'item') + ' out, no return date', sub: 'Add a return date with Edit in More.', label: 'Go to items', act: 'items' };
+    try { tidySheet(body, p); } catch(e){ console.warn('[VN press] tidy sheet', e); }
     const sig = p.id + '|' + JSON.stringify(st);
     if (old && old.__sig === sig && old === body.firstElementChild) return;
     if (old) old.remove();
