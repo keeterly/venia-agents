@@ -189,7 +189,8 @@
   function rowHTML(r){
     const pal = palOf(r), im = imgsOf(r);
     const cover = im.length ? '<span class="vn-cn-cover vn-cn-pic">' + imgTag(im[0].path, 'vn-cn-img') + '</span>' : pal.length ? '<span class="vn-cn-cover">' + pal.slice(0, 4).map(h => '<i style="background:' + esc(h) + '"></i>').join('') + '</span>' : '<span class="vn-cn-cover vn-cn-blank" aria-hidden="true">' + esc((val(r.name)[0] || '·').toUpperCase()) + '</span>';
-    const sub = [KIND[r.kind] || 'Other', r.status === 'draft' ? 'Draft' : r.status === 'archived' ? 'Archived' : ''].filter(Boolean).join(' · ');
+    const nU = arr(r.uses).length;
+    const sub = [KIND[r.kind] || 'Other', r.status === 'draft' ? 'Draft' : r.status === 'archived' ? 'Archived' : '', nU ? 'Used in ' + nU : ''].filter(Boolean).join(' · ');
     return '<button type="button" class="vn-row vn-cn-row vn-g-row" data-cn="' + esc(r.id) + '">' + cover
       + '<span class="vn-cn-rm"><span class="vn-cn-rt">' + esc(clip(r.name, 60) || 'Untitled concept') + '</span>'
       + (val(r.line) ? '<span class="vn-cn-rl">' + esc(clip(r.line, 120)) + '</span>' : '')
@@ -273,6 +274,7 @@
       + (val(r.line) ? '<p class="vn-cn-line">' + esc(r.line) + '</p>' + srcBtn(r, 'line') : (ed ? '<p class="vn-cn-line vn-cn-none">Add the one line that says what it is</p>' : ''))
       + (ps.length ? '<div class="vn-cn-story">' + ps.map((p, k) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>' + srcBtn(r, 'story', k)).join('') + '</div>' : '')
       + (pal.length ? '<div class="vn-cn-sec">Palette</div><div class="vn-cn-sws">' + pal.map(h => '<span><i style="background:' + esc(h) + '"></i>' + esc(h.toUpperCase()) + '</span>').join('') + '</div>' : '')
+      + (r.status !== 'draft' || usesOf(r).length ? usedHTML(r) : '')
       + (r.board_id ? '<div class="vn-cn-sec">Made from</div><button type="button" class="vn-row vn-cn-board" data-board="1"><span>' + esc(r.board_title || 'A board') + '</span><span class="vn-cn-chev" aria-hidden="true">›</span></button><div class="vn-cn-changed" hidden></div>' : '')
       + (draft ? '<p class="vn-cn-note">Once you keep it, everyone with Brand can see this concept' + (im.length ? ', pictures included' : '') + '.</p>' : '')
       + '</div>';
@@ -291,7 +293,10 @@
     b.addEventListener('click', ev => {
       const sbtn = ev.target.closest('[data-src]');
       if (sbtn) { const [k, n] = sbtn.dataset.src.split(':'); showSources(r, k, n == null ? null : +n); return; }
-      if (ev.target.closest('[data-board]')) { VN.closeSheet(); openBoard(r.board_id); }
+      if (ev.target.closest('[data-board]')) { VN.closeSheet(); openBoard(r.board_id); return; }
+      if (ev.target.closest('[data-act="link"]')) { linkPicker(byId(r.id) || r); return; }
+      const u = ev.target.closest('[data-use]');
+      if (u) { const [k, id] = u.dataset.use.split('|'); const inf = linkInfo({ mod: k, id }); if (!inf.gone) LINKS[k].open(id); }
     });
     if (r.board_id && ed && r.status !== 'archived') boardChanged(r).then(ch => {
       const box = b.isConnected && $('.vn-cn-changed', b); if (!box || !ch) return;
@@ -658,6 +663,197 @@
     }
   });
 
+  /* ── Build 909: what a concept is used in ────────────────────────────────
+     Links live on the concept (uses [{mod, id, t, lead}]), so linking a style
+     writes one concept row and never the product data. A season link covers
+     every style in that season. A style can carry its own concept and its
+     season's: its own leads. Where two concepts link the same thing, the one
+     marked lead goes first. Each kind says where its records are and how to
+     open one; a record that's gone reads "Removed". */
+  const S0 = () => window.STATE || {};
+  const arr = (a) => Array.isArray(a) ? a.filter(Boolean) : [];
+  const modOn = (m) => { try { return typeof window.veniaModOn === 'function' ? !!window.veniaModOn(m) : true; } catch(e){ return true; } };
+  const capWord = (t) => { t = val(t).replace(/[_-]+/g, ' '); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
+  const firstLine = (t) => val(t).split('\n')[0];
+  const goScreen = (scr, then) => { try { VN.closeSheet(); } catch(e){} try { if (scr && typeof window.cpGoto === 'function') window.cpGoto(scr); } catch(e){} setTimeout(() => { try { then && then(); } catch(e){} }, 180); };
+  function seasons(){
+    const n = {};
+    arr(S0().styles).forEach(x => { const k = val(x.season); if (k && x.status !== 'archived') n[k] = (n[k] || 0) + 1; });
+    return Object.keys(n).sort().reverse().map(k => ({ id: k, t: k, sub: plural(n[k], 'style'), n: n[k] }));
+  }
+  const LINKS = {
+    style: { label: 'Style', many: 'styles', mod: 'product',
+      list: () => arr(S0().styles).filter(x => x.status !== 'archived').map(x => ({ id: x.id, t: x.name || 'Style', sub: [x.season, x.styleId].filter(Boolean).join(' · ') })),
+      open: (id) => goScreen('plm', () => window.openDp && window.openDp(id)) },
+    season: { label: 'Season', many: 'seasons', mod: 'product', list: seasons, open: () => goScreen('plm') },
+    post: { label: 'Post', many: 'posts', mod: 'social',
+      list: () => arr(S0().mkPosts).map(x => ({ id: x.id, t: clip(x.title, 80) || 'Post', sub: capWord(x.status) })),
+      open: (id) => goScreen('mk', () => window.socOpenPost && window.socOpenPost(id)) },
+    pitch: { label: 'Press pitch', many: 'pitches', mod: 'press',
+      list: () => arr(S0().prPitches).map(x => ({ id: x.id, t: clip(x.subject || x.publication, 80) || 'Pitch', sub: [x.publication, capWord(x.status)].filter(Boolean).join(' · ') })),
+      open: () => goScreen('pr') },
+    linesheet: { label: 'Line sheet', many: 'line sheets', mod: 'sales',
+      list: () => arr(S0().slLinesheets).map(x => ({ id: x.id, t: x.name || 'Line sheet', sub: [x.season, x.frozenAt ? 'sent ' + String(x.frozenAt).slice(0, 10) : ''].filter(Boolean).join(' · ') })),
+      open: (id) => goScreen('', () => window.slPrintLinesheetSnap && window.slPrintLinesheetSnap(id)) },
+    goal: { label: 'Goal', many: 'goals', mod: 'brainstorm',
+      list: () => arr(S0().dump).filter(x => Array.isArray(x.children) && !x.done).map(x => ({ id: x.id, t: clip(firstLine(x.t), 80) || 'Goal', sub: arr(x.children).length ? plural(arr(x.children).length, 'task') : '' })),
+      open: (id) => { try { VN.closeSheet(); } catch(e){} try { window.dumpOpen && window.dumpOpen(); } catch(e){} setTimeout(() => { try { window.vnBsOpenGoal && window.vnBsOpenGoal(id); } catch(e){} }, 160); } }
+  };
+  const kindOn = (k) => !!LINKS[k] && modOn(LINKS[k].mod);
+  const usesOf = (r) => arr(r && r.uses).filter(u => LINKS[u.mod] && u.id != null);
+  function linkInfo(u){
+    const K = LINKS[u.mod]; let row = null;
+    try { row = K.list().find(x => String(x.id) === String(u.id)) || null; } catch(e){}
+    return { K, name: row ? row.t : (u.t || K.label), sub: row ? row.sub : 'Removed', gone: !row };
+  }
+  const linked = (r, mod, id) => usesOf(r).some(u => u.mod === mod && String(u.id) === String(id));
+  async function setLink(r, mod, id, on, t){
+    const has = linked(r, mod, id);
+    if (!!on === has) return r;
+    const uses = on ? usesOf(r).concat({ mod, id: String(id), t: clip(t, 80), at: Date.now() }) : usesOf(r).filter(u => !(u.mod === mod && String(u.id) === String(id)));
+    return patch(r, { uses }, true);
+  }
+  /* Which concepts speak for a record, leading one first:
+     its own links (lead first), then a style's season. */
+  function forRecord(mod, id){
+    const out = [];
+    const own = all().filter(r => r.status === 'active' && linked(r, mod, id));
+    // The one marked lead first; otherwise the one linked first leads.
+    const lk = (r) => usesOf(r).find(u => u.mod === mod && String(u.id) === String(id)) || {};
+    own.sort((a, b) => ((lk(b).lead ? 1 : 0) - (lk(a).lead ? 1 : 0)) || ((lk(a).at || 0) - (lk(b).at || 0)));
+    own.forEach(r => out.push({ concept: r, via: 'own' }));
+    if (mod === 'style') {
+      const st = arr(S0().styles).find(x => x.id === id), se = st && val(st.season);
+      if (se) all().filter(r => r.status === 'active' && linked(r, 'season', se) && !out.some(o => o.concept.id === r.id)).forEach(r => out.push({ concept: r, via: 'season', season: se }));
+    }
+    return out;
+  }
+  async function makeLead(r, mod, id){
+    const others = all().filter(x => x.id !== r.id && linked(x, mod, id) && usesOf(x).some(u => u.mod === mod && String(u.id) === String(id) && u.lead));
+    for (const o of others) await patch(o, { uses: usesOf(o).map(u => (u.mod === mod && String(u.id) === String(id)) ? Object.assign({}, u, { lead: false }) : u) }, true);
+    const g = byId(r.id) || r;
+    return patch(g, { uses: usesOf(g).map(u => (u.mod === mod && String(u.id) === String(id)) ? Object.assign({}, u, { lead: true }) : u) }, true);
+  }
+  function usedHTML(r){
+    const U = usesOf(r); const by = {};
+    U.forEach(u => { (by[u.mod] = by[u.mod] || []).push(u); });
+    const kinds = Object.keys(LINKS).filter(k => by[k]);
+    let h = '<div class="vn-cn-sec">Used in</div>';
+    if (!kinds.length) h += '<p class="vn-cn-p">Nothing yet. Link the styles, season, posts or pitches that tell this story, so Enigma writes them from it.</p>';
+    else h += '<div class="vn-cn-used">' + kinds.map(k => {
+      const L = by[k];
+      return '<div class="vn-cn-ugrp"><small>' + esc(L.length === 1 ? LINKS[k].label : L.length + ' ' + LINKS[k].many) + '</small>'
+        + L.map((u, i) => { const inf = linkInfo(u); return '<button type="button" class="vn-cn-chip' + (inf.gone ? ' gone' : '') + '" data-use="' + esc(k) + '|' + esc(u.id) + '">' + esc(clip(inf.name, 40)) + (inf.sub ? '<small>' + esc(clip(inf.sub, 40)) + '</small>' : '') + '</button>'; }).join('') + '</div>';
+    }).join('') + '</div>';
+    if (canEdit() && r.status !== 'archived') h += '<button type="button" class="vn-br-pill vn-cn-linkbtn" data-act="link">Link to…</button>';
+    return h;
+  }
+  function linkPicker(r){
+    const kinds = Object.keys(LINKS).filter(kindOn); if (!kinds.length) { toast('No modules to link to are switched on'); return; }
+    let kind = kinds.indexOf('style') >= 0 ? 'style' : kinds[0];
+    const body = VN.sheet('Link “' + clip(r.name, 30) + '” to', '<div class="vn-cn-kindtabs" role="tablist">' + kinds.map(k => '<button type="button" role="tab" data-lk="' + k + '">' + esc(capWord(LINKS[k].many)) + '</button>').join('') + '</div>'
+      + '<input type="search" class="vn-br-in vn-cn-lq" placeholder="Search" aria-label="Search"><div class="vn-list vn-cn-llist"></div>', {
+      action: { label: 'Done', run: () => { VN.closeSheet(); openConcept(r.id); } }
+    });
+    const box = $('.vn-cn-llist', body), q = $('.vn-cn-lq', body);
+    const draw = () => {
+      const cur = byId(r.id) || r;
+      $$('[data-lk]', body).forEach(b => { const o = b.dataset.lk === kind; b.classList.toggle('on', o); b.setAttribute('aria-selected', String(o)); });
+      let rows = []; try { rows = LINKS[kind].list(); } catch(e){}
+      const t = val(q.value).toLowerCase();
+      const hit = rows.filter(x => !t || (x.t + ' ' + (x.sub || '')).toLowerCase().indexOf(t) >= 0).slice(0, 80);
+      box.innerHTML = hit.length ? hit.map(x => { const on = linked(cur, kind, x.id); return '<button type="button" class="vn-row vn-cn-pick' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-lid="' + esc(x.id) + '" data-lt="' + esc(x.t) + '"><span>' + esc(x.t) + (x.sub ? '<small>' + esc(x.sub) + '</small>' : '') + '</span><span class="vn-cn-tick" aria-hidden="true">' + (on ? '✓' : '') + '</span></button>'; }).join('')
+        : '<p class="vn-cn-p">' + (rows.length ? 'Nothing matches that.' : 'No ' + LINKS[kind].many + ' yet.') + '</p>';
+    };
+    body.addEventListener('click', async ev => {
+      const k = ev.target.closest('[data-lk]'); if (k) { kind = k.dataset.lk; q.value = ''; draw(); return; }
+      const b = ev.target.closest('[data-lid]'); if (!b || b.disabled) return;
+      b.disabled = true;
+      const cur = byId(r.id) || r;
+      await setLink(cur, kind, b.dataset.lid, !linked(cur, kind, b.dataset.lid), b.dataset.lt);
+      if (body.isConnected) draw();
+    });
+    q.addEventListener('input', draw);
+    draw();
+  }
+  /* The same choice from the record's side: which active concepts speak for it. */
+  function recordPicker(mod, id, title){
+    const body = VN.sheet('Concept', '<p class="vn-cn-p">Which story does “' + esc(clip(title, 50)) + '” tell? Enigma writes it from the one marked Leads.</p><div class="vn-list vn-cn-rlist"></div>'
+      + (canEdit() ? '<button type="button" class="vn-br-pill vn-cn-go" data-act="newc">New concept</button>' : ''));
+    const box = $('.vn-cn-rlist', body);
+    const draw = () => {
+      const A = active(), mine = forRecord(mod, id);
+      const leadId = (mine.find(o => o.via === 'own') || {}).concept;
+      box.innerHTML = A.length ? A.map(c => {
+        const on = linked(c, mod, id), viaSeason = !on && mine.some(o => o.concept.id === c.id && o.via === 'season');
+        return '<div class="vn-row vn-cn-rrow"><button type="button" class="vn-cn-rtoggle' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-cid="' + esc(c.id) + '"><span>' + esc(c.name) + '<small>' + esc(on ? (leadId && leadId.id === c.id ? 'Leads' : 'Linked') : viaSeason ? 'From the ' + mine.find(o => o.concept.id === c.id).season + ' season' : (c.line ? clip(c.line, 60) : KIND[c.kind] || '')) + '</small></span><span class="vn-cn-tick" aria-hidden="true">' + (on ? '✓' : '') + '</span></button>'
+          + (on && canEdit() && !(leadId && leadId.id === c.id) ? '<button type="button" class="vn-br-pill" data-lead="' + esc(c.id) + '">Make it lead</button>' : '') + '</div>';
+      }).join('') : '<p class="vn-cn-p">No active concepts yet.</p>';
+    };
+    body.addEventListener('click', async ev => {
+      if (ev.target.closest('[data-act="newc"]')) { VN.closeSheet(); window.veniaConcepts.open(); setTimeout(() => newConcept(), 260); return; }
+      const ld = ev.target.closest('[data-lead]'); if (ld) { const c = byId(ld.dataset.lead); if (c) { await makeLead(c, mod, id); draw(); } return; }
+      const b = ev.target.closest('[data-cid]'); if (!b || !canEdit()) return;
+      const c = byId(b.dataset.cid); if (!c) return;
+      b.disabled = true; await setLink(c, mod, id, !linked(c, mod, id), title); if (body.isConnected) draw();
+    });
+    draw();
+  }
+  /* A style's sheet: one Concept row on its Overview. */
+  function styleRow(){
+    const p = document.getElementById('dpanel'), body = p && document.getElementById('dp-body');
+    const S = S0(), id = S.currentStyleId;
+    let row = body && $(':scope > .vn-cn-dprow', body);
+    if (!p || !body || !id || !p.classList.contains('open') || rows === null || setup) { if (rows === null && !loading && p && p.classList.contains('open')) load(false); return; }
+    const st = arr(S.styles).find(x => x.id === id); if (!st) return;
+    const L = forRecord('style', id);
+    if (!L.length && !active().length) { if (row) row.remove(); return; }
+    if (!row) { row = document.createElement('button'); row.type = 'button'; row.className = 'vn-row vn-cn-dprow'; row.dataset.vnIn = 'overview'; row.addEventListener('click', () => recordPicker('style', S0().currentStyleId, (arr(S0().styles).find(x => x.id === S0().currentStyleId) || {}).name || 'this style')); }
+    const h = '<span class="vn-cn-dpk">Concept</span><span class="vn-cn-dpv">' + (L.length ? L.map((o, i) => '<span class="vn-cn-dpc' + (i === 0 ? ' lead' : '') + '">◆ ' + esc(clip(o.concept.name, 36)) + (o.via === 'season' ? '<small>from ' + esc(o.season) + '</small>' : '') + '</span>').join('') : '<span class="vn-cn-none">Add the story it belongs to</span>') + '</span><span class="vn-cn-chev" aria-hidden="true">›</span>';
+    if (row.__sig !== h) { row.__sig = h; row.innerHTML = h; }
+    if (body.firstElementChild !== row) body.insertBefore(row, body.firstElementChild);
+  }
+  /* Social: the Campaigns tab becomes Concepts while there are no campaigns.
+     The tab keeps its posts and Enigma tiles; the empty campaigns block gives
+     way to the active concepts, each with how many posts tell it. */
+  let campView = null;
+  function hookSocial(){
+    const m = VN.mods && VN.mods.mk; if (!m || m.__vnCn) return !!(m && m.__vnCn);
+    m.__vnCn = true;
+    campView = (m.views || []).find(v => v && v.label === 'Campaigns') || null;
+    if (campView) Object.defineProperty(campView, 'label', { configurable: true, get: () => arr(S0().mkCampaigns).length ? 'Campaigns' : 'Concepts' });
+    const after = m.after;
+    m.after = function(sc){ if (typeof after === 'function') after.apply(this, arguments); try { if (sc) socialPaint(sc); } catch(e){ console.warn('[VN concepts] social', e); } };
+    VN.schedule(); return true;
+  }
+  function socialPaint(sc){
+    let blk = sc.__vnCnSoc;
+    const on = campView && (() => { try { return campView.is(); } catch(e){ return false; } })();
+    if (!on || arr(S0().mkCampaigns).length) { if (blk && blk.isConnected) blk.remove(); $$('.vn-cn-off', sc).forEach(e => e.classList.remove('vn-cn-off')); return; }
+    if (rows === null && !loading) load(false);
+    const c = $$('.ag-work > .ag-content', sc).find(x => x.offsetParent !== null) || $('.ag-work > .ag-content', sc); if (!c) return;
+    const nb = $$('.ag-sec-head > button', c).find(b => /socCampaignOpen\(null\)/.test(b.getAttribute('onclick') || ''));
+    const head = nb && nb.closest('.ag-sec-head');
+    if (head) { head.classList.add('vn-cn-off'); const nx = head.nextElementSibling; if (nx && (nx.classList.contains('soc-empty') || /No campaigns yet/.test(nx.textContent || ''))) nx.classList.add('vn-cn-off'); }
+    if (!blk) { blk = document.createElement('div'); blk.className = 'vn-cn-soc'; blk.addEventListener('click', ev => { const b = ev.target.closest('[data-cn]'); if (b) { goScreen('br', () => { setOpen(true); openConcept(b.dataset.cn); }); return; } if (ev.target.closest('[data-act="newc"]')) goScreen('br', () => { setOpen(true); newConcept(); }); }); sc.__vnCnSoc = blk; }
+    const A = active();
+    const posts = (r) => usesOf(r).filter(u => u.mod === 'post').length;
+    const h = '<div class="vn-br-sec">Concepts</div>' + (A.length ? '<div class="vn-list">' + A.map(r => '<button type="button" class="vn-row" data-cn="' + esc(r.id) + '"><span>' + esc(r.name) + '<small>' + esc(posts(r) ? plural(posts(r), 'post') + ' tell it' : (clip(r.line, 70) || 'No posts linked yet')) + '</small></span><span class="vn-cn-chev" aria-hidden="true">›</span></button>').join('') + '</div>'
+      : '<p class="vn-cn-p">A concept is the story a set of posts tells, like a launch or a season. Concepts live in Brand, so captions, descriptions and pitches all start from the same one.</p>')
+      + (canEdit() ? '<button type="button" class="vn-br-pill vn-cn-go" data-act="newc">New concept</button>' : '');
+    if (blk.__sig !== h) { blk.__sig = h; blk.innerHTML = h; }
+    const at = head || c.firstElementChild;
+    if (at && at.parentNode && at.previousElementSibling !== blk) at.parentNode.insertBefore(blk, at); else if (!at && blk.parentNode !== c) c.appendChild(blk);
+  }
+  function hookProduct(){
+    const m = VN.mods && VN.mods.plm; if (!m || m.__vnCn) return !!(m && m.__vnCn);
+    m.__vnCn = true;
+    const after = m.after;
+    m.after = function(){ const r = typeof after === 'function' ? after.apply(this, arguments) : undefined; try { styleRow(); } catch(e){ console.warn('[VN concepts] style row', e); } return r; };
+    return true;
+  }
+  [hookSocial, hookProduct].forEach(f => { if (!f()) { let n = 0; const t = setInterval(() => { if (f() || ++n > 80) clearInterval(t); }, 250); } });
+
   /* ── one set of gestures (rule 6) ────────────────────────────────────── */
   function rowMenu(r){
     const items = [{ label: 'Open', run: () => openConcept(r.id) }];
@@ -680,6 +876,8 @@
   window.veniaConcepts = {
     load, all: () => all().slice(), active: () => active().slice(), get: byId,
     open: (id) => { if (id) openConcept(id); else { if (window.cpGoto) try { window.cpGoto('br'); } catch(e){} setOpen(true); } },
-    isOpen: () => open
+    isOpen: () => open,
+    forRecord: (mod, id) => forRecord(mod, id).map(o => ({ id: o.concept.id, name: o.concept.name, via: o.via, season: o.season || '' })),
+    pick: (mod, id, title) => recordPicker(mod, id, title)
   };
 })();
