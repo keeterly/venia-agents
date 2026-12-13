@@ -360,11 +360,25 @@
   const SHEET = { who: () => sheetWho(), colours: sheetColours, fonts: sheetFonts, logo: sheetLogo, look: sheetLook, voice: sheetVoice, desc: sheetDesc };
 
   /* ── the home page ────────────────────────────────────────────────────── */
+  /* Build 889: once the kit is complete, one small prompt that keeps the
+     brand looked after, a different one each week (no storage). */
+  const CARE = [
+    { k: 'who', text: 'Does your one-liner still say what you make?', sub: 'Brands drift. Read it once with this season’s work in mind.', label: 'Read it' },
+    { k: 'desc', text: 'Read your description as an editor would', sub: 'It goes in the press kit. Is anything in it out of date?', label: 'Read it' },
+    { k: 'words', text: 'Any new words to use or avoid?', sub: 'Add the ones you caught yourself or Enigma using this week.', label: 'Open words' },
+    { k: 'colours', text: 'Check your colours against your newest work', sub: 'Add a colour you keep using, or retire one you don’t.', label: 'Open colours' }
+  ];
+  const weekNo = () => Math.floor((Date.now() / 86400000 + 3) / 7);
+  function careHTML(){
+    const c = CARE[weekNo() % CARE.length];
+    return '<div class="vn-br-next vn-br-care"><div class="vn-br-next-t"><span>Your kit is complete · this week</span><b>' + esc(c.text) + '</b><small>' + esc(c.sub) + '</small></div>'
+      + '<button type="button" class="vn-br-next-b vn-br-next-q" data-go="care" data-care="' + c.k + '">' + esc(c.label) + '</button></div>';
+  }
   function nextHTML(all){
     const n = all.find(x => !x.done);
     all = all.filter(x => !x.setup);
     const done = all.filter(x => x.done).length;
-    if (!n) return '';
+    if (!n) return careHTML();
     const bar = '<span class="vn-br-bar" aria-hidden="true"><i style="width:' + Math.round(done / all.length * 100) + '%"></i></span>';
     return '<div class="vn-br-next"><div class="vn-br-next-t"><span>' + (done === 0 ? 'Start your brand kit' : done + ' of ' + all.length + ' in place') + '</span>'
       + '<b>' + esc(n.text) + '</b><small>' + esc(n.sub) + '</small>' + bar + '</div>'
@@ -409,6 +423,7 @@
         const b = ev.target.closest('[data-go]'); if (!b) return;
         const g = b.dataset.go;
         if (g === 'next') { const n = parts().find(x => !x.done); if (n) n.go(); }
+        else if (g === 'care') { const k = b.dataset.care; if (k === 'words') toRow('words'); else if (SHEET[k]) SHEET[k](); }
         else if (SHEET[g]) SHEET[g]();
         VN.schedule();
       });
@@ -442,7 +457,7 @@
 
   /* ── Voice: the folded rows (Build 758) and a truthful status line ───── */
   function brBlocks(c){
-    const kids = [...c.children].filter(k => !k.classList.contains('vn-br-row') && !k.classList.contains('vn-br-health'));
+    const kids = [...c.children].filter(k => !k.classList.contains('vn-br-row') && !k.classList.contains('vn-br-health') && !k.classList.contains('vn-br-check'));
     const find = (fn) => kids.find(fn) || null;
     return {
       intro: find(k => /voice ships with the app/i.test(txt(k).slice(0, 200)) || !!classicBtn(k, 'brEditToneDoc')),
@@ -473,7 +488,46 @@
     setCls(r, 'open', open);
     setCls(block, 'vn-br-fold', true); setCls(block, 'vn-br-open', open);
   }
+  /* Build 889: paste any text and see what's off-voice, before it goes out.
+     The same words the tone guard watches (your words to avoid and the
+     built-in list), all of them, whatever the guard's sensitivity; then one
+     tap asks Enigma to rewrite it in your voice. Nothing is saved. */
+  function avoidHits(text){
+    const t = String(text || ''); if (!t.trim()) return [];
+    const own = safe(() => (tone().avoid || []).map(x => String(x).trim().toLowerCase()).filter(Boolean), []);
+    const house = safe(() => (window.VENIA_AVOID || []).map(x => String(x).toLowerCase()), []);
+    const seen = {}, hits = [];
+    own.concat(house).forEach(k => {
+      if (!k || seen[k]) return; seen[k] = 1;
+      const re = new RegExp('(^|[^a-z0-9-])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9-]|$)', 'i');
+      if (re.test(t)) hits.push(k);
+    });
+    return hits;
+  }
+  function checkBox(c){
+    let box = $(':scope > .vn-br-check', c);
+    if (!box) {
+      box = document.createElement('div'); box.className = 'vn-br-check';
+      box.innerHTML = '<div class="vn-br-check-h">Check your copy</div>'
+        + '<textarea class="vn-br-in" rows="3" placeholder="Paste a caption, email or product description"></textarea>'
+        + '<div class="vn-br-check-r" aria-live="polite"></div>'
+        + '<div class="vn-br-check-b"><button type="button" class="vn-br-pill" data-act="check">Check</button><button type="button" class="vn-br-pill" data-act="rewrite">Rewrite with Enigma</button></div>';
+      const ta = $('textarea', box), out = $('.vn-br-check-r', box);
+      box.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-act]'); if (!b) return;
+        const t = ta.value.trim();
+        if (!t) { out.textContent = 'Paste some text first.'; return; }
+        if (b.dataset.act === 'check') {
+          const h = avoidHits(t);
+          out.textContent = h.length ? 'Words to avoid: ' + h.join(', ') + '.' : 'No words to avoid found.';
+          setCls(out, 'warn', h.length > 0);
+        } else VN.askEnigma('Rewrite this in our brand voice, keeping every fact as it is:\n\n' + t);
+      });
+      c.insertBefore(box, c.firstChild);
+    } else if (c.firstElementChild !== box) c.insertBefore(box, c.firstChild);
+  }
   function voice(sc, c){
+    checkBox(c);
     const b = brBlocks(c);
     if (b.intro) {
       setCls(b.intro, 'vn-br-intro', true);
