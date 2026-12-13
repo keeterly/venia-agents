@@ -180,7 +180,7 @@
     return '';
   }
   function makeTask(msg){
-    // Build 917: the "Read" row under an answer is not part of the answer.
+    // Build 920: the "Read" row under an answer is not part of the answer.
     const bodyEl = $('.sk-msg-body', msg);
     let ans = '';
     if (bodyEl) {
@@ -290,7 +290,7 @@
     if (H.classList.contains('vn-en-open') !== (open && on())) H.classList.toggle('vn-en-open', open && on());
   }
 
-  /* ── Build 917: what Enigma read, and one line for what it changed ───────
+  /* ── Build 920: what Enigma read, and one line for what it changed ───────
      Two ideas taken from Macro (Keeter, Dec 13, 2026: "Yes, build those two").
 
      1. WHAT IT READ. Under every answer, a row of the things Enigma says it
