@@ -199,12 +199,28 @@
       : '<input class="vn-br-in" id="' + id + '" value="' + esc(value || '') + '"' + ph + '>';
     return '<label class="vn-br-f"><span>' + esc(label) + '</span>' + input + (opts.hint ? '<small>' + esc(opts.hint) + '</small>' : '') + '</label>';
   };
+  /* Build 903: a box is as tall as what is in it (Keeter, Dec 12: "Text
+     boxes are too small"), so a long answer or draft is read whole, never cut
+     off mid-word. Every Brand text box grows as you type, up to most of the
+     screen, then scrolls. */
+  function grow(el){
+    if (!el || el.tagName !== 'TEXTAREA') return;
+    const max = Math.round((window.innerHeight || 800) * 0.55);
+    el.style.height = 'auto';
+    const h = Math.min(Math.max(el.scrollHeight + 2, 0), max);
+    if (h > 0) el.style.height = h + 'px';
+    el.style.overflowY = el.scrollHeight + 2 > max ? 'auto' : 'hidden';
+  }
+  const growAll = (root) => { if (root) root.querySelectorAll('textarea.vn-br-in').forEach(grow); };
+  document.addEventListener('input', ev => { const t = ev.target; if (t && t.tagName === 'TEXTAREA' && t.classList && t.classList.contains('vn-br-in')) grow(t); }, true);
+  VN.brandGrow = growAll;
   const usedLine = (k) => '<p class="vn-br-used">' + esc(USED[k]) + '</p>';
   function sheet(title, html, onSave, more, focus){
     const body = VN.sheet(title, '<div class="vn-br-form">' + html + '</div>', {
       action: { label: 'Save', run: () => { const ok = onSave(body); VN.closeSheet(); if (ok) toast('Saved'); VN.schedule(); } },
       more: more
     });
+    requestAnimationFrame(() => growAll(body)); setTimeout(() => growAll(body), 120);
     if (!VN.isPhone()) setTimeout(() => { const el = (focus && body.querySelector('#' + focus)) || body.querySelector('.vn-br-in'); if (el) try { el.focus(); } catch(e){} }, 60);
     return body;
   }
@@ -859,11 +875,11 @@
         + (s.k === 'found' ? '<small class="vn-br-ask-h">' + esc(sessOf(q.s).t) + '</small>' : '')
         + '<div class="vn-br-ask-q">' + esc(q.q) + '</div>' + (q.hint ? '<small class="vn-br-ask-h">' + esc(q.hint) + '</small>' : '')
         + (q.chips ? '<div class="vn-br-pairs vn-br-ask-c">' + q.chips.map(c => '<button type="button" class="vn-br-pill' + (picked.has(c.toLowerCase()) ? ' on' : '') + '" data-chip="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' : '')
-        + (q.rows ? '<textarea class="vn-br-in" id="vbr-ans" rows="' + q.rows + '" placeholder="' + esc(q.ph || 'In your own words') + '">' + esc(cur) + '</textarea>'
-          : '<input class="vn-br-in" id="vbr-ans" value="' + esc(cur) + '" placeholder="' + esc(q.ph || (q.chips ? 'Pick above, or write your own' : 'In your own words')) + '">')
+        + '<textarea class="vn-br-in vn-br-ans" id="vbr-ans" rows="' + (q.rows || 1) + '" placeholder="' + esc(q.ph || (q.chips ? 'Pick above, or write your own' : 'In your own words')) + '">' + esc(cur) + '</textarea>'
         + (sug ? '<small class="vn-br-ask-f">Drafted from your documents. Change anything, then ' + (single || i === s.qs.length - 1 ? 'Done' : 'Next') + '.</small>' : '')
         + '<div class="vn-br-ask-b">' + (i > 0 && !single ? '<button type="button" class="vn-br-pill" data-a="back">Back</button>' : '<button type="button" class="vn-br-pill vn-br-ask-skip" data-a="na">Doesn’t apply</button>')
         + '<span class="vn-br-ask-r"><button type="button" class="vn-br-pill vn-br-ask-skip" data-a="skip">Skip</button><button type="button" class="vn-br-next-b" data-a="next">' + (single || i === s.qs.length - 1 ? 'Done' : 'Next') + '</button></span></div>';
+      growAll(box); requestAnimationFrame(() => growAll(box));
       if (!VN.isPhone()) setTimeout(() => { const el = box.querySelector('#vbr-ans'); if (el) try { el.focus(); } catch(e){} }, 40);
     };
     const finish = () => {
@@ -882,10 +898,10 @@
       if (ch) {
         const q = s.qs[i], ta = box.querySelector('#vbr-ans'); if (!ta) return;
         const c = ch.dataset.chip;
-        if (!q.multi) { ta.value = c; box.querySelectorAll('[data-chip]').forEach(x => x.classList.toggle('on', x === ch)); return; }
+        if (!q.multi) { ta.value = c; grow(ta); box.querySelectorAll('[data-chip]').forEach(x => x.classList.toggle('on', x === ch)); return; }
         const list = ta.value.split(/\s*,\s*/).filter(Boolean), at = list.findIndex(x => x.toLowerCase() === c.toLowerCase());
         if (at >= 0) list.splice(at, 1); else list.push(c);
-        ta.value = list.join(', '); ch.classList.toggle('on', at < 0);
+        ta.value = list.join(', '); grow(ta); ch.classList.toggle('on', at < 0);
         return;
       }
       if (!b) return;
@@ -898,7 +914,8 @@
       else if (a === 'go') interview(b.dataset.k);
       else if (a === 'look') sheetYourLook('start');
     });
-    box.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); const n = box.querySelector('[data-a="next"]'); if (n) n.click(); } });
+    // A short answer goes on with Return; a longer one takes a new line (Shift+Return goes on).
+    box.addEventListener('keydown', ev => { if (ev.key !== 'Enter' || ev.target.id !== 'vbr-ans' || ev.isComposing) return; const q = s.qs[i]; if (q && q.rows && !ev.shiftKey) return; ev.preventDefault(); const n = box.querySelector('[data-a="next"]'); if (n) n.click(); });
     paint();
     return bd;
   }
