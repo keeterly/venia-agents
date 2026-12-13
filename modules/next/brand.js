@@ -114,7 +114,7 @@
          the business name -> careDefaultsSet('brand') (Settings' own field),
          fonts, logo, description -> the ready-made blurbs (bpGet / bpSave).
      The classic Identity form stays reachable from "…" (All identity fields). */
-  const toneDoc = () => safe(() => { const d = window.veniaToneDoc && window.veniaToneDoc(); return d && typeof window.veniaToneDocCheck === 'function' && window.veniaToneDocCheck(d.body).ok ? d : null; }, null);
+  const toneDoc = () => safe(() => { const d = window.veniaToneDoc && window.veniaToneDoc(); return d && typeof window.veniaToneDocCheck === 'function' && window.veniaToneDocCheck(d.body, d.title).ok ? d : null; }, null);
   const bizName = () => safe(() => { const S = window.STATE || {}; const cd = S.careDefaults || (S.product && S.product.careDefaults) || {}; return val(cd.brand); }, '');
   const toast = (m) => { try { (window.toast || window.showToast)(m); } catch(e){} };
   function savePrefs(obj){
@@ -543,14 +543,16 @@
       const rest = bad && bad.nextElementSibling;
       const why = txt(rest).replace(/^—\s*/, '');
       let line, state;
-      if (!installed) { line = 'You are using the built-in voice. Install the tone system to make it your own.'; state = 'base'; }
+      const venia = safe(() => typeof window.veniaIsVenia !== 'function' || window.veniaIsVenia(), true);
+      // Build 890: another brand writes its own tone document (Edit); VENIA's install is VENIA's.
+      if (!installed) { line = venia ? 'You are using the built-in voice. Install the tone system to make it your own.' : 'Drafts use a plain built-in voice. Write your own tone document with Edit.'; state = 'base'; }
       else if (bad && /empty/i.test(why)) { line = 'Your tone document is empty, so drafts use the built-in voice.'; state = 'warn'; }
       else if (bad) { line = (txt(bad).replace(/^●\s*/, '').replace(/\bNOT\b/, 'not') + ': ' + why).trim(); state = 'warn'; }
       else { line = 'Your tone document is in use. Every draft writes with it.'; state = 'ok'; }
       setTxt($('.vn-br-ht', hl), line.charAt(0).toUpperCase() + line.slice(1));
       setCls(hl, 'warn', state === 'warn'); setCls(hl, 'base', state === 'base');
       const acts = $('.vn-br-acts', hl);
-      const others = $$('button[onclick]', b.intro).filter(x => !/brEditToneDoc/.test(x.getAttribute('onclick')));
+      const others = $$('button[onclick]', b.intro).filter(x => !/brEditToneDoc/.test(x.getAttribute('onclick')) && (venia || !/brInstallVeniaTone/.test(x.getAttribute('onclick'))));
       const sig = others.map(x => txt(x)).join('|');
       if (acts.__sig !== sig) {
         acts.__sig = sig;
