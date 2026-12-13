@@ -40,6 +40,8 @@
   /* Same as tapping the rail item: its onclick is goTo(page, this). */
   const goPage = p => { const el = navEl(p); if (el) el.click(); else call('goTo', p, null); VN.schedule(); };
   const styleById = id => (ST().styles || []).find(x => x && x.id === id) || null;
+  /* Build 915: every "start a run" opens Production's one Start production. */
+  const startProd = o => { if (VN.production && VN.production.start) VN.production.start(o); else call('rsPickStyle'); };
 
   /* ── the module ─────────────────────────────────────────────────────────── */
   const PROD_PAGES = ['production', 'timeline', 'articles', 'inventory'];
@@ -64,10 +66,8 @@
     { grp: 'item', label: 'Sample rounds', go: () => goPage('samples'), is: () => curPage() === 'samples' },
     { grp: 'item', label: 'Fit notes', go: () => goPage('fitnotes'), is: () => curPage() === 'fitnotes' },
     /* "+ Run" is the primary on Production; these are its other ways in. */
-    { grp: 'make', label: 'Start a production run', when: () => !onProd(), go: () => call('rsPickStyle') },
-    { grp: 'make', label: 'Run for another product', when: onProd, go: () => call('rsPickStyle') },
-    /* Build 912: one piece for someone, next to any season run. */
-    { grp: 'make', label: 'Make a one-off piece', when: () => curPage() === 'production' && !!(VN.production && VN.production.oneOff), go: () => VN.production.oneOff() },
+    /* Build 915: one way to start production (season first). */
+    { grp: 'make', label: 'Start production', when: () => curPage() !== 'production' || !(VN.production && VN.production.start), go: () => startProd() },
     { grp: 'make', label: 'SKUs', when: () => onProd() && invOn(), go: () => goPage('articles'), is: () => curPage() === 'articles' },
     { grp: 'make', label: 'New purchase order', when: onProd, go: () => call('poNewChoose') },
     /* Same onclick as the rail's "Sourcing →" and "Line Sheets →" items. */
@@ -190,7 +190,7 @@
   /* Build 759: on Production, "Plan production" while styles to make have
      no run (the page's own Plan production button, ppOpen). */
   const planPri = () => { try { return curPage() === 'production' && VN.production ? VN.production.primary() : null; } catch(e){ return null; } };
-  function primaryRun(){ const pp = planPri(); if (pp) pp.run(); else if (onProd()) call('rsPickStyle'); else newStyle(); }
+  function primaryRun(){ const pp = planPri(); if (pp) pp.run(); else if (onProd()) startProd(); else newStyle(); }
   function primaryLabel(b){
     if (!b) return;
     // Build 799: on Production the one button is "Start N runs" while products
@@ -1187,7 +1187,7 @@
         ['Edit details', () => call('dpEdit')],
         ['Move to the next stage', () => { const a = panelBtn('#dp-advance-btn'); if (a) a.click(); }],
         ['Move back a stage', () => { const a = panelBtn('#dp-back-btn'); if (a) a.click(); }],
-        ['Start a run', () => call('rsStart', dp.sid || ST().currentStyleId)]
+        ['Start production', () => startProd({ sid: dp.sid || ST().currentStyleId, season: (styleById(dp.sid || ST().currentStyleId) || {}).season || '' })]
       ];
       const frag = document.createElement('div'); frag.className = 'vn-dp-mi';
       items.forEach(([label, run]) => {

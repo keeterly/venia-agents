@@ -61,11 +61,11 @@
       if (pill && /not dated/i.test(pill.textContent || '')) $$('span', facts).forEach(sp => { if (/^No in-stock date$/i.test((sp.textContent || '').trim())) sp.classList.add('vn-rp-hide'); });
     }
     if (pill) { pill.classList.add('vn-rp-pill'); if (facts) facts.after(pill); else if (meta) meta.appendChild(pill); }
-    // Build 912: a one-off piece says who it is for, one quiet line.
+    // Build 915: a run with no season says so, one quiet line.
     try {
-      if (d && d.oneOff && meta) {
+      if (d && meta && (d.oneOff || !String(d.season || '').trim())) {
         const o = document.createElement('div'); o.className = 'vn-rp-for vn-rp-one';
-        o.innerHTML = '<span>One-off</span>' + (d.oneOff.who ? '<em>for ' + VN.esc(d.oneOff.who) + '</em>' : '<em>not part of the season plan</em>');
+        o.innerHTML = '<span>No season</span><em>' + (d.oneOff && d.oneOff.who ? 'for ' + VN.esc(d.oneOff.who) + ', ' : '') + 'outside the season plan</em>';
         meta.appendChild(o);
       }
     } catch(e){}

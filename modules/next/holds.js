@@ -4,7 +4,7 @@
    Brainstorm, Today, Production, Sales, Press and Social. These lists have
    no "done" or "later" act of their own, so they take no swipe and nothing
    reorders: only the menu.
-   - Product cards: Open, Start a run, Add to a goal.
+   - Product cards: Open, Start production, Add to a goal.
    - Sourcing materials: Open, Log a roll from its tag, Add to a goal.
    - Sourcing suppliers: Open, Ask for a sample or quote.
    - Money, Who owes us: Open the order, Add to a goal.
@@ -30,7 +30,7 @@
     menu: r => {
       const id = argOf(r, 'openDp'), s = find(S().styles, id);
       const items = [{ label: 'Open', run: () => call('openDp', id) }];
-      if (s && fn('ppStartOne') && s.status !== 'archived') items.push({ label: 'Start a run', run: () => call('ppStartOne', id, s.season || '') });
+      if (s && s.status !== 'archived' && VN.production && VN.production.start) items.push({ label: 'Start production', run: () => VN.production.start({ sid: id, season: String(s.season || '').trim() }) });
       return items.concat(goal('style', id, s && s.name));
     }
   });
