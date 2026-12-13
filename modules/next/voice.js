@@ -173,7 +173,7 @@
     const nx = act.find(p => p.returnDate);
     if (nx) return { text: 'Nothing due back this week', sub: 'Next back: ' + who(nx) + ', ' + prDate(nx.returnDate) + '.' };
     // Build 824 (design rules): nothing out is said once, by the line under
-    // it; "+ Send samples" is the title's one black button.
+    // it; "+ Pull" is the title's one black button.
     return null;
   }
   function nextPanel(n, cls){
@@ -188,7 +188,7 @@
       + '<li><b>Lend samples</b><span>Who has which items, and the date they come back.</span></li>'
       + '<li><b>Pitch a story</b><span>To an editor or writer, with a date to follow up.</span></li>'
       + '<li><b>Log coverage</b><span>When the story runs, with its link.</span></li>'
-      + '</ol><div class="vn-pr-start-b"><button type="button" class="vn-pri" data-act="send">+ Send samples</button>'
+      + '</ol><div class="vn-pr-start-b"><button type="button" class="vn-pri" data-act="send">+ Pull</button>'
       + '<button type="button" class="vn-pr-ghost" data-act="pitch">+ New pitch</button>'
       + '<button type="button" class="vn-pr-ghost" data-act="cov">+ Log coverage</button></div></div>';
   }
@@ -212,7 +212,7 @@
     }).filter(Boolean).sort((a, b) => byDue(a.p, b.p));
     if (rows.length) h += '<div class="vn-list">' + rows.map(r => pullRow(r.p, r.card)).join('') + '</div>';
     else {
-      const empty = !all.length ? 'No samples out yet. Use + Send samples when you lend or gift items to press or stylists.'
+      const empty = !all.length ? 'No samples out yet. Use + Pull when you lend or gift items to press or stylists.'
         : f === 'active' ? 'Nothing is out right now.' : f === 'overdue' ? 'Nothing is late.' : 'Nothing here.';
       h += '<div class="vn-pr-quiet">' + esc(empty)
         + (f !== 'all' && all.length ? ' <button type="button" class="vn-pr-link" data-f="all">Show all ' + all.length + '</button>' : '') + '</div>';
@@ -449,14 +449,14 @@
     new MutationObserver(() => sheetPanel()).observe(body, { childList: true });
     sheetPanel();
   })();
-  /* The sample form reads as the button that opens it ("Send samples");
+  /* The sample form reads as the button that opens it ("Pull");
      the title gets a data attribute next.css shows in place of its words
      (the classic text, set on each open, is left as it is). */
   function cartTitle(){
     const t = document.getElementById('pr-cart-title'); if (!t) return;
     const w = (t.textContent || '').trim();
     const m = /^Edit Pull\s*[—-]\s*(.+)$/.exec(w);
-    const want = w === 'New Press Pull' ? 'Send samples' : m ? 'Edit samples for ' + m[1] : '';
+    const want = w === 'New Press Pull' ? 'New pull' : m ? 'Edit pull for ' + m[1] : '';
     if ((t.getAttribute('data-vn-t') || '') !== want) { if (want) t.setAttribute('data-vn-t', want); else t.removeAttribute('data-vn-t'); }
   }
   (function watchCart(){
@@ -676,7 +676,7 @@
   function prAfter(sc){
     wireGestures();
     watch('pr');
-    $$('.ag-actions button[onclick^="openPrCart"]', sc).forEach(b => { if (b.getAttribute('aria-label') !== '+ Send samples') b.setAttribute('aria-label', '+ Send samples'); });
+    $$('.ag-actions button[onclick^="openPrCart"]', sc).forEach(b => { if (b.getAttribute('aria-label') !== '+ Pull') b.setAttribute('aria-label', '+ Pull'); });
     const s = section('pr');
     if (sc.dataset.vnPr !== s) sc.dataset.vnPr = s;
     tidyPress(sc, s);
