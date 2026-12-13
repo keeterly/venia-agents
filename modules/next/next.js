@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '886',
+    version: '887',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -309,7 +309,8 @@
      person's menus. The usual four come first, so VENIA's bar is unchanged;
      when one is off, the next module takes its place. A module with no tab
      yet gets one drawn from VENIA_MODS. Classic design untouched. */
-  const TAB_PREF = ['sales', 'product', 'goods', 'press', 'money', 'sourcing', 'social', 'boards', 'brainstorm', 'dr4ft'];
+  // Build 887: Brand first in the usual phone tabs (a person's own pick is kept).
+  const TAB_PREF = ['brand', 'sales', 'product', 'goods', 'press', 'money', 'sourcing', 'social', 'boards', 'brainstorm', 'dr4ft'];
   const TAB_ICON = {
     sourcing: '<circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.6"/><path d="M12 4.6v4.8"/>',
     social: '<rect x="4.6" y="4.6" width="6" height="6" rx="1"/><rect x="13.4" y="4.6" width="6" height="6" rx="1"/><rect x="4.6" y="13.4" width="6" height="6" rx="1"/><rect x="13.4" y="13.4" width="6" height="6" rx="1"/>',
@@ -318,7 +319,7 @@
     patterncad: '<path d="M5 19 15.6 8.4"/><path d="M15.6 4l4.4 4.4-2.2 2.2-4.4-4.4Z"/><path d="M5 19l1-3.4 2.4 2.4Z"/>',
     goods: '<path d="M4.6 8.2 12 4.4l7.4 3.8v7.6L12 19.6l-7.4-3.8Z"/><path d="M4.6 8.2 12 12l7.4-3.8"/><path d="M12 12v7.6"/>'
   };
-  const SCREEN_SPACE = { cp: 'today', plm: 'product', sl: 'sales', pr: 'press', cmd: 'money', src: 'sourcing', mk: 'social', boards: 'boards', patterncad: 'patterncad', brainstorm: 'brainstorm', gd: 'goods' };
+  const SCREEN_SPACE = { cp: 'today', plm: 'product', sl: 'sales', pr: 'press', cmd: 'money', src: 'sourcing', mk: 'social', br: 'brand', boards: 'boards', patterncad: 'patterncad', brainstorm: 'brainstorm', gd: 'goods' };
   // Build 862: every module that may sit in the bar, in the usual order.
   function tabEligible(){
     const on = (id) => { try { return typeof window.veniaModOn !== 'function' || window.veniaModOn(id); } catch(e){ return true; } };
@@ -499,9 +500,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'tracker', 'socphotos', 'receipts', 'enigma', 'sizes', 'runpage', 'connections', 'rolls', 'tabbar', 'gestures', 'undo', 'holds'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=886';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=887';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=886'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=887'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 

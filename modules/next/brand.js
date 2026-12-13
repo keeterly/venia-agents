@@ -155,10 +155,18 @@
   };
 
   /* The parts of a finished kit, in the order to do them. */
+  /* Build 887: a new workspace (nothing made or sold yet, setup not run on
+     this device) starts here: the setup questions, then the modules that fit. */
+  const setupDue = () => safe(() => {
+    if (typeof VN.aboutBusiness !== 'function' || localStorage.getItem('venia_next_about')) return false;
+    const S = window.STATE || {}, n = (a) => Array.isArray(a) ? a.filter(Boolean).length : 0;
+    return !n(S.styles) && !n(S.slBuyers) && !n(S.goodsItems);
+  }, false);
   function parts(){
     const p = prefs(), t = tone(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb(), td = toneDoc();
     const n = (k) => Array.isArray(t[k]) ? t[k].length : 0;
     return [
+      ...(setupDue() ? [{ k: 'setup', done: false, setup: true, text: 'Set up your brand', sub: 'A few questions about what you make and who it is for, then the modules that fit.', label: 'Start', go: () => VN.aboutBusiness() }] : []),
       { k: 'oneliner', done: !!val(p.oneliner), text: 'Add a one-line description', sub: 'The sentence that says what you make or do.', label: 'Add it', go: () => sheetWho('oneliner') },
       { k: 'customer', done: !!val(p.customer), text: 'Say who it is for', sub: 'The person you make it for, in a line.', label: 'Add it', go: () => sheetWho('customer') },
       { k: 'colours', done: !!val(p.palette), text: 'Add your colours', sub: 'By name and code, so decks and posts match.', label: 'Add colours', go: sheetColours },
@@ -259,7 +267,9 @@
 
   /* ── the home page ────────────────────────────────────────────────────── */
   function nextHTML(all){
-    const done = all.filter(x => x.done).length, n = all.find(x => !x.done);
+    const n = all.find(x => !x.done);
+    all = all.filter(x => !x.setup);
+    const done = all.filter(x => x.done).length;
     if (!n) return '';
     const bar = '<span class="vn-br-bar" aria-hidden="true"><i style="width:' + Math.round(done / all.length * 100) + '%"></i></span>';
     return '<div class="vn-br-next"><div class="vn-br-next-t"><span>' + (done === 0 ? 'Start your brand kit' : done + ' of ' + all.length + ' in place') + '</span>'
