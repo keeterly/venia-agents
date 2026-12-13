@@ -440,7 +440,7 @@
     const it = (po.items || [])[0] || {};
     const units = it.qty || po.units || 0;
     const nm = runName(rid) || 'A product no longer on file';
-    const html = '<p class="vn-src-p">This run is for <b>' + esc(nm) + '</b>, a product that is no longer on file, so its run page can\'t open. While the run stays open it still counts toward what you need of ' + esc(m.name || 'this material') + '.</p>'
+    const html = '<p class="vn-src-p">This run is for <b>' + esc(nm) + '</b>, a product that is no longer on file, so its run page can\'t open. While the run stays open it still counts toward ' + (m ? 'what you need of ' + esc(m.name || 'this material') : 'the fabric and trims you need') + '.</p>'
       + '<div class="vn-list"><div class="vn-row vn-src-fact"><span>Run</span><span class="vn-rt">' + esc(rid) + '</span></div>'
       + '<div class="vn-row vn-src-fact"><span>Units</span><span class="vn-rt">' + esc(String(units)) + '</span></div>'
       + '<div class="vn-row vn-src-fact"><span>Status</span><span class="vn-rt">' + esc(String(po.status || 'draft').replace(/^./, c => c.toUpperCase())) + '</span></div></div>'
@@ -457,6 +457,7 @@
     });
   }
   function safePo(){ try { return window.poList() || []; } catch(e){ return []; } }
+  VN.runGone = (rid, m) => goneRun(rid, m || null);   // Build 880: the order sheet's Making it uses it too
   function openFabric(id){
     const d = rows(); const r = d && d.rows.find(x => x.m.id === id); if (!r) return;
     // Same handlers as the classic row's two buttons, and the classic PO.

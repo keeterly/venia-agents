@@ -683,22 +683,25 @@
         // A run whose product left the line can't open its page: say so.
         const gone = !safe(() => rsStyle(r), null);
         if (gone) bits.push('its product is no longer in the line');
-        rows.push('<button type="button" class="vn-row vn-tr-row"' + (gone ? ' disabled' : ' data-run="' + esc(r.id) + '"') + '><span class="vn-tr-sn"><b>' + esc(nm + (r.colour ? ' · ' + r.colour : '')) + '</b><small>' + esc(bits.join(' · ')) + '</small>'
+        rows.push('<button type="button" class="vn-row vn-tr-row"' + (gone ? (VN.runGone ? ' data-gone="' + esc(r.id) + '"' : ' disabled') : ' data-run="' + esc(r.id) + '"') + '><span class="vn-tr-sn"><b>' + esc(nm + (r.colour ? ' · ' + r.colour : '')) + '</b><small>' + esc(bits.join(' · ')) + '</small>'
           + (fl ? '<small>' + esc(fl) + '</small>' : '') + '</span><i aria-hidden="true">›</i></button>');
       });
     });
     const total = Number(o.total) || 0, paid = safe(() => slOrderPaidTotal(o), 0) || 0;
-    const payTxt = total ? 'Paid ' + money(paid, o.currency) + ' of ' + money(total, o.currency) + (paid >= total ? '' : ', ' + money(total - paid, o.currency) + ' to come') : '';
+    // Build 880: said once ("€1,126 of €3,752 paid, €2,626 to come"), under "Payment".
+    const payTxt = total ? (paid >= total ? 'All ' + money(total, o.currency) + ' paid' : money(paid, o.currency) + ' of ' + money(total, o.currency) + ' paid, ' + money(total - paid, o.currency) + ' to come') : '';
     // More than three: the first three, then "Show all".
     const more = rows.length > 3 ? '<button type="button" class="vn-row vn-tr-row vn-tr-more" data-more="1"><span class="vn-tr-sn"><b>Show all ' + rows.length + '</b></span></button>' : '';
     const html = '<div class="vn-tr-h">Making it</div><div class="vn-list">' + rows.map((r, i) => i >= 3 ? r.replace('class="vn-row vn-tr-row"', 'class="vn-row vn-tr-row vn-tr-x"') : r).join('') + more + '</div>'
-      + (payTxt ? '<div class="vn-tr-h">Paid</div><div class="vn-tr-pay">' + esc(payTxt) + '</div>' : '');
+      + (payTxt ? '<div class="vn-tr-h">Payment</div><div class="vn-tr-pay">' + esc(payTxt) + '</div>' : '');
     let p = $(':scope > .vn-tr', body);
     if (!p) {
       p = document.createElement('div'); p.className = 'vn-tr';
       p.addEventListener('click', ev => {
         const b = ev.target.closest('.vn-tr-row'); if (!b) return;
         if (b.dataset.more) { p.classList.add('vn-tr-all'); return; }
+        // Build 880: a run whose product is no longer on file opens its own small sheet (Sourcing's).
+        if (b.dataset.gone && VN.runGone) { const id = b.dataset.gone; try { closeModal('sl-ord-modal'); } catch(e){} VN.runGone(id); return; }
         // The run page lives in Product's screen: go there, then open it.
         if (b.dataset.run && has('rsOpen')) { const id = b.dataset.run; try { closeModal('sl-ord-modal'); } catch(e){} if (has('cpGoto')) cpGoto('plm'); setTimeout(() => window.rsOpen(id), 250); return; }
         if (b.dataset.plan && has('cpGoto')) { try { closeModal('sl-ord-modal'); } catch(e){} cpGoto('plm'); setTimeout(() => { try { goTo('production'); } catch(e){} }, 300); }
