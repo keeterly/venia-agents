@@ -204,17 +204,26 @@
       sub: on ? (n ? n + ' recent order' + (n === 1 ? '' : 's') + ' from your online shop' : 'Orders from your online shop') : 'Connect your online shop to see its orders here',
       rtHtml: '<span class="vn-sl-chev" aria-hidden="true">›</span>' });
   }
+  let SHOW_CLOSED_Q = false;   // Build 877: closed quotes folded until asked for
   function ordersHTML(){
     const qs = quotes();
     const dead = (x) => x.status === 'declined' || x.status === 'expired';
-    const qList = qs.filter(x => !dead(x)).concat(qs.filter(dead));
-    let h = sec('Quotes', qs.filter(x => !dead(x)).length || '');
+    /* Build 877: Quotes lists the quotes still in play. One booked as an
+       order lives under Orders, and not-taken ones fold behind one line. */
+    const closed = (x) => dead(x) || !!x.orderId;
+    const live = qs.filter(x => !closed(x)), shut = qs.filter(closed);
+    const qList = live.concat(SHOW_CLOSED_Q ? shut : []);
+    const booked = shut.filter(x => !dead(x)).length, lost = shut.length - booked;
+    const shutWords = [booked ? booked + ' booked as ' + (booked === 1 ? 'an order' : 'orders') : '', lost ? lost + ' not taken' : ''].filter(Boolean).join(', ');
+    let h = sec('Quotes', live.length || '');
+    if (!live.length && shut.length && !SHOW_CLOSED_Q) h += quiet('No quotes waiting on a buyer.');
     h += qList.length ? list(qList.map(x => { const n = qItems(x);
       return row({ open: 'quote', id: x.id, name: x.buyerName || 'Unnamed account',
         sub: [n ? n + ' styles' : '', x.season, x.orderId ? 'booked as order #' + x.orderId : '', x.status === 'declined' ? 'reason: ' + (x.declinedReason || 'none recorded') : ''].filter(Boolean).join(' · '),
         next: x.status === 'declined' || x.orderId ? '' : nextLine(quoteNext(x)),
         rtHtml: esc(money(x.total, x.currency)) + '<br>' + safe(() => slStatusChip('quote', x.status), esc(x.status || '')), dots: 'quote' });
-    })) : quiet(buyerCount() ? 'No quotes yet. A quote is a price list for one shop: start one with + New quote.' : 'No quotes yet. Add a shop first, then make a quote for it.');
+    })) : (shut.length ? '' : quiet(buyerCount() ? 'No quotes yet. A quote is a price list for one shop: start one with + New quote.' : 'No quotes yet. Add a shop first, then make a quote for it.'));
+    if (shut.length) h += '<button type="button" class="vn-sl-link vn-sl-more" data-go="closedq" aria-expanded="' + (SHOW_CLOSED_Q ? 'true' : 'false') + '">' + esc(SHOW_CLOSED_Q ? 'Hide closed quotes' : 'Show ' + shut.length + ' closed (' + shutWords + ')') + '</button>';
     const os = orders();
     h += sec('Orders', os.filter(o => !['delivered', 'cancelled'].includes(o.status)).length || '');
     h += os.length ? list(os.map(o => { const n = (o.items || []).length; const ship = safe(() => slOrderShipDate(o), '') || o.deliveryDate;
@@ -309,7 +318,7 @@
       const d = ev.target.closest('.vn-sl-rdots'); if (d) { ev.stopPropagation(); rowMenu(d); return; }
       const s = ev.target.closest('.vn-sl-pipe'); if (s) { toBuyers(s.dataset.stage); return; }
       const g = ev.target.closest('.vn-sl-link');
-      if (g) { const k = g.dataset.go; if (k === 'desk') { if (has('slDeskOpen')) slDeskOpen(); } else if (k === 'due') toBuyers('', true); else nav(k === 'orders' ? 'quotes' : k); VN.schedule(); return; }
+      if (g) { const k = g.dataset.go; if (k === 'closedq') { SHOW_CLOSED_Q = !SHOW_CLOSED_Q; const pp = g.closest('.vn-sl-pane') || p; pp.__html = ''; VN.schedule(); return; } if (k === 'desk') { if (has('slDeskOpen')) slDeskOpen(); } else if (k === 'due') toBuyers('', true); else nav(k === 'orders' ? 'quotes' : k); VN.schedule(); return; }
       const r = ev.target.closest('.vn-sl-row'); if (r) open(r.dataset.open, r.dataset.id);
     });
     p.addEventListener('keydown', ev => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const r = ev.target.closest && ev.target.closest('.vn-sl-row'); if (r && ev.target === r) { ev.preventDefault(); open(r.dataset.open, r.dataset.id); } });
@@ -528,6 +537,23 @@
     const lg = $('#sl-acct-log', m), lb = $('button[onclick^="slLogTouchUI("]', m);
     if (lg) { lg.placeholder = 'What happened?'; lg.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); happenedSheet(b.id, lg.value); } }; }
     if (lb) lb.onclick = (ev) => { ev.preventDefault(); happenedSheet(b.id, lg ? lg.value : ''); };
+    /* Build 877: one way to log. "Log what happened" in Next step opens the
+       sheet, so the box under it goes; the list below reads as History. */
+    const lgRow = lg && lg.parentElement;
+    if (lgRow && !lgRow.classList.contains('vn-sl-gone')) {
+      lgRow.classList.add('vn-sl-gone');
+      const lab = lgRow.previousElementSibling;
+      if (lab && /^Touch log$/.test((lab.textContent || '').trim())) lab.textContent = 'History';
+    }
+    // Where Next step's button is something else (a quote, an order), one
+    // plain link logs a touch; it opens the same What happened sheet.
+    const black = $$('button', m).some(x => /^Log what happened$/.test((x.textContent || '').trim()) && !x.classList.contains('vn-sl-loglink'));
+    let ll = $('.vn-sl-loglink', m);
+    if (lgRow && !black && !ll) {
+      ll = document.createElement('button'); ll.type = 'button'; ll.className = 'vn-sl-link vn-sl-loglink'; ll.textContent = 'Log what happened';
+      ll.addEventListener('click', ev => { ev.preventDefault(); happenedSheet(b.id, ''); });
+      lgRow.insertAdjacentElement('beforebegin', ll);
+    } else if (ll && black) ll.hidden = true;
     // Edit, New quote and Ask Enigma behind one "…" in the head.
     const foot = $('.sheet-foot', m), head = $('.modal-head', m);
     if (foot) foot.classList.add('vn-sl-gone');
