@@ -1,7 +1,9 @@
 /* VENIA OS next design: Brand, refined (Build 784). Before 784 Brand lived in
    voice.js beside Press and Social; it has its own file now, loaded after
    voice.js from next.js's file list, so Press and Social are untouched.
-   PRESENTATION ONLY. Nothing here writes STATE, calls save() or keeps storage.
+   Build 886: the home's sheets write, only on their own Save, through the
+   app's own stores (see "ONE BRAND HOME" below). Everything else here is
+   presentation only.
    It reads STATE.brPrefs, STATE.brTone, the brand documents and the
    ready-made blurbs (bpGet, which only reads). Every button opens a classic
    page, row or field (agNav through the app's own nav items, brOpenDoc,
@@ -86,8 +88,8 @@
 
   /* Colours from the notes box: "Ink #141414, bone #EDE6DA, slate". A swatch
      only for a real code or a colour name the browser knows. */
-  function colours(){
-    const raw = val(prefs().palette); if (!raw) return [];
+  function colours(text){
+    const raw = val(text == null ? prefs().palette : text); if (!raw) return [];
     return raw.split(/[,;\n·|/]+|\s+and\s+/i).map(s => s.trim()).filter(Boolean).slice(0, 8).map(part => {
       const hx = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3})\b/i.exec(part);
       const name = part.replace(hx ? hx[0] : '', '').replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -97,86 +99,202 @@
     });
   }
 
-  /* The parts of a finished kit, in the order to do them. */
-  /* Build 884: VENIA's tone document (16,000 words of voice, words to limit
-     and rules, in use for every draft) answers the Kit's Voice and Words, so
-     the Kit doesn't ask for them again in three words. */
+  /* ── Build 886: ONE BRAND HOME ───────────────────────────────────────────
+     Keeter, Dec 12: Brand "should be the branding hub and central core
+     component that helps guide the other modules", easy to use, and it is
+     for any brand on coreOS (VENIA is the test client), so nothing here names
+     VENIA or assumes clothing. Kit and Identity are one page now:
+     - who you are at the top (name, one-liner, who it is for),
+     - one next step while the kit is missing something,
+     - one row per part of the kit, each saying where the other modules use
+       it. A tap opens one sheet to change it (design rule 3); Save writes
+       through the app's own stores only on that tap:
+         identity fields -> STATE.brPrefs (dbSet + save, as brSavePrefs does,
+                            one field at a time, never the whole form),
+         the business name -> careDefaultsSet('brand') (Settings' own field),
+         fonts, logo, description -> the ready-made blurbs (bpGet / bpSave).
+     The classic Identity form stays reachable from "…" (All identity fields). */
   const toneDoc = () => safe(() => { const d = window.veniaToneDoc && window.veniaToneDoc(); return d && typeof window.veniaToneDocCheck === 'function' && window.veniaToneDocCheck(d.body).ok ? d : null; }, null);
+  const bizName = () => safe(() => { const S = window.STATE || {}; const cd = S.careDefaults || (S.product && S.product.careDefaults) || {}; return val(cd.brand); }, '');
+  const toast = (m) => { try { (window.toast || window.showToast)(m); } catch(e){} };
+  function savePrefs(obj){
+    const S = window.STATE; if (!S) return false;
+    if (!S.brPrefs || typeof S.brPrefs !== 'object' || Array.isArray(S.brPrefs)) S.brPrefs = {};
+    let changed = false;
+    Object.keys(obj).forEach(k => { const v = val(obj[k]); if (val(S.brPrefs[k]) !== v) { S.brPrefs[k] = v; changed = true; } });
+    if (!changed) return false;
+    try { if (typeof window.dbSet === 'function') window.dbSet('brPrefs', S.brPrefs); } catch(e){}
+    try { if (typeof window.save === 'function') window.save(); } catch(e){}
+    return true;
+  }
+  function saveBlurb(b, title, text){
+    if (typeof window.bpGet !== 'function' || typeof window.bpSave !== 'function') return false;
+    const all = window.bpGet(); if (!Array.isArray(all)) return false;
+    text = val(text);
+    const i = b ? all.findIndex(x => x && x.id === b.id) : -1;
+    if (i < 0) { if (!text) return false; all.push({ id: 'bp' + Date.now(), title: title, text: text }); }
+    else { if (val(all[i].text) === text) return false; all[i].text = text; }
+    window.bpSave(all);
+    try { if (typeof window.bpRender === 'function') window.bpRender(); } catch(e){}
+    return true;
+  }
+  /* Colours are kept in the one notes field the Identity form also edits (a
+     single-line box there), so lines in the sheet are saved joined by ", ". */
+  const palLines = (s) => val(s).split(/\s*[,;\n]\s*/).filter(Boolean).join('\n');
+  const palJoin = (s) => val(s).split(/\s*\n\s*/).filter(Boolean).join(', ');
+
+  /* Where each part is used, in the words a new teammate would understand. */
+  const USED = {
+    who: 'Enigma reads this before every draft, in every module',
+    colours: 'Enigma reads these; the codes are here for decks and posts',
+    fonts: 'For anyone making a deck, a post or something printed',
+    logo: 'For anyone making a deck, a post or something printed',
+    look: 'Enigma reads this before every draft, in every module',
+    voice: 'Every caption, pitch, email and product description',
+    desc: 'Your press kit, and the paragraph editors paste'
+  };
+
+  /* The parts of a finished kit, in the order to do them. */
   function parts(){
     const p = prefs(), t = tone(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb(), td = toneDoc();
     const n = (k) => Array.isArray(t[k]) ? t[k].length : 0;
     return [
-      { k: 'oneliner', name: 'one-line description', done: !!val(p.oneliner), text: 'Add a one-line description', sub: 'The sentence that says what you make.', label: 'Add it', go: () => toField('brp-oneliner') },
-      { k: 'colours', name: 'colours', done: !!val(p.palette), text: 'Add your colours', sub: 'By name or code, like bone #EDE6DA, so decks and posts match.', label: 'Add colours', go: () => toField('brp-palette') },
-      { k: 'fonts', name: 'fonts', done: !!(fb && val(fb.text)), text: 'Name your fonts', sub: fb ? 'Write them in your Fonts blurb.' : 'Add a ready-made blurb called Fonts and write them there.', label: fb ? 'Open Fonts' : 'Open blurbs', go: () => toBlurb(fb && fb.id) },
-      { k: 'logo', name: 'logo', done: !!(lb && val(lb.text)), text: 'Say where your logo files are', sub: lb ? 'A link or folder, in your Logo blurb.' : 'A link or folder, in a ready-made blurb called Logo.', label: lb ? 'Open Logo' : 'Open blurbs', go: () => toBlurb(lb && lb.id) },
-      { k: 'voice', name: 'voice in three words', done: !!val(p.voice) || !!td, text: 'Describe your voice in three words', sub: 'So a new writer knows how you sound.', label: 'Add them', go: () => toField('brp-voice') },
-      { k: 'words', name: 'words to use and avoid', done: (n('approved') > 0 && n('avoid') > 0) || !!td, text: 'Add words to use and avoid', sub: 'Every draft is checked against them.', label: 'Add words', go: () => toRow('words') },
-      { k: 'desc', name: 'brand description', done: !!(db && val(db.text)), text: 'Write your brand description', sub: 'The paragraph editors paste. The press kit uses it.', label: 'Write it', go: () => toBlurb(db && db.id) },
-      { k: 'customer', name: 'who it is for', done: !!val(p.customer), text: 'Say who it is for', sub: 'The customer you design for, in a line.', label: 'Add it', go: () => toField('brp-customer') }
+      { k: 'oneliner', done: !!val(p.oneliner), text: 'Add a one-line description', sub: 'The sentence that says what you make or do.', label: 'Add it', go: () => sheetWho('oneliner') },
+      { k: 'customer', done: !!val(p.customer), text: 'Say who it is for', sub: 'The person you make it for, in a line.', label: 'Add it', go: () => sheetWho('customer') },
+      { k: 'colours', done: !!val(p.palette), text: 'Add your colours', sub: 'By name and code, so decks and posts match.', label: 'Add colours', go: sheetColours },
+      { k: 'voice', done: !!val(p.voice) || !!td, text: 'Describe your voice in three words', sub: 'So every draft, and every new writer, sounds like you.', label: 'Add them', go: sheetVoice },
+      { k: 'words', done: (n('approved') > 0 && n('avoid') > 0) || !!td, text: 'Add words to use and avoid', sub: 'Every draft is checked against them.', label: 'Add words', go: () => toRow('words') },
+      { k: 'desc', done: !!(db && val(db.text)), text: 'Write your brand description', sub: 'The paragraph editors paste. The press kit uses it.', label: 'Write it', go: sheetDesc },
+      { k: 'fonts', done: !!(fb && val(fb.text)), text: 'Name your fonts', sub: 'So decks and posts use the same type.', label: 'Add fonts', go: sheetFonts },
+      { k: 'logo', done: !!(lb && val(lb.text)), text: 'Say where your logo files are', sub: 'A link or a folder anyone can find.', label: 'Add it', go: sheetLogo }
     ];
   }
 
-  /* ── where a tap goes: always the app's own nav item, then a field ───── */
+  /* ── where a tap goes ─────────────────────────────────────────────────── */
   const OPEN = new Set();            // which folded Voice rows are open: this page view only
-  function toField(id){
-    VN.clickNav('br', "'br-prefs'");
-    setTimeout(() => { const el = document.getElementById(id); if (el) { el.scrollIntoView({ block: 'center' }); if (!VN.isPhone()) try { el.focus({ preventScroll: true }); } catch(e){} } }, 260);
-  }
-  function toRow(key){ OPEN.add(key); VN.clickNav('br', "'tone'"); VN.schedule(); }
-  function toBlurb(id){
-    OPEN.add('boiler');
-    VN.clickNav('br', "'tone'"); VN.schedule();
-    setTimeout(() => {
-      const el = id ? document.getElementById('bpblock-' + id) : document.getElementById('br-boilerplate');
-      if (el) el.scrollIntoView({ block: id ? 'center' : 'start' });
-
-    }, 320);
-  }
+  function toRow(key){ VN.closeSheet(); OPEN.add(key); VN.clickNav('br', "'tone'"); VN.schedule(); }
   const toLib = () => VN.clickNav('br', "'library'");
-
-  /* ── Kit (home) ───────────────────────────────────────────────────────── */
   const clip = (s, n) => { s = val(s).replace(/\s+/g, ' '); return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s; };
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+
+  /* ── the sheets: one per part, Save on the sheet ─────────────────────── */
+  const fld = (id, label, value, opts) => {
+    opts = opts || {};
+    const ph = opts.ph ? ' placeholder="' + esc(opts.ph) + '"' : '';
+    const input = opts.rows
+      ? '<textarea class="vn-br-in" id="' + id + '" rows="' + opts.rows + '"' + ph + '>' + esc(value || '') + '</textarea>'
+      : '<input class="vn-br-in" id="' + id + '" value="' + esc(value || '') + '"' + ph + '>';
+    return '<label class="vn-br-f"><span>' + esc(label) + '</span>' + input + (opts.hint ? '<small>' + esc(opts.hint) + '</small>' : '') + '</label>';
+  };
+  const usedLine = (k) => '<p class="vn-br-used">' + esc(USED[k]) + '</p>';
+  function sheet(title, html, onSave, more, focus){
+    const body = VN.sheet(title, '<div class="vn-br-form">' + html + '</div>', {
+      action: { label: 'Save', run: () => { const ok = onSave(body); VN.closeSheet(); if (ok) toast('Saved'); VN.schedule(); } },
+      more: more
+    });
+    if (!VN.isPhone()) setTimeout(() => { const el = (focus && body.querySelector('#' + focus)) || body.querySelector('.vn-br-in'); if (el) try { el.focus(); } catch(e){} }, 60);
+    return body;
+  }
+  const v = (body, id) => { const el = body.querySelector('#' + id); return el ? el.value : ''; };
+  function sheetWho(focus){
+    const p = prefs(), canName = typeof window.careDefaultsSet === 'function';
+    sheet('Who you are',
+      (canName ? fld('vbr-name', 'Name', bizName(), { ph: 'Your brand name' }) : '')
+      + fld('vbr-oneliner', 'One-line description', p.oneliner, { ph: 'What you make or do, in one sentence' })
+      + fld('vbr-customer', 'Who it is for', p.customer, { ph: 'The person you make it for' })
+      + fld('vbr-manifesto', 'What you stand for', p.manifesto, { rows: 4, ph: 'A few sentences on what the brand believes' })
+      + usedLine('who'),
+      (body) => {
+        let ok = savePrefs({ oneliner: v(body, 'vbr-oneliner'), customer: v(body, 'vbr-customer'), manifesto: v(body, 'vbr-manifesto') });
+        const nm = val(v(body, 'vbr-name'));
+        if (canName && nm && nm !== bizName()) { try { window.careDefaultsSet('brand', nm); ok = true; } catch(e){} }
+        return ok;
+      }, null, focus ? 'vbr-' + focus : '');
+  }
+  function swatchHTML(cs){
+    return cs.length ? '<span class="vn-br-sws">' + cs.map(c => '<span class="vn-br-sw"><span class="vn-br-chip' + (c.fill ? '' : ' blank') + '"' + (c.fill ? ' style="background:' + esc(c.fill) + '"' : '') + '></span>'
+      + '<span class="vn-br-swt">' + esc(clip(c.name, 18)) + (c.code && c.code.toLowerCase() !== c.name.toLowerCase() ? '<small>' + esc(c.code) + '</small>' : '') + '</span></span>').join('') + '</span>' : '';
+  }
+  function sheetColours(){
+    const body = sheet('Colours',
+      fld('vbr-palette', 'One colour per line, by name and code', palLines(prefs().palette), { rows: 6, ph: 'Stone #D8D2C4\nInk #141414' })
+      + '<div class="vn-br-prev"></div>' + usedLine('colours'),
+      (b) => savePrefs({ palette: palJoin(v(b, 'vbr-palette')) }));
+    const ta = body.querySelector('#vbr-palette'), pv = body.querySelector('.vn-br-prev');
+    const paint = () => { pv.innerHTML = swatchHTML(colours(palJoin(ta.value))); };
+    ta.addEventListener('input', paint); paint();
+  }
+  function blurbSheet(title, re, newTitle, label, ph, usedKey, rows){
+    const b = blurb(re);
+    sheet(title, fld('vbr-blurb', label, b ? b.text : '', { rows: rows || 4, ph: ph }) + usedLine(usedKey),
+      (body) => saveBlurb(b, newTitle, v(body, 'vbr-blurb')));
+  }
+  const sheetFonts = () => blurbSheet('Fonts', FONT, 'Fonts', 'Your fonts and where each one is used', 'Headings: …\nBody text: …', 'fonts');
+  const sheetLogo = () => blurbSheet('Logo', LOGO, 'Logo', 'Where your logo files are', 'A link or a folder', 'logo', 3);
+  function sheetDesc(){
+    const db = descBlurb();
+    sheet('Description', fld('vbr-desc', 'The paragraph about your brand', db ? db.text : '', { rows: 7, ph: 'Who you are, what you make and why, in a short paragraph' }) + usedLine('desc'),
+      (body) => saveBlurb(db, 'Brand Description', v(body, 'vbr-desc')));
+  }
+  function sheetLook(){
+    const p = prefs();
+    sheet('Look and feel',
+      fld('vbr-aesthetic', 'Look and feel', p.aesthetic, { ph: 'A few words, like quiet, textured, bright' })
+      + fld('vbr-refs', 'References', p.refs, { ph: 'Brands, artists, films or places you look to' })
+      + usedLine('look'),
+      (body) => savePrefs({ aesthetic: v(body, 'vbr-aesthetic'), refs: v(body, 'vbr-refs') }));
+  }
+  function sheetVoice(){
+    const td = toneDoc(), t = tone();
+    const ap = Array.isArray(t.approved) ? t.approved.length : 0, av = Array.isArray(t.avoid) ? t.avoid.length : 0;
+    const state = td ? 'Your tone document is in use for every draft.' : 'Drafts use the built-in voice until you add your own on Voice.';
+    sheet('Voice',
+      fld('vbr-voice', 'Your voice in three words', prefs().voice, { ph: 'Like calm, exact, warm' })
+      + '<p class="vn-br-used">' + esc(state) + (ap || av ? ' ' + esc(ap + ' words to use, ' + av + ' to avoid.') : '') + '</p>'
+      + usedLine('voice'),
+      (body) => savePrefs({ voice: v(body, 'vbr-voice') }),
+      [{ label: 'Words to use and avoid', run: () => toRow('words') }, { label: 'Open Voice', run: () => { VN.closeSheet(); VN.clickNav('br', "'tone'"); VN.schedule(); } }]);
+  }
+  const SHEET = { who: () => sheetWho(), colours: sheetColours, fonts: sheetFonts, logo: sheetLogo, look: sheetLook, voice: sheetVoice, desc: sheetDesc };
+
+  /* ── the home page ────────────────────────────────────────────────────── */
   function nextHTML(all){
-    const done = all.filter(x => x.done).length, left = all.filter(x => !x.done), n = left[0];
+    const done = all.filter(x => x.done).length, n = all.find(x => !x.done);
+    if (!n) return '';
     const bar = '<span class="vn-br-bar" aria-hidden="true"><i style="width:' + Math.round(done / all.length * 100) + '%"></i></span>';
-    if (!n) return '<div class="vn-br-next"><div class="vn-br-next-t"><span>Where it stands</span><b>Your brand kit is complete</b>'
-      + '<small>All ' + all.length + ' parts are in. Change any of them in Identity or Voice.</small>' + bar + '</div></div>';
-    // Build 826 (design rules): the step and one line; the tiles below show what is missing.
-    return '<div class="vn-br-next"><div class="vn-br-next-t"><span>' + (done === 0 ? 'Start your brand kit' : 'Next step · ' + done + ' of ' + all.length + ' done') + '</span>'
-      + '<b>' + esc(n.text) + '</b><small>' + esc(n.sub) + '</small></div>'
+    return '<div class="vn-br-next"><div class="vn-br-next-t"><span>' + (done === 0 ? 'Start your brand kit' : done + ' of ' + all.length + ' in place') + '</span>'
+      + '<b>' + esc(n.text) + '</b><small>' + esc(n.sub) + '</small>' + bar + '</div>'
       + '<button type="button" class="vn-br-next-b" data-go="next">' + esc(n.label) + '</button></div>';
   }
-  function tile(key, title, body, foot, empty){
-    return '<button type="button" class="vn-br-tile' + (empty ? ' vn-br-tempty' : '') + '" data-go="' + key + '"><span class="vn-br-tile-h">' + esc(title) + '<i aria-hidden="true">›</i></span>'
-      + '<span class="vn-br-tile-b">' + body + '</span>' + (foot ? '<small>' + esc(foot) + '</small>' : '') + '</button>';
-  }
   const none = (s) => '<span class="vn-br-none">' + esc(s || 'Not added yet') + '</span>';
-  function kitHTML(){
-    const all = parts(), p = prefs(), t = tone(), cs = colours(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb(), ds = docs();
-    const sw = cs.length ? '<span class="vn-br-sws">' + cs.slice(0, 6).map(c => '<span class="vn-br-sw"><span class="vn-br-chip' + (c.fill ? '' : ' blank') + '"' + (c.fill ? ' style="background:' + esc(c.fill) + '"' : '') + '></span>'
-      + '<span class="vn-br-swt">' + esc(clip(c.name, 18)) + (c.code && c.code.toLowerCase() !== c.name.toLowerCase() ? '<small>' + esc(c.code) + '</small>' : '') + '</span></span>').join('') + '</span>' : none();
-    const lines = (s, n) => esc(val(s).split(/\n+/).map(x => x.trim()).filter(Boolean).slice(0, n).join('\n'));
-    const fonts = fb && val(fb.text) ? '<span class="vn-br-pre">' + lines(fb.text, 3) + '</span>' : none();
-    const logo = lb && val(lb.text) ? '<span class="vn-br-pre">' + lines(lb.text, 3) + '</span>' : none();
+  function row(key, title, value, empty){
+    return '<button type="button" class="vn-row vn-br-krow vn-g-row' + (empty ? ' vn-br-kempty' : '') + '" data-go="' + key + '">'
+      + '<span class="vn-br-km"><span class="vn-br-kt">' + esc(title) + '</span><span class="vn-br-kv">' + value + '</span><small>' + esc(USED[key]) + '</small></span>'
+      + '<span class="vn-br-chev" aria-hidden="true">›</span></button>';
+  }
+  function homeHTML(){
+    const all = parts(), p = prefs(), t = tone(), cs = colours(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb(), td = toneDoc();
+    const nm = bizName();
+    const hero = '<button type="button" class="vn-br-hero" data-go="who">'
+      + '<span class="vn-br-hero-n">' + esc(nm || 'Your brand') + '</span>'
+      + (val(p.oneliner) ? '<span class="vn-br-hero-l">' + esc(clip(p.oneliner, 160)) + '</span>' : '<span class="vn-br-hero-l vn-br-none">Add the sentence that says what you make or do</span>')
+      + (val(p.customer) ? '<span class="vn-br-hero-f">For ' + esc(clip(p.customer, 120)) + '</span>' : '')
+      + '<small>' + esc(USED.who) + '</small></button>';
+    const lines = (s, n) => esc(val(s).split(/\n+/).map(x => x.trim()).filter(Boolean).slice(0, n).join(' · '));
     const ap = Array.isArray(t.approved) ? t.approved.length : 0, av = Array.isArray(t.avoid) ? t.avoid.length : 0;
-    const td = toneDoc();
-    const voice = val(p.voice) ? '<span class="vn-br-big">' + esc(clip(p.voice, 60)) + '</span>' : td ? '<span class="vn-br-big">Tone document in use</span>' : none();
-    const vfoot = ap || av ? ap + ' to use · ' + av + ' to avoid' : td ? clip(td.title || 'Your tone document', 40) : 'No words to use or avoid yet';
-    const dtext = (db && val(db.text)) || val(p.oneliner);
-    const desc = dtext ? '<span class="vn-br-para">' + esc(clip(dtext, 160)) + '</span>' : none();
-    const lib = ds.length ? '<span class="vn-br-big">' + esc(plural(ds.length, 'document')) + '</span>' : none('Nothing saved yet');
-    return nextHTML(all)
-      + '<div class="vn-br-tiles">'
-      + tile('colours', 'Colours', sw, '', !cs.length)
-      + tile('fonts', 'Fonts', fonts, '', !(fb && val(fb.text)))
-      + tile('logo', 'Logo', logo, '', !(lb && val(lb.text)))
-      + tile('voice', 'Voice', voice, ap || av || td ? vfoot : '', !val(p.voice) && !td)
-      + tile('desc', 'Description', desc, '', !dtext)
-      + tile('lib', 'Library', lib, '', !ds.length)
+    const voiceV = val(p.voice) ? esc(clip(p.voice, 60)) + (td ? ' · tone document in use' : '') : td ? 'Tone document in use' : (ap || av) ? esc(ap + ' words to use · ' + av + ' to avoid') : '';
+    const look = [val(p.aesthetic), val(p.refs)].filter(Boolean).join(' · ');
+    const dtext = db && val(db.text);
+    return hero + nextHTML(all)
+      + '<div class="vn-br-sec">Your kit</div>'
+      + '<div class="vn-list vn-br-klist">'
+      + row('colours', 'Colours', cs.length ? swatchHTML(cs.slice(0, 6)) : none(), !cs.length)
+      + row('fonts', 'Fonts', fb && val(fb.text) ? lines(fb.text, 3) : none(), !(fb && val(fb.text)))
+      + row('logo', 'Logo', lb && val(lb.text) ? lines(lb.text, 2) : none(), !(lb && val(lb.text)))
+      + row('look', 'Look and feel', look ? esc(clip(look, 120)) : none(), !look)
+      + row('voice', 'Voice', voiceV || none(), !voiceV)
+      + row('desc', 'Description', dtext ? esc(clip(dtext, 140)) : none(), !dtext)
       + '</div>';
-    // Build 826: no foot note about the press kit; Press says it where it is used.
   }
   function kit(c){
     let k = $(':scope > .vn-br-kit', c);
@@ -184,22 +302,37 @@
       k = document.createElement('div'); k.className = 'vn-br-kit';
       k.addEventListener('click', ev => {
         const b = ev.target.closest('[data-go]'); if (!b) return;
-        const g = b.dataset.go, ps = parts();
-        const part = (key) => ps.find(x => x.k === key);
-        if (g === 'next') { const n = ps.find(x => !x.done); if (n) n.go(); }
-        else if (g === 'colours') toField('brp-palette');
-        else if (g === 'fonts') part('fonts').go();
-        else if (g === 'logo') part('logo').go();
-        else if (g === 'voice') { VN.clickNav('br', "'tone'"); }
-        else if (g === 'desc') part('desc').go();
-        else if (g === 'lib') toLib();
-        else if (g === 'press') { try { window.cpGoto('pr'); } catch(e){} }
+        const g = b.dataset.go;
+        if (g === 'next') { const n = parts().find(x => !x.done); if (n) n.go(); }
+        else if (SHEET[g]) SHEET[g]();
         VN.schedule();
       });
       c.insertBefore(k, c.firstChild);
     } else if (c.firstElementChild !== k) c.insertBefore(k, c.firstChild);
-    const h = kitHTML();
+    const h = homeHTML();
     if (k.__sig !== h) { k.__sig = h; k.innerHTML = h; }
+  }
+  /* Rule 6: hold a kit row for the same short menu on every list. These rows
+     have no order and no "finished" or "later", so they don't drag or swipe. */
+  function copyText(key){
+    const p = prefs(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb();
+    const t = key === 'colours' ? palJoin(palLines(p.palette)) : key === 'fonts' ? (fb && fb.text) : key === 'logo' ? (lb && lb.text) : key === 'look' ? [p.aesthetic, p.refs].filter(x => val(x)).join('\n') : key === 'voice' ? p.voice : key === 'desc' ? (db && db.text) : '';
+    return val(t);
+  }
+  /* gestures.js loads after this file, so the list registers on first paint. */
+  let gRegd = false;
+  function regGestures(){
+    if (gRegd || !VN.gestures || !VN.gestures.register) return;
+    gRegd = true;
+    VN.gestures.register({
+      row: (el) => el.closest && el.closest('#cp-screen-br .vn-br-krow'),
+      id: (r) => r.dataset.go,
+      menu: (r) => {
+        const k = r.dataset.go, t = copyText(k), items = [{ label: 'Open', run: () => SHEET[k] && SHEET[k]() }];
+        if (t) items.push({ label: 'Copy', run: () => { try { navigator.clipboard.writeText(t).then(() => toast('Copied')); } catch(e){} } });
+        return items;
+      }
+    });
   }
 
   /* ── Voice: the folded rows (Build 758) and a truthful status line ───── */
@@ -328,7 +461,7 @@
   }
 
   function brAfter(sc){
-    watch();
+    watch(); regGestures();
     const s = section();
     if (sc.dataset.vnBr !== s) sc.dataset.vnBr = s;
     barWords(sc);
@@ -347,13 +480,14 @@
   const onTone = () => section() === 'tone';
   VN.module('br', {
     title: 'Brand',
+    // Build 886: Kit and Identity are one page; the full form is in "…".
     views: [
-      { label: 'Kit', nav: "'overview'" },
+      { label: 'Brand', nav: "'overview'" },
       { label: 'Voice', nav: "'tone'" },
-      { label: 'Identity', nav: "'br-prefs'" },
       { label: 'Library', nav: "'library'" }
     ],
     more: [
+      { label: 'All identity fields', nav: "'br-prefs'" },
       { label: 'Competitors', nav: 'brShowWatch' },
       '-',
       { head: 'Ask the assistant' },
