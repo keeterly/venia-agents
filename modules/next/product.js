@@ -279,7 +279,12 @@
     if (!season || typeof window.rpActuals !== 'function') return null;
     const a = window.rpActuals(season);
     const plan = ((ST().rangePlan || {})[season]) || null;
-    return { season, a, plan, p: plan || {} };
+    // Build 881: rough when most of the season's costed products have no cost sheet yet.
+    let rough = false;
+    try { const ss = (ST().styles || []).filter(x => x && x.season === season && x.status !== 'archived' && Number(x.retail) > 0);
+      const costed = ss.filter(x => { try { return landedCost(x) > 0; } catch(e){ return false; } });
+      rough = costed.length > 0 && costed.filter(roughCost).length * 2 > costed.length; } catch(e){}
+    return { season, a, plan, p: plan || {}, rough };
   }
   function lineSumHtml(d){
     const a = d.a, p = d.p;
@@ -290,7 +295,7 @@
       + (bar != null ? '<span class="vn-pl-bar' + (tone === 'good' ? ' good' : '') + '"><span style="width:' + bar + '%"></span></span>' : '') + '</button>';
     let h = '<div class="vn-pl-figs" role="group" aria-label="' + esc(d.season) + ' at a glance">'
       + fig('styles', 'Products', String(a.styles), p.total ? 'of ' + esc(p.total) + ' planned' : 'no target', p.total ? pct(a.styles, p.total) : null, p.total && a.styles >= p.total ? 'good' : '')
-      + fig('margin', 'Margin, landed', mAct == null ? '—' : Math.round(mAct) + '%', mTgt ? esc(mTgt) + '% target' : 'no target', mTgt && mAct != null ? pct(mAct, mTgt) : null, mTone)
+      + fig('margin', 'Margin, landed', mAct == null ? '—' : Math.round(mAct) + '%' + (d.rough ? ' est.' : ''), d.rough ? 'rough costs' : mTgt ? esc(mTgt) + '% target' : 'no target', mTgt && mAct != null ? pct(mAct, mTgt) : null, d.rough ? '' : mTone)
       + (a.booked == null ? '' : fig('sellin', 'Sell-in', fmtK(a.booked), p.sellIn ? 'of ' + fmtK(p.sellIn) + ' goal' : 'no goal', p.sellIn ? pct(a.booked, p.sellIn) : null, p.sellIn && a.booked >= p.sellIn ? 'good' : ''))
       + '</div>';
     if (!d.plan) h += '<button type="button" class="vn-pl-note" data-go="targets"><span>No targets for ' + esc(d.season) + ' yet. Set the products per category, the margin and the sell-in goal to track the line against them.</span><em>Set targets</em></button>';
@@ -536,7 +541,11 @@
     }
     // Build 820: the season's target is the same on every row, so each row
     // says its margin and its colour says how it compares (target in the hint).
-    $$('.mob-margin', pg).forEach(el => { if (el.children.length) return; const m = /^(\d+)% margin(?: \/ (\d+)%|, (\d+)% target)$/.exec((el.textContent || '').trim()); if (m) { setTxt(el, m[1] + '% margin'); const tg = m[2] || m[3]; const ti = 'Target ' + tg + '%'; if (el.title !== ti) el.title = ti; } });
+    $$('.mob-style-card .mob-margin').forEach(el => { if (el.children.length) return; const m = /^(\d+)% margin(?: \/ (\d+)%|, (\d+)% target)?(?: est\.)?$/.exec((el.textContent || '').trim()); if (m) {
+      const card = el.closest('.mob-style-card'), id = card && (/openDp\('([^']+)'/.exec(card.getAttribute('onclick') || '') || [])[1];
+      const st = id && (ST().styles || []).find(x => x && x.id === id), est = !!(st && roughCost(st));
+      setTxt(el, m[1] + '% margin' + (est ? ' est.' : '')); if (el.classList.contains('vn-est') !== est) el.classList.toggle('vn-est', est);
+      const tg = m[2] || m[3]; const ti = est ? 'From a rough cost, not a cost sheet' : tg ? 'Target ' + tg + '%' : ''; if (el.title !== ti) el.title = ti; } });
     $$('#styles-head th', pg).forEach(th => { setNodeText(th, /^\s*Style ID(?=\s*(↕|$))/, 'Code', true); setNodeText(th, /^\s*Style(?=\s*(↕|$))/, 'Product', true); });
   }
   function paintStyles(){
@@ -1003,11 +1012,18 @@
     if (/cost/i.test(t)) return 'cost';
     return '';
   }
+  /* Build 881: a margin worked from a cost typed in before any cost sheet
+     (every SS27 product carries one, about a sixth of retail) reads as an
+     estimate: grey, "est.", never green, so it isn't taken for a real costing. */
+  function roughCost(s){
+    try { const m = typeof csModel === 'function' ? csModel(s) : null; return !!(m && m.basisFrom === 'cogs'); } catch(e){ return false; }
+  }
+  VN.roughCost = roughCost;
   function marginOf(s){
     let lc = 0; try { lc = typeof landedCost === 'function' ? landedCost(s) : 0; } catch(e){}
     const m = s.retail && lc > 0 ? Math.round(((s.retail - lc) / s.retail) * 100) : null;
     let tm = null; try { tm = typeof styleRetTarget === 'function' ? styleRetTarget(s) : null; } catch(e){}
-    return { m, tm };
+    return { m, tm, est: roughCost(s) };
   }
   /* Build 777: ONE next step per product, the way Sales shows one on each
      buyer, quote and order. Read only: the basics first (a picture, a price,
@@ -1048,7 +1064,7 @@
     const stage = (STAGE_L[s.status] || s.status || 'No stage') + (i >= 0 ? '<small>stage ' + (i + 1) + ' of ' + STAGES.length + '</small>' : '');
     const cl = checklist(s), done = cl.filter(c => c.done).length;
     const mg = marginOf(s);
-    const mCls = mg.m == null ? '' : mg.tm ? (mg.m >= mg.tm ? 'good' : mg.m < mg.tm - 5 ? 'bad' : 'warn') : '';
+    const mCls = mg.m == null || mg.est ? '' : mg.tm ? (mg.m >= mg.tm ? 'good' : mg.m < mg.tm - 5 ? 'bad' : 'warn') : '';
     // Build 801: the stage, its checklist and the classic Checklist section
     // were three places saying one thing; now one row, which opens the list.
     let notes = '';
@@ -1058,8 +1074,8 @@
     return nextHtml(s) + '<div class="vn-dp-sum">'
       + '<button type="button" class="vn-dp-stage" data-go="checklist" title="' + esc(s.status === 'sms' ? 'SMS: salesman samples' : '') + '"><span>Checklist</span><em>' + stage + '</em>' + (cl.length ? '<small class="vn-dp-cl">' + done + ' of ' + cl.length + ' done</small>' : '') + '<i>›</i></button>'
       + '<button type="button" class="vn-dp-notes" data-go="notes"><span>Notes</span><em>' + esc(notes || 'Notes and factory messages') + '</em><i>›</i></button>'
-      + '<button type="button" class="vn-dp-margin" data-go="cost"><span>Margin, landed</span><em><b class="' + mCls + '">' + (mg.m == null ? 'Not costed' : mg.m + '%') + '</b>'
-      + (mg.tm ? ' <small>' + esc(mg.tm) + '% target</small>' : '') + '</em><i>›</i></button>'
+      + '<button type="button" class="vn-dp-margin" data-go="cost"><span>Margin, landed</span><em><b class="' + mCls + '">' + (mg.m == null ? 'Not costed' : mg.m + '%' + (mg.est ? ' est.' : '')) + '</b>'
+      + (mg.est ? ' <small>no cost sheet yet</small>' : mg.tm ? ' <small>' + esc(mg.tm) + '% target</small>' : '') + '</em><i>›</i></button>'
       + '</div>';
   }
   /* The summary sits beside the photograph on a wide panel (the facts column
