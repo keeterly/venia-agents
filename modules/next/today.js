@@ -291,7 +291,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
   function rowHtml(r, id, flat){
     const icn = icon(r.run ? 'product' : r.mod === 'mine' ? 'brainstorm' : r.mod === 'other' ? 'today' : r.mod);
     const sub = flat ? r.sub : (r.detail != null ? r.detail : r.sub);
-    return '<button type="button" class="vn-row vn-td-row" data-r="' + esc(id) + '"' + (r.key ? ' data-k="' + esc(r.key) + '"' : '') + '>'
+    return '<button type="button" class="vn-row vn-td-row vn-g-row" data-r="' + esc(id) + '"' + (r.key ? ' data-k="' + esc(r.key) + '"' : '') + '>'
       + '<span class="vn-td-ic" aria-hidden="true">' + icn + '</span>'
       + '<span class="vn-td-b"><span class="vn-td-t">' + esc(r.title) + '</span><span class="vn-td-m">'
       + (r.when ? '<span class="vn-td-wm' + (r.hot ? ' hot' : '') + '">' + esc(r.when) + (sub ? ' · ' : '') + '</span>' : '') + esc(sub) + '</span></span>'
@@ -862,7 +862,56 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     if (gb && !gb.__vnWatch) { gb.__vnWatch = true; new MutationObserver(soon).observe(gb, { childList: true, subtree: true, characterData: true }); }
   }
 
-  VN.module('cp', { title: 'Today', views: [], after(){ watch(); render(); } });
+  /* ── Build 868: Today's rows take the coreOS gestures (rule 6) ─────────
+     Hold opens the row's own buttons as a menu (Done, Snooze, Drop...).
+     Swipe right: Done, the classic todayDone. Swipe left: tomorrow, the
+     classic todaySnoozeItem (until 7 AM tomorrow). Each shows the Undo bar,
+     which puts back what that swipe changed. Rows with their own buttons
+     (not a plain Done) and reminders only open their menu; a run's row
+     opens the run. Today's order is worked out from what's most late, so
+     its rows don't drag. */
+  const safe = (f, d) => { try { const v = f(); return v == null ? d : v; } catch(e){ return d; } };
+  const call = (n, ...a) => { const f = fn(n); if (f) { try { return f(...a); } catch(e){ console.warn('[VN today]', e); } } };
+  function plainRow(r){ const i = r && r.item; return !!(i && i.key && !i.nag && !(i.btns || []).length); }
+  function swipeDone(r){
+    const i = r.item, k = i.key, keep = VN.keep;
+    const D = (window.STATE && STATE.todayDismiss) || {}, had = keep(D[k]);
+    const buyers = (window.STATE && STATE.slBuyers) || [], dump = safe(() => window.VeniaOS.get('brainstorm.dump'), null) || [];
+    const b0 = i.buyer ? keep(buyers.find(x => x && x.id === i.buyer)) : null;
+    const tid = i.btask || i.task, d0 = tid ? keep(dump.find(x => x && x.id === tid)) : null;
+    const t0 = i.task ? keep(((window.STATE && STATE.todayTasks) || []).find(x => x && x.id === i.task)) : null;
+    VN.quiet(() => window.todayDone(k));
+    VN.undoBar('Done: ' + short(r.title, 'row'), () => {
+      const DD = STATE.todayDismiss || (STATE.todayDismiss = {});
+      if (had) DD[k] = had; else delete DD[k];
+      if (b0) VN.putBack(STATE.slBuyers || [], b0);
+      if (d0) VN.putBack(dump, d0);
+      if (t0) VN.putBack(STATE.todayTasks || [], t0);
+      try { window.save(); } catch(e){}
+      refresh();
+    });
+  }
+  function swipeLater(r){
+    const k = r.item.key;
+    window.todaySnoozeItem(k); refresh();
+    VN.undoBar('Tomorrow: ' + short(r.title, 'row'), () => { if (STATE.todaySnooze && STATE.todaySnooze[k]) window.todaySnoozeItem(k); refresh(); });
+  }
+  function wireGestures(){
+    const G = VN.gestures; if (!G || wireGestures.done) return; wireGestures.done = true;
+    G.register({
+      row: el => { const t = el.closest('.vn-today .vn-td-row[data-r]'); return t && !t.classList.contains('vn-td-mrow') ? t : null; },
+      id: t => t.dataset.r,
+      menu: t => {
+        const r = rowsById[t.dataset.r]; if (!r) return null;
+        if (r.run) return [{ label: 'Open the run', run: () => openRow(r) }];
+        return [{ label: 'Open', run: () => openRow(r) }].concat(rowActs(r.item).map(x => ({ label: x.label, danger: x.danger, run: then(x.run) })));
+      },
+      swipe: t => { const r = rowsById[t.dataset.r]; return plainRow(r) ? { right: 'Done', left: 'Tomorrow' } : null; },
+      onSwipe: (t, dir) => { const r = rowsById[t.dataset.r]; if (!plainRow(r)) return; if (dir === 'right') swipeDone(r); else swipeLater(r); }
+    });
+  }
+
+  VN.module('cp', { title: 'Today', views: [], after(){ watch(); render(); wireGestures(); } });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(() => { watch(); soon(); }, 0));
   else setTimeout(() => { watch(); soon(); }, 0);
 })();

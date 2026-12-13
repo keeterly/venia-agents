@@ -125,7 +125,7 @@
     const count = !n ? '' : p.status === 'active' && left < n ? left + ' of ' + n + ' items still out' : plural(n, 'item');
     const sub = [p.contact, cap(p.pullType || 'editorial'), count, working ? 'item tag taps log here' : ''].filter(Boolean).join(' · ');
     const dots = card ? $$('button[onclick]', card).length : 0;
-    return '<div class="vn-row vn-pr-row" role="button" tabindex="0" data-id="' + esc(p.id) + '">'
+    return '<div class="vn-row vn-pr-row vn-g-row" role="button" tabindex="0" data-id="' + esc(p.id) + '">'
       + '<div class="vn-pr-main">' + esc(p.client || 'Untitled') + '<small>' + esc(sub) + '</small></div>'
       + '<div class="vn-rt vn-pr-rt' + rt[2] + '">' + esc(rt[0]) + (rt[1] ? '<small>' + esc(rt[1]) + '</small>' : '') + '</div>'
       + (dots ? '<button type="button" class="vn-pr-dots" aria-label="Actions for ' + esc(p.client || 'these samples') + '" data-dots="' + esc(p.id) + '">…</button>' : '')
@@ -499,6 +499,7 @@
         ev.stopPropagation(); ev.preventDefault(); pitchSheet(id);
       }, true);
     }
+    if (list) $$('.ag-pitch-card', list).forEach(k => setCls(k, 'vn-g-row', true));   // Build 868: gestures
     // Filters that fit: only the ones with something in them (and the one chosen).
     const all = safe(() => (STATE.prPitches || []).filter(Boolean), []), now = Date.now();
     const n = { all: all.length, active: all.filter(p => ['sent', 'opened', 'replied'].includes(p.status)).length, draft: all.filter(p => p.status === 'draft').length,
@@ -647,6 +648,7 @@
     }
   }
   function prAfter(sc){
+    wireGestures();
     watch('pr');
     $$('.ag-actions button[onclick^="openPrCart"]', sc).forEach(b => { if (b.getAttribute('aria-label') !== '+ Send samples') b.setAttribute('aria-label', '+ Send samples'); });
     const s = section('pr');
@@ -1083,6 +1085,7 @@
     $$('.soc-agenda .soc-day', sc).forEach(day => {
       let key = '';
       $$('.soc-ag', day).forEach(b => {
+        setCls(b, 'vn-g-row', true);   // Build 868: gestures
         const id = (/socOpenPost\('([^']+)'\)/.exec(b.getAttribute('onclick') || '') || [])[1];
         const p = id && socPosts().find(q => q.id === id);
         if (p && !key) key = whenOf(p);
@@ -1356,7 +1359,136 @@
     new MutationObserver(hook).observe(document.body, { childList: true });
     hook();
   })();
+
+  /* ── Build 868: Press and Social take the coreOS gestures (rule 6) ─────
+     Samples out (a pull that is out): swipe right marks every piece still
+     out returned in good condition, as Mark all returned does, without its
+     question; swipe left moves its return date a week later. A pull with a
+     fee or deposit has no swipe, so money is never settled by a gesture.
+     Pitches: swipe right takes the pitch's next step (Mark sent, opened,
+     reply, published: records only, nothing is emailed); swipe left moves
+     its follow-up a week later. Social's calendar list: swipe right marks
+     a post posted, swipe left moves it to the next day. Hold opens each
+     row's menu. Every swipe shows the Undo bar. Rows never drag here. */
+  const isoIn = (base, n) => { const d = new Date((base || todayKey()) + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+  const pullOf = (id) => pulls().find(x => x.id === id) || null;
+  const hasFee = (p) => !!(p && p.feeType && p.feeType !== 'none') || Number(p && p.feeAmount) > 0;
+  const pullOut = (p) => !!(p && p.status === 'active' && stillOut(p).length);
+  const repaintPr = () => { try { if (has('prRepaintLists')) prRepaintLists(); } catch(e){} VN.schedule(); };
+  function pullItems(id){
+    const c = prC();
+    const card = c && $$('#ag-pr-pulls-list .pr-pull-card', c).find(k => (k.getAttribute('onclick') || '').indexOf("'" + id + "'") >= 0);
+    const p = pullOf(id);
+    const items = [{ label: 'Open', run: () => prOpenDetail(id) }];
+    if (pullOut(p) && !hasFee(p)) items.push({ label: 'All back', run: () => pullBack(id) }, { label: 'Due back a week later', run: () => pullLater(id) });
+    return items.concat(card ? $$('button[onclick]', card).map(b => {
+      const oc = b.getAttribute('onclick') || '';
+      return { label: /prSetWorkingPull/.test(oc) ? 'Log item tag taps here' : /prDeletePull/.test(oc) ? 'Delete this draft' : plainPr(b.title || txt(b)), danger: /Delete/.test(oc), run: () => b.click() };
+    }) : []);
+  }
+  function pullBack(id){
+    const p = pullOf(id); if (!pullOut(p) || hasFee(p)) return;
+    const was = VN.keep(p), wasWorking = safe(() => STATE.workingPullId, null), now = new Date().toISOString();
+    itemsOf(p).forEach(i => { if (!i.returned) { i.returned = true; i.returnedAt = now; i.returnCondition = 'good'; } });
+    p.status = 'returned'; p.returnedAt = now; p.updatedAt = now;
+    if (wasWorking === id) STATE.workingPullId = null;
+    try { window.save(); } catch(e){}
+    try { logActivity('PR Pull complete: ' + (p.client || '') + ', all back (swipe)'); } catch(e){}
+    repaintPr();
+    VN.undoBar('All back: ' + (p.client || 'samples'), () => { VN.putBack(STATE.prPulls, was); if (wasWorking === id) STATE.workingPullId = id; try { window.save(); } catch(e){} repaintPr(); });
+  }
+  function pullLater(id){
+    const p = pullOf(id); if (!pullOut(p) || hasFee(p) || !has('prPullSetReturnDate')) return;
+    const old = String(p.returnDate || ''), t = todayKey();
+    const when = isoIn(old && old > t ? old.slice(0, 10) : t, 7);
+    prPullSetReturnDate(id, when); repaintPr();
+    VN.undoBar('Due back ' + socDay(when) + ': ' + (p.client || 'samples'), () => { prPullSetReturnDate(id, old); repaintPr(); });
+  }
+  const pitchOf = (id) => safe(() => (STATE.prPitches || []).find(x => x && x.id === id), null);
+  const pitchIdOf = (card) => (/openPitchModal\('([^']+)'\)/.exec(card.getAttribute('onclick') || '') || [])[1] || '';
+  function pitchStep(id){
+    const p = pitchOf(id), st = p && PSTEP[p.status]; if (!st || !has('prUpdatePitchStatus')) return;
+    const was = VN.keep(p);
+    VN.quiet(() => prUpdatePitchStatus(id, st[0])); VN.schedule();
+    VN.undoBar(st[1].replace(/^Mark /, '').replace(/^./, c => c.toUpperCase()) + ': ' + (p.publication || 'pitch'), () => { VN.putBack(STATE.prPitches, was); try { agRenderPitches(); } catch(e){} });
+  }
+  const pitchLive = (p) => !!(p && ['sent', 'opened'].includes(p.status));
+  function pitchLater(id){
+    const p = pitchOf(id); if (!pitchLive(p)) return;
+    const was = VN.keep(p), t = todayKey(), old = String(p.followUpDate || '').slice(0, 10);
+    p.followUpDate = isoIn(old && old > t ? old : t, 7); p.updatedAt = new Date().toISOString();
+    try { window.save(); } catch(e){}
+    try { agRenderPitches(); } catch(e){}
+    VN.schedule();
+    VN.undoBar('Follow up ' + socDay(p.followUpDate) + ': ' + (p.publication || 'pitch'), () => { VN.putBack(STATE.prPitches, was); try { agRenderPitches(); } catch(e){} });
+  }
+  function pitchItems(id){
+    const p = pitchOf(id); if (!p) return [];
+    const st = PSTEP[p.status];
+    const items = [{ label: 'Open', run: () => pitchSheet(id) }];
+    if (st) items.push({ label: st[1], run: () => pitchStep(id) });
+    if (pitchLive(p)) {
+      items.push({ label: 'Follow up a week later', run: () => pitchLater(id) });
+      items.push({ label: 'Draft a follow-up', run: () => { if (has('prDraftFollowUp')) prDraftFollowUp(id); } });
+      items.push({ label: 'They passed', run: () => { if (has('prUpdatePitchStatus')) prUpdatePitchStatus(id, 'passed'); } });
+    }
+    return items;
+  }
+  const postIdOf = (b) => (/socOpenPost\('([^']+)'\)/.exec(b.getAttribute('onclick') || '') || [])[1] || '';
+  const postOpen = (p) => !!(p && p.status !== 'published' && p.status !== 'archived');
+  function postDone(id){
+    const p = socPosts().find(q => q.id === id); if (!postOpen(p)) return;
+    if (has('socMarkPostedMany') && VN.quiet(() => socMarkPostedMany([{ post: { id }, live: null }]))) {
+      VN.undoBar('Posted: ' + postName(p), () => { if (has('mkSocialUndo') && mkSocialUndo()) { try { socRender(); } catch(e){} } });
+    }
+  }
+  function postLater(id){
+    const p0 = socPosts().find(q => q.id === id); if (!postOpen(p0) || !has('mkSocialTx')) return;
+    const from = whenOf(p0); if (!from) return;
+    const to = isoIn(from, 1);
+    try {
+      mkSocialTx('Moved ' + postName(p0) + ' to ' + socDay(to), ['mkPosts'], () => {
+        const p = mkFind('mkPosts', id); if (!p) return;
+        const v = socVariant(p); if (!v) return;
+        v.scheduledAt = to;
+        try { mkPostTouch(p, false); } catch(e){ p.updatedAt = new Date().toISOString(); }
+      });
+    } catch(e){ return; }
+    try { socRender(); } catch(e){}
+    VN.undoBar('Moved to ' + socDay(to) + ': ' + postName(p0), () => { if (has('mkSocialUndo') && mkSocialUndo()) { try { socRender(); } catch(e){} } });
+  }
+  function wireGestures(){
+    const G = VN.gestures; if (!G || wireGestures.done) return; wireGestures.done = true;
+    G.register({
+      row: el => el.closest('#cp-screen-pr .vn-pr-pane .vn-pr-row[data-id]'),
+      id: t => t.dataset.id,
+      menu: t => pullItems(t.dataset.id),
+      swipe: t => { const p = pullOf(t.dataset.id); return pullOut(p) && !hasFee(p) ? { right: 'All back', left: 'A week later' } : null; },
+      onSwipe: (t, dir) => { if (dir === 'right') pullBack(t.dataset.id); else pullLater(t.dataset.id); }
+    });
+    G.register({
+      row: el => el.closest('#cp-screen-pr #ag-pitches-list .ag-pitch-card'),
+      id: t => pitchIdOf(t),
+      menu: t => pitchItems(pitchIdOf(t)),
+      swipe: t => { const p = pitchOf(pitchIdOf(t)); if (!p) return null; const st = PSTEP[p.status]; const o = {}; if (st) o.right = st[1].replace(/^Mark /, '').replace(/^./, c => c.toUpperCase()); if (pitchLive(p)) o.left = 'A week later'; return (o.right || o.left) ? o : null; },
+      onSwipe: (t, dir) => { const id = pitchIdOf(t); if (dir === 'right') pitchStep(id); else pitchLater(id); }
+    });
+    G.register({
+      row: el => el.closest('#cp-screen-mk .soc-agenda .soc-ag'),
+      ok: t => !!postIdOf(t),
+      id: t => postIdOf(t),
+      menu: t => {
+        const id = postIdOf(t), p = socPosts().find(q => q.id === id);
+        const items = [{ label: 'Open', run: () => socOpenPost(id) }];
+        if (postOpen(p)) items.push({ label: 'Mark posted', run: () => postDone(id) }, { label: 'Move to the next day', run: () => postLater(id) });
+        return items;
+      },
+      swipe: t => postOpen(socPosts().find(q => q.id === postIdOf(t))) ? { right: 'Posted', left: 'Next day' } : null,
+      onSwipe: (t, dir) => { const id = postIdOf(t); if (dir === 'right') postDone(id); else postLater(id); }
+    });
+  }
   function mkAfter(sc){
+    wireGestures();
     watch('mk');
     const s = section('mk'), v = s === 'social' ? socView(sc) : '';
     const want = s + (v ? ':' + v : '');

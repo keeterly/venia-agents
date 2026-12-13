@@ -102,7 +102,7 @@
 
   /* ── rows ─────────────────────────────────────────────────────────────── */
   function row(o){
-    return '<div class="vn-row vn-sl-row" role="button" tabindex="0" data-open="' + esc(o.open) + '" data-id="' + esc(o.id) + '">'
+    return '<div class="vn-row vn-sl-row vn-g-row" role="button" tabindex="0" data-open="' + esc(o.open) + '" data-id="' + esc(o.id) + '">'
       + '<div class="vn-sl-main">' + esc(o.name) + (o.tag ? ' <span class="vn-sl-tag" title="' + esc(FIT_HINT) + '">' + esc(o.tag) + '</span>' : '')
       + (o.sub ? '<small>' + esc(o.sub) + '</small>' : '') + (o.next ? '<small class="vn-sl-nx">' + esc(o.next) + '</small>' : '') + '</div>'
       + '<div class="vn-rt' + (o.late ? ' vn-late' : '') + '">' + (o.rtHtml || esc(o.rt || '')) + '</div>'
@@ -245,8 +245,8 @@
       return { label: (m && NICE[m[1]]) || b.getAttribute('title') || (b.textContent || '').trim(), danger: !!(m && m[1] === 'slQuoteLost'), run: () => b.click() };
     });
   }
-  function rowMenu(btn){
-    const kind = btn.dataset.dots, id = btn.dataset.id;
+  function rowMenu(btn){ const items = rowItems(btn.dataset.dots, btn.dataset.id); if (items.length) VN.menu(btn, items); }
+  function rowItems(kind, id){
     let items = [];
     if (kind === 'quote') items = [{ label: 'Open quote', run: () => slOpenQuoteDetail(id) }].concat(classicRowButtons('quote', id));
     else if (kind === 'order') items = [{ label: 'Open order', run: () => slOpenOrderDetail(id) }].concat(classicRowButtons('order', id))
@@ -258,7 +258,7 @@
         { label: 'I sent it: log the touch', run: () => growthLogTouch(p[0], p[1]) },
         { label: 'Skip this pairing', danger: true, run: () => growthDismiss(p[0], p[1]) }];
     }
-    if (items.length) VN.menu(btn, items);
+    return items;
   }
 
   function open(kind, id){
@@ -998,7 +998,42 @@
       .observe(c, { childList: true, subtree: true });
   }
 
+  /* ── Build 868: Sales rows take the coreOS gestures (rule 6) ───────────
+     A buyer: swipe right opens What happened (the same sheet as Log what
+     happened; nothing is saved until Save there); swipe left moves the
+     next follow-up to a week from today (slBuyerSetNext), with Undo. Hold
+     opens Open, What happened, Follow up next week and Add to a goal. A
+     quote or order: hold opens its "…" items. Rows never drag. */
+  function followLater(id){
+    const list = (window.STATE && STATE.slBuyers) || [], b = list.find(x => x && x.id === id); if (!b || !has('slBuyerSetNext')) return;
+    const was = VN.keep(b), when = isoPlus(7);
+    slBuyerSetNext(id, when, b.nextAction || 'Follow up');
+    try { if (has('slRefreshBuyers')) slRefreshBuyers(); } catch(e){}
+    VN.schedule();
+    VN.undoBar('Follow up ' + date(when) + ': ' + (b.name || 'buyer'), () => { VN.putBack(STATE.slBuyers, was); try { if (has('slRefreshBuyers')) slRefreshBuyers(); } catch(e){} });
+  }
+  function wireGestures(){
+    const G = VN.gestures; if (!G || wireGestures.done) return; wireGestures.done = true;
+    G.register({
+      row: el => el.closest('#cp-screen-sl .vn-sl-row[data-open]'),
+      ok: t => ['buyer', 'quote', 'order'].indexOf(t.dataset.open) >= 0,
+      id: t => t.dataset.id,
+      menu: t => {
+        const kind = t.dataset.open, id = t.dataset.id;
+        if (kind !== 'buyer') return rowItems(kind, id);
+        const items = [{ label: 'Open', run: () => open('buyer', id) },
+          { label: 'What happened', run: () => happenedSheet(id, '') },
+          { label: 'Follow up next week', run: () => followLater(id) }];
+        if (has('vnBsTrack')) items.push({ label: 'Add to a goal', run: () => window.vnBsTrack('buyer', id, '') });
+        return items;
+      },
+      swipe: t => t.dataset.open === 'buyer' ? { right: 'What happened', left: 'Next week' } : null,
+      onSwipe: (t, dir) => { if (t.dataset.open !== 'buyer') return; if (dir === 'right') happenedSheet(t.dataset.id, ''); else followLater(t.dataset.id); }
+    });
+  }
+
   function after(sc){
+    wireGestures();
     if (!sc) return;
     const s = section();
     watch(sc);
