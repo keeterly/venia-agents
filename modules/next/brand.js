@@ -147,7 +147,8 @@
   const USED = {
     who: 'Enigma reads this before every draft, in every module',
     colours: 'Enigma reads these; the codes are here for decks and posts',
-    fonts: 'For anyone making a deck, a post or something printed',
+    fonts: 'Your design system, decks, posts and print',
+    system: 'One look for every module, deck and page; Copy as CSS for the web',
     logo: 'For anyone making a deck, a post or something printed',
     look: 'Enigma reads this before every draft, in every module',
     voice: 'Every caption, pitch, email and product description',
@@ -173,7 +174,7 @@
       { k: 'voice', done: !!val(p.voice) || !!td, text: 'Describe your voice in three words', sub: 'So every draft, and every new writer, sounds like you.', label: 'Add them', go: sheetVoice },
       { k: 'words', done: (n('approved') > 0 && n('avoid') > 0) || !!td, text: 'Add words to use and avoid', sub: 'Every draft is checked against them.', label: 'Add words', go: () => toRow('words') },
       { k: 'desc', done: !!(db && val(db.text)), text: 'Write your brand description', sub: 'The paragraph editors paste. The press kit uses it.', label: 'Write it', go: sheetDesc },
-      { k: 'fonts', done: !!(fb && val(fb.text)) || files('font').length > 0, text: 'Name your fonts', sub: 'So decks and posts use the same type.', label: 'Add fonts', go: sheetFonts },
+      { k: 'fonts', done: !!(fb && val(fb.text)) || files('font').length > 0 || !!val(p.fontHead), text: 'Choose your fonts', sub: 'Pick a pairing to start, or add your own font files.', label: 'Choose fonts', go: sheetFonts },
       { k: 'logo', done: !!(lb && val(lb.text)) || files('logo').length > 0, text: 'Add your logo', sub: 'The files, so anyone can download the right one.', label: 'Add it', go: sheetLogo }
     ];
   }
@@ -331,7 +332,116 @@
       (bd) => saveBlurb(b, newTitle, v(bd, 'vbr-blurb')));
     fileList(kind, body.querySelector('.vn-br-fbox'));
   }
-  const sheetFonts = () => kitSheet('Fonts', 'font', FONT, 'Fonts', 'Your fonts and where each one is used', 'Headings: …\nBody text: …', 'fonts', 3);
+  /* ── Build 891: choose fonts, and a design system to start from ────────
+     Keeter, Dec 12: "allow users to select a font from a series of choices.
+     It should be easy to approach and build out design systems from it".
+     A short list of free fonts (all open-licensed, served by Google Fonts,
+     which the app already loads its own type from), loaded only while a
+     sheet or the home shows them. Choices are new optional text fields in
+     brPrefs: fontHead, fontBody, typeScale, colText, colBg, colAccent.
+     veniaBrandSystem() hands the whole system to any module, and "Copy as
+     CSS" gives it to a web designer or developer. */
+  const FONTS = [
+    ['Inter', 'sans'], ['DM Sans', 'sans'], ['Manrope', 'sans'], ['Work Sans', 'sans'], ['Space Grotesk', 'sans'], ['IBM Plex Sans', 'sans'],
+    ['Fraunces', 'serif'], ['Playfair Display', 'serif'], ['Cormorant Garamond', 'serif'], ['Libre Caslon Text', 'serif'], ['DM Serif Display', 'serif'], ['Source Serif 4', 'serif'],
+    ['IBM Plex Mono', 'mono'], ['JetBrains Mono', 'mono']
+  ];
+  const PAIRS = [['Quiet', 'Manrope', 'Manrope'], ['Classic', 'Cormorant Garamond', 'Inter'], ['Editorial', 'Playfair Display', 'Source Serif 4'],
+    ['Warm', 'Fraunces', 'DM Sans'], ['Modern', 'Space Grotesk', 'Inter'], ['Technical', 'IBM Plex Sans', 'IBM Plex Mono']];
+  const SCALES = { compact: ['Compact', 1.2], standard: ['Standard', 1.25], bold: ['Bold', 1.333] };
+  const kindOf = (f) => (FONTS.find(x => x[0] === f) || [f, 'sans'])[1];
+  const stack = (f) => f ? "'" + String(f).replace(/['\\]/g, '') + "', " + (kindOf(f) === 'serif' ? 'Georgia, serif' : kindOf(f) === 'mono' ? 'ui-monospace, monospace' : 'system-ui, sans-serif') : 'inherit';
+  const loaded = new Set();
+  function loadFonts(list){
+    const want = [...new Set(list.filter(f => f && FONTS.some(x => x[0] === f) && !loaded.has(f)))];
+    if (!want.length) return;
+    want.forEach(f => loaded.add(f));
+    const l = document.createElement('link'); l.rel = 'stylesheet';
+    l.href = 'https://fonts.googleapis.com/css2?' + want.map(f => 'family=' + f.replace(/ /g, '+') + ':wght@400;600').join('&') + '&display=swap';
+    document.head.appendChild(l);
+  }
+  function system(){
+    const p = prefs(), sc = SCALES[p.typeScale] ? p.typeScale : 'standard', r = SCALES[sc][1], base = 16;
+    const size = (n) => Math.round(base * Math.pow(r, n));
+    const out = { fonts: { heading: val(p.fontHead), body: val(p.fontBody) }, scale: sc, ratio: r,
+      sizes: { h1: size(4), h2: size(3), h3: size(2), h4: size(1), body: base, small: Math.round(base / r) },
+      colours: { text: val(p.colText), background: val(p.colBg), accent: val(p.colAccent) } };
+    const css = [':root {'];
+    if (out.fonts.heading) css.push('  --font-heading: ' + stack(out.fonts.heading) + ';');
+    if (out.fonts.body) css.push('  --font-body: ' + stack(out.fonts.body) + ';');
+    Object.keys(out.sizes).forEach(k => css.push('  --size-' + k + ': ' + out.sizes[k] + 'px;'));
+    Object.keys(out.colours).forEach(k => { if (out.colours[k]) css.push('  --colour-' + k + ': ' + out.colours[k] + ';'); });
+    css.push('}');
+    out.css = css.join('\n');
+    return out;
+  }
+  window.veniaBrandSystem = () => safe(system, null);
+  function fontPicker(id, cur){
+    return '<div class="vn-br-fpick" id="' + id + '" role="listbox">' + FONTS.map(f => '<button type="button" class="vn-br-fopt' + (f[0] === cur ? ' on' : '') + '" data-f="' + esc(f[0]) + '" role="option" aria-selected="' + (f[0] === cur) + '" style="font-family:' + esc(stack(f[0])) + '">' + esc(f[0]) + '</button>').join('') + '</div>';
+  }
+  function previewHTML(head, body, sys){
+    const p = prefs(), c = sys.colours;
+    const name = bizName() || 'Your brand', line = val(p.oneliner) || 'One sentence that says what you make or do.';
+    return '<div class="vn-br-pv" style="' + (c.background ? 'background:' + esc(c.background) + ';' : '') + (c.text ? 'color:' + esc(c.text) + ';' : '') + '">'
+      + '<div class="vn-br-pv-h" style="font-family:' + esc(stack(head)) + ';font-size:' + Math.min(sys.sizes.h2, 34) + 'px">' + esc(name) + '</div>'
+      + '<div class="vn-br-pv-b" style="font-family:' + esc(stack(body)) + '">' + esc(clip(line, 140)) + '</div>'
+      + (c.accent ? '<span class="vn-br-pv-a" style="background:' + esc(c.accent) + '"></span>' : '') + '</div>';
+  }
+  function sheetFonts(){
+    const p = prefs(), b = blurb(FONT);
+    let head = val(p.fontHead), body = val(p.fontBody);
+    loadFonts(FONTS.map(f => f[0]));
+    const bd = sheet('Fonts',
+      '<div class="vn-br-f"><span>Start from a pairing</span><div class="vn-br-pairs">' + PAIRS.map((x, i) => '<button type="button" class="vn-br-pill" data-pair="' + i + '">' + esc(x[0]) + '</button>').join('') + '</div></div>'
+      + '<div class="vn-br-prevslot"></div>'
+      + '<div class="vn-br-f"><span>Headings</span>' + fontPicker('vbr-fh', head) + '</div>'
+      + '<div class="vn-br-f"><span>Body text</span>' + fontPicker('vbr-fb', body) + '</div>'
+      + '<div class="vn-br-f"><span>Your own font files</span><div class="vn-br-fbox"></div></div>'
+      + fld('vbr-blurb', 'Notes, like where each font is used', b ? b.text : '', { rows: 2, ph: 'Headings in caps, body at 16px' }) + usedLine('fonts'),
+      (x) => { const a = savePrefs({ fontHead: head, fontBody: body }); const c = saveBlurb(b, 'Fonts', v(x, 'vbr-blurb')); return a || c; });
+    const slot = bd.querySelector('.vn-br-prevslot');
+    const paint = () => {
+      slot.innerHTML = previewHTML(head, body, system());
+      [['#vbr-fh', head], ['#vbr-fb', body]].forEach(([sel, cur]) => bd.querySelectorAll(sel + ' .vn-br-fopt').forEach(o => { const on = o.dataset.f === cur; o.classList.toggle('on', on); o.setAttribute('aria-selected', String(on)); }));
+    };
+    bd.addEventListener('click', ev => {
+      const pr = ev.target.closest('[data-pair]'), op = ev.target.closest('.vn-br-fopt');
+      if (pr) { const x = PAIRS[+pr.dataset.pair]; head = x[1]; body = x[2]; paint(); }
+      else if (op) { if (op.parentElement.id === 'vbr-fh') head = op.dataset.f; else body = op.dataset.f; paint(); }
+    });
+    paint();
+    fileList('font', bd.querySelector('.vn-br-fbox'));
+  }
+  function sheetSystem(){
+    const p = prefs(), cs = colours().filter(c => c.code || c.fill);
+    let pick = { text: val(p.colText), background: val(p.colBg), accent: val(p.colAccent) }, sc = SCALES[p.typeScale] ? p.typeScale : 'standard';
+    const sys = system(); loadFonts([sys.fonts.heading, sys.fonts.body]);
+    const roleRow = (k, label) => '<div class="vn-br-f"><span>' + esc(label) + '</span><div class="vn-br-roles" data-role="' + k + '">'
+      + (cs.length ? cs.map(c => { const code = c.code || c.fill; return '<button type="button" class="vn-br-role' + (pick[k] && pick[k].toLowerCase() === String(code).toLowerCase() ? ' on' : '') + '" data-c="' + esc(code) + '" title="' + esc(c.name) + '"><span class="vn-br-chip" style="background:' + esc(c.fill || code) + '"></span>' + esc(clip(c.name, 14)) + '</button>'; }).join('')
+        : '<span class="vn-br-none">Add your colours first</span>') + '</div></div>';
+    const bd = sheet('Design system',
+      '<div class="vn-br-prevslot"></div>'
+      + roleRow('text', 'Text colour') + roleRow('background', 'Background') + roleRow('accent', 'Accent, for buttons and links')
+      + '<div class="vn-br-f"><span>Type sizes</span><div class="vn-br-pairs" data-scale>' + Object.keys(SCALES).map(k => '<button type="button" class="vn-br-pill' + (k === sc ? ' on' : '') + '" data-s="' + k + '">' + SCALES[k][0] + '</button>').join('') + '</div><small class="vn-br-sizes"></small></div>'
+      + '<p class="vn-br-used">Fonts are chosen in Fonts. Other modules and Enigma read this system, and Copy as CSS hands it to a web designer.</p>',
+      () => savePrefs({ colText: pick.text, colBg: pick.background, colAccent: pick.accent, typeScale: sc }),
+      [{ label: 'Copy as CSS', run: () => { const css = system().css; try { navigator.clipboard.writeText(css).then(() => toast('Copied')); } catch(e){} } },
+       { label: 'Choose fonts', run: () => sheetFonts() }]);
+    const paint = () => {
+      const r = SCALES[sc][1], sz = [4, 3, 2, 1].map(n => Math.round(16 * Math.pow(r, n)));
+      const s2 = system(); s2.colours = pick; s2.sizes.h2 = sz[1];
+      bd.querySelector('.vn-br-prevslot').innerHTML = previewHTML(s2.fonts.heading, s2.fonts.body, s2);
+      bd.querySelector('.vn-br-sizes').textContent = 'Headings ' + sz.join(', ') + ' · body 16 · small ' + Math.round(16 / r) + ' (pixels)';
+      bd.querySelectorAll('[data-role]').forEach(g => g.querySelectorAll('.vn-br-role').forEach(b => b.classList.toggle('on', !!pick[g.dataset.role] && pick[g.dataset.role].toLowerCase() === b.dataset.c.toLowerCase())));
+      bd.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === sc));
+    };
+    bd.addEventListener('click', ev => {
+      const r = ev.target.closest('.vn-br-role'), s = ev.target.closest('[data-s]');
+      if (r) { const k = r.parentElement.dataset.role; pick[k] = pick[k] === r.dataset.c ? '' : r.dataset.c; paint(); }
+      else if (s) { sc = s.dataset.s; paint(); }
+    });
+    paint();
+  }
   const sheetLogo = () => kitSheet('Logo', 'logo', LOGO, 'Logo', 'Notes, like where the full set lives', 'A link or a folder', 'logo', 2);
   function sheetDesc(){
     const db = descBlurb();
@@ -357,7 +467,7 @@
       (body) => savePrefs({ voice: v(body, 'vbr-voice') }),
       [{ label: 'Words to use and avoid', run: () => toRow('words') }, { label: 'Open Voice', run: () => { VN.closeSheet(); VN.clickNav('br', "'tone'"); VN.schedule(); } }]);
   }
-  const SHEET = { who: () => sheetWho(), colours: sheetColours, fonts: sheetFonts, logo: sheetLogo, look: sheetLook, voice: sheetVoice, desc: sheetDesc };
+  const SHEET = { who: () => sheetWho(), colours: sheetColours, fonts: sheetFonts, system: sheetSystem, logo: sheetLogo, look: sheetLook, voice: sheetVoice, desc: sheetDesc };
 
   /* ── the home page ────────────────────────────────────────────────────── */
   /* Build 889: once the kit is complete, one small prompt that keeps the
@@ -390,6 +500,13 @@
       + '<span class="vn-br-km"><span class="vn-br-kt">' + esc(title) + '</span><span class="vn-br-kv">' + value + '</span><small>' + esc(USED[key]) + '</small></span>'
       + '<span class="vn-br-chev" aria-hidden="true">›</span></button>';
   }
+  // Build 891: the chosen pair, each name in its own face.
+  const fontsLine = (p) => [...new Set([val(p.fontHead), val(p.fontBody)].filter(Boolean))].map(f => '<span style="font-family:' + esc(stack(f)) + '">' + esc(f) + '</span>').join(' / ');
+  function systemMini(p){
+    const sys = system(); loadFonts([sys.fonts.heading, sys.fonts.body]);
+    if (!(sys.fonts.heading || sys.colours.text || sys.colours.accent)) return '<span class="vn-br-none">Pick fonts and colour roles to start one</span>';
+    return previewHTML(sys.fonts.heading, sys.fonts.body, sys);
+  }
   const withFiles = (text, n) => [text, n ? esc(plural(n, 'file')) : ''].filter(Boolean).join(' · ');
   function homeHTML(){
     const all = parts(), p = prefs(), t = tone(), cs = colours(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb(), td = toneDoc();
@@ -408,7 +525,8 @@
       + '<div class="vn-br-sec">Your kit</div>'
       + '<div class="vn-list vn-br-klist">'
       + row('colours', 'Colours', cs.length ? swatchHTML(cs.slice(0, 6)) : none(), !cs.length)
-      + row('fonts', 'Fonts', withFiles(fb && val(fb.text) ? lines(fb.text, 3) : '', files('font').length) || none(), !(fb && val(fb.text)) && !files('font').length)
+      + row('fonts', 'Fonts', withFiles(fontsLine(p) || (fb && val(fb.text) ? lines(fb.text, 3) : ''), files('font').length) || none(), !fontsLine(p) && !(fb && val(fb.text)) && !files('font').length)
+      + row('system', 'Design system', systemMini(p), !(val(p.fontHead) || val(p.colText) || val(p.colAccent)))
       + row('logo', 'Logo', withFiles(lb && val(lb.text) ? lines(lb.text, 2) : '', files('logo').length) || none(), !(lb && val(lb.text)) && !files('logo').length)
       + row('look', 'Look and feel', look ? esc(clip(look, 120)) : none(), !look)
       + row('voice', 'Voice', voiceV || none(), !voiceV)
@@ -436,7 +554,7 @@
      have no order and no "finished" or "later", so they don't drag or swipe. */
   function copyText(key){
     const p = prefs(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb();
-    const t = key === 'colours' ? palJoin(palLines(p.palette)) : key === 'fonts' ? (fb && fb.text) : key === 'logo' ? (lb && lb.text) : key === 'look' ? [p.aesthetic, p.refs].filter(x => val(x)).join('\n') : key === 'voice' ? p.voice : key === 'desc' ? (db && db.text) : '';
+    const t = key === 'system' ? system().css : key === 'colours' ? palJoin(palLines(p.palette)) : key === 'fonts' ? (fb && fb.text) : key === 'logo' ? (lb && lb.text) : key === 'look' ? [p.aesthetic, p.refs].filter(x => val(x)).join('\n') : key === 'voice' ? p.voice : key === 'desc' ? (db && db.text) : '';
     return val(t);
   }
   /* gestures.js loads after this file, so the list registers on first paint. */
