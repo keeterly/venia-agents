@@ -98,16 +98,20 @@
   }
 
   /* The parts of a finished kit, in the order to do them. */
+  /* Build 884: VENIA's tone document (16,000 words of voice, words to limit
+     and rules, in use for every draft) answers the Kit's Voice and Words, so
+     the Kit doesn't ask for them again in three words. */
+  const toneDoc = () => safe(() => { const d = window.veniaToneDoc && window.veniaToneDoc(); return d && typeof window.veniaToneDocCheck === 'function' && window.veniaToneDocCheck(d.body).ok ? d : null; }, null);
   function parts(){
-    const p = prefs(), t = tone(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb();
+    const p = prefs(), t = tone(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb(), td = toneDoc();
     const n = (k) => Array.isArray(t[k]) ? t[k].length : 0;
     return [
       { k: 'oneliner', name: 'one-line description', done: !!val(p.oneliner), text: 'Add a one-line description', sub: 'The sentence that says what you make.', label: 'Add it', go: () => toField('brp-oneliner') },
       { k: 'colours', name: 'colours', done: !!val(p.palette), text: 'Add your colours', sub: 'By name or code, like bone #EDE6DA, so decks and posts match.', label: 'Add colours', go: () => toField('brp-palette') },
       { k: 'fonts', name: 'fonts', done: !!(fb && val(fb.text)), text: 'Name your fonts', sub: fb ? 'Write them in your Fonts blurb.' : 'Add a ready-made blurb called Fonts and write them there.', label: fb ? 'Open Fonts' : 'Open blurbs', go: () => toBlurb(fb && fb.id) },
       { k: 'logo', name: 'logo', done: !!(lb && val(lb.text)), text: 'Say where your logo files are', sub: lb ? 'A link or folder, in your Logo blurb.' : 'A link or folder, in a ready-made blurb called Logo.', label: lb ? 'Open Logo' : 'Open blurbs', go: () => toBlurb(lb && lb.id) },
-      { k: 'voice', name: 'voice in three words', done: !!val(p.voice), text: 'Describe your voice in three words', sub: 'So a new writer knows how you sound.', label: 'Add them', go: () => toField('brp-voice') },
-      { k: 'words', name: 'words to use and avoid', done: n('approved') > 0 && n('avoid') > 0, text: 'Add words to use and avoid', sub: 'Every draft is checked against them.', label: 'Add words', go: () => toRow('words') },
+      { k: 'voice', name: 'voice in three words', done: !!val(p.voice) || !!td, text: 'Describe your voice in three words', sub: 'So a new writer knows how you sound.', label: 'Add them', go: () => toField('brp-voice') },
+      { k: 'words', name: 'words to use and avoid', done: (n('approved') > 0 && n('avoid') > 0) || !!td, text: 'Add words to use and avoid', sub: 'Every draft is checked against them.', label: 'Add words', go: () => toRow('words') },
       { k: 'desc', name: 'brand description', done: !!(db && val(db.text)), text: 'Write your brand description', sub: 'The paragraph editors paste. The press kit uses it.', label: 'Write it', go: () => toBlurb(db && db.id) },
       { k: 'customer', name: 'who it is for', done: !!val(p.customer), text: 'Say who it is for', sub: 'The customer you design for, in a line.', label: 'Add it', go: () => toField('brp-customer') }
     ];
@@ -157,8 +161,9 @@
     const fonts = fb && val(fb.text) ? '<span class="vn-br-pre">' + lines(fb.text, 3) + '</span>' : none();
     const logo = lb && val(lb.text) ? '<span class="vn-br-pre">' + lines(lb.text, 3) + '</span>' : none();
     const ap = Array.isArray(t.approved) ? t.approved.length : 0, av = Array.isArray(t.avoid) ? t.avoid.length : 0;
-    const voice = val(p.voice) ? '<span class="vn-br-big">' + esc(clip(p.voice, 60)) + '</span>' : none();
-    const vfoot = ap || av ? ap + ' to use · ' + av + ' to avoid' : 'No words to use or avoid yet';
+    const td = toneDoc();
+    const voice = val(p.voice) ? '<span class="vn-br-big">' + esc(clip(p.voice, 60)) + '</span>' : td ? '<span class="vn-br-big">Tone document in use</span>' : none();
+    const vfoot = ap || av ? ap + ' to use · ' + av + ' to avoid' : td ? clip(td.title || 'Your tone document', 40) : 'No words to use or avoid yet';
     const dtext = (db && val(db.text)) || val(p.oneliner);
     const desc = dtext ? '<span class="vn-br-para">' + esc(clip(dtext, 160)) + '</span>' : none();
     const lib = ds.length ? '<span class="vn-br-big">' + esc(plural(ds.length, 'document')) + '</span>' : none('Nothing saved yet');
@@ -167,7 +172,7 @@
       + tile('colours', 'Colours', sw, '', !cs.length)
       + tile('fonts', 'Fonts', fonts, '', !(fb && val(fb.text)))
       + tile('logo', 'Logo', logo, '', !(lb && val(lb.text)))
-      + tile('voice', 'Voice', voice, ap || av ? vfoot : '', !val(p.voice))
+      + tile('voice', 'Voice', voice, ap || av || td ? vfoot : '', !val(p.voice) && !td)
       + tile('desc', 'Description', desc, '', !dtext)
       + tile('lib', 'Library', lib, '', !ds.length)
       + '</div>';
