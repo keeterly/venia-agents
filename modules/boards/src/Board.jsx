@@ -122,6 +122,16 @@ export default function Board({ boardId, commentId, find }) {
   const [meta, setMeta] = useState(null);
   // Build 849: the Brainstorm goal this board is for, if a goal you can see
   // links to it. Read only; nothing is copied from Brainstorm.
+  // Build 908: the concept this board was made into (◆ beside the title).
+  const [concept, setConcept] = useState(null);
+  useEffect(() => {
+    let off = false; setConcept(null);
+    const look = () => store.conceptFor(boardId).then(c => { if (!off) setConcept(c); }).catch(() => {});
+    look();
+    const on = (ev) => { if (ev.origin === window.location.origin && ev.data && ev.data.source === 'venia-host' && ev.data.type === 'boards:concepts') look(); };
+    window.addEventListener('message', on);
+    return () => { off = true; window.removeEventListener('message', on); };
+  }, [boardId, store.mode]);
   const [goal, setGoal] = useState(null);
   useEffect(() => {
     let off = false; setGoal(null);
@@ -2154,6 +2164,7 @@ export default function Board({ boardId, commentId, find }) {
           <span className="sep">/</span>
           {meta && <input className="title" defaultValue={meta.title} readOnly={!store.canEdit} key={meta.id} onBlur={e => rename(e.target.value)} onKeyDown={e => e.key === 'Enter' && e.target.blur()} />}
           {goal && inHost && <button className="for-goal" title="Open this goal in Brainstorm" onClick={() => { save(); tellHost('boards:open-goal', { id: goal.id }); }}>For: {goal.t.length > 40 ? goal.t.slice(0, 40) + '…' : goal.t}</button>}
+          {concept && inHost && <button className="for-goal for-concept" title="Open this concept in Brand" onClick={() => { save(); tellHost('boards:open-concept', { id: concept.id }); }}>{'\u25c6 ' + (concept.name.length > 40 ? concept.name.slice(0, 40) + '\u2026' : concept.name)}{concept.status === 'draft' ? ' (draft)' : ''}</button>}
         </nav>
         {store.canEdit && api && (
           <div className="actions edit-actions" onClick={e => { if (e.target.closest('.act.closes')) setTools(false); }}>
@@ -2276,6 +2287,7 @@ export default function Board({ boardId, commentId, find }) {
               <MainMenu.Item icon={<Ico d="M3 4h18v12H3z M12 16v4 M8 20h8 M10 8l4 2-4 2z" />} onSelect={() => setPanel('slides')}>Slides and present</MainMenu.Item>
               <MainMenu.Item icon={<Ico d="M7 8V3h10v5 M7 17H4V8h16v9h-3 M7 14h10v7H7z" />} onSelect={() => { printDeck(api, meta && meta.title).then(ok => { if (!ok) setStatus('Add a slide first: open Present, then Add a slide'); }).catch(() => setStatus('Couldn\u2019t make the PDF')); }}>Save slides as PDF</MainMenu.Item>
               <MainMenu.Item icon={<Ico d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M16 16l5 5" />} shortcut="Ctrl+F" onSelect={() => setFinding(true)}>Find on this board</MainMenu.Item>
+              {store.mode === 'cloud' && inHost && store.canEdit && <MainMenu.Item icon={<Ico d="M12 3l8 9-8 9-8-9z" />} onSelect={() => { save(); tellHost('boards:make-concept', { boardId }); }}>Make a concept</MainMenu.Item>}
               {store.mode === 'cloud' && <MainMenu.Item icon={<Ico d="M16 8a3 3 0 1 0 0-6a3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6a3 3 0 0 0 0 6z M16 22a3 3 0 1 0 0-6a3 3 0 0 0 0 6z M8.6 13.5l4.8 2.9 M13.4 6.6l-4.8 2.9" />} onSelect={() => setPanel('share')}>Share</MainMenu.Item>}
               <MainMenu.Separator />
               <MainMenu.DefaultItems.Help />

@@ -23,6 +23,7 @@ create table if not exists public.venia_concepts (
   images        jsonb not null default '[]'::jsonb,   -- [{path, from}] in the venia-brand bucket (Build 908)
   answers       jsonb not null default '{}'::jsonb,   -- the three questions, as answered
   board_id      text,                                 -- the board it was made from (Build 908)
+  board_title   text,
   board_seen_at timestamptz,
   sources       jsonb not null default '{}'::jsonb,   -- which board items each line came from (Build 908)
   uses          jsonb not null default '[]'::jsonb,   -- [{mod, id, t, lead}] what it is linked to (Build 909)
