@@ -180,7 +180,15 @@
     return '';
   }
   function makeTask(msg){
-    const ans = (($('.sk-msg-body', msg) || {}).innerText || '').trim();
+    // Build 920: the "Read" row under an answer is not part of the answer.
+    const bodyEl = $('.sk-msg-body', msg);
+    let ans = '';
+    if (bodyEl) {
+      const c = bodyEl.cloneNode(true);
+      $$('.vn-rd', c).forEach(x => x.remove());
+      c.style.cssText = 'position:absolute;left:-9999px;top:0;';
+      document.body.appendChild(c); ans = (c.innerText || '').trim(); c.remove();
+    }
     const q = questionBefore(msg);
     const first = (ans.split(/(?<=[.!?])\s|\n/)[0] || '').trim();
     const guess = (q || first || 'Follow up').replace(/\s+/g, ' ').slice(0, 120);
@@ -282,8 +290,212 @@
     if (H.classList.contains('vn-en-open') !== (open && on())) H.classList.toggle('vn-en-open', open && on());
   }
 
+  /* ── Build 920: what Enigma read, and one line for what it changed ───────
+     Two ideas taken from Macro (Keeter, Dec 13, 2026: "Yes, build those two").
+
+     1. WHAT IT READ. Under every answer, a row of the things Enigma says it
+        relied on: a style, a buyer, an order, a material, the page you are on.
+        Tap one to open it. × asks Enigma to answer again without it. + puts
+        "Also look at " in the box so you can point it at something it missed.
+        The row comes from one line the model writes at the end of its reply,
+        [[read: style: Lewis pant (SS27) | buyer: Maison Orel]], asked for in
+        the new design only. The line never shows as text: skFormat takes it
+        out and draws the row. A name that matches one record exactly opens
+        it; a name that matches none, or more than one (two seasons of a
+        style), is shown but not opened, so a chip never opens the wrong thing.
+        No line, no row: nothing is made up for a reply that didn't say.
+
+     2. ONE QUIET LINE FOR WHAT IT CHANGED. The green "✓ ACTION" card that
+        follows a change becomes one line: what changed, Undo while it can,
+        and Show all when there is more than one line. The receipt kept with
+        the chat (agentReceipt) is unchanged, and draws as the same line, with
+        no Undo, after a reload. Cards still waiting for a tap pass through. */
+  const READ_RULE = '\n\nWHAT YOU READ (new design): end every reply with ONE last line, on its own, in exactly this form: '
+    + '[[read: kind: name | kind: name]]. List up to 6 things from the data above that this answer actually relies on, most important first. '
+    + 'kind is one of: style, buyer, order, material, vendor, run, pull, post, page, file, photo, email, brand, web. '
+    + 'name is the record\'s name exactly as it is written in the data; give a style its season in brackets, as "style: Lewis pant (SS27)"; give an order or a run its id. '
+    + 'Use "page: <the screen>" when you relied on the screen they are on, "brand: voice" for the brand voice notes, "file: <name>" or "photo" for something they attached, "web: <site>" for a web search. '
+    + 'List only what you truly used. If you used nothing specific, write [[read: none]]. Never mention this line in your prose. '
+    + 'If the reply carries a venia:action block, put this line just BEFORE the block, so the block stays last.';
+  const READ_RE = /\n?[ \t]*\[\[read:([^\]\n]*)\]\][ \t]*/gi;
+  const READ_CUT = /\n?[ \t]*\[\[read:[^\]\n]*$/i;   // a reply cut off mid-line
+  function splitRead(t){
+    let s = String(t == null ? '' : t), items = null, m;
+    READ_RE.lastIndex = 0;
+    while ((m = READ_RE.exec(s))) items = m[1];
+    s = s.replace(READ_RE, '\n').replace(READ_CUT, '').replace(/\n{3,}/g, '\n\n').trim();
+    return { text: s, items };
+  }
+  const st = () => window.STATE || {};
+  const arr = (a) => Array.isArray(a) ? a.filter(Boolean) : [];
+  const norm = (v) => String(v == null ? '' : v).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const call = (n, ...a) => { if (has(n)) { try { window[n].apply(window, a); } catch(e){ console.warn('[VN] enigma open', n, e); } } };
+  const goTo = (screen, then) => { try { if (screen && has('cpGoto')) cpGoto(screen); } catch(e){} setTimeout(then, 180); };
+  const runsAll = () => { try { return has('rsRuns') ? arr(rsRuns()) : arr(st().pos); } catch(e){ return arr(st().pos); } };
+  // One exact match opens; none or two-plus stay a plain chip.
+  function only(list, keys, name){
+    const n = norm(name); if (!n) return null;
+    const hits = list.filter(r => keys(r).some(k => norm(k) === n));
+    return hits.length === 1 ? hits[0] : null;
+  }
+  const RK = {
+    style: { word: 'style', icon: 'style', find: (name) => {
+        const m = String(name).match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+        const nm = m ? m[1] : name, season = m ? norm(m[2]) : '';
+        let list = arr(st().styles).filter(s => !s.deleted && norm(s.name) === norm(nm));
+        if (season) list = list.filter(s => norm(s.season) === season);
+        return list.length === 1 ? list[0] : null;
+      }, open: (r) => goTo('plm', () => call('openDp', r.id)) },
+    buyer: { word: 'buyer', icon: 'buyer', find: (name) => only(arr(st().slBuyers), b => [b.name], name),
+      open: (r) => call('todayOpenRecord', 'buyer|' + r.id) },
+    order: { word: 'order', icon: 'doc', find: (name) => {
+        const n = String(name).replace(/^#/, '').trim();
+        const byId = arr(st().slOrders).filter(o => norm(o.id) === norm(n));
+        if (byId.length === 1) return byId[0];
+        return only(arr(st().slOrders).filter(o => o.status !== 'cancelled'), o => [o.account, (o.account || '') + ' order'], name);
+      }, open: (r) => goTo('sl', () => { call('agNavGo', 'sl', 'orders'); setTimeout(() => call('slOpenOrderDetail', r.id), 180); }) },
+    material: { word: 'material', icon: 'fabric', find: (name) => only(arr(st().materials), m => [m.name, [m.name, m.color].filter(Boolean).join(' ')], name),
+      open: (r) => goTo('', () => call('openMatModal', r.id)) },
+    run: { word: 'run', icon: 'run', find: (name) => { const n = String(name).replace(/^#/, ''); const h = runsAll().filter(p => norm(p.id) === norm(n)); return h.length === 1 ? h[0] : null; },
+      open: (r) => goTo('', () => call('rsOpen', r.id)) },
+    pull: { word: 'press pull', icon: 'press', find: (name) => only(arr(st().prPulls), p => [p.id, p.client, p.contact], name),
+      open: (r) => call('todayOpenRecord', 'pull|' + r.id) },
+    post: { word: 'post', icon: 'post', find: (name) => only(arr(st().mkCalendar), e => [e.title], name),
+      open: (r) => goTo('mk', () => call('mkOpenCalEntryModal', r.id)) },
+    vendor: { word: 'supplier', icon: 'vendor' },
+    page: { word: 'page', icon: 'page' }, file: { word: 'file', icon: 'doc' }, photo: { word: 'photo', icon: 'photo' },
+    email: { word: 'email', icon: 'mail' }, brand: { word: 'brand', icon: 'brand' }, web: { word: 'web page', icon: 'web' },
+    other: { word: 'source', icon: 'doc' }
+  };
+  const ICON = {
+    style: '<path d="M12 4.6a1.9 1.9 0 0 1 1.35 3.24L12 9.2v1.5"/><path d="M12 10.7 4 16.1a1.35 1.35 0 0 0 .75 2.47h14.5A1.35 1.35 0 0 0 20 16.1L12 10.7Z"/>',
+    buyer: '<path d="M4.4 9.2h13.2"/><path d="M14.2 5.8 17.6 9.2l-3.4 3.4"/><path d="M19.6 14.8H6.4"/><path d="M9.8 11.4 6.4 14.8l3.4 3.4"/>',
+    doc: '<path d="M6.5 3.8h7.5l3.5 3.5v12.9h-11Z"/><path d="M9 11h6"/><path d="M9 14.5h6"/>',
+    fabric: '<path d="M6.5 4h11"/><path d="M6.5 20h11"/><path d="M8 4v16"/><path d="M16 4v16"/><path d="M8 8.5l8 2.5"/><path d="M8 12.5l8 2.5"/>',
+    run: '<path d="M4 19.5V10l5 3V10l5 3V6.5h6v13Z"/>',
+    press: '<path d="M4.4 10v4h3l6 4V6l-6 4h-3Z"/><path d="M16.8 9.2a4 4 0 0 1 0 5.6"/>',
+    post: '<path d="M4.6 5.6h14.8v13.8H4.6Z"/><path d="M4.6 9.6h14.8"/>',
+    vendor: '<path d="M4 20V9l5 3V9l5 3V5h6v15Z"/>',
+    page: '<path d="M4.5 5.5h15v13h-15Z"/><path d="M4.5 9h15"/>',
+    photo: '<path d="M4.5 6h15v12h-15Z"/><circle cx="9.5" cy="10.5" r="1.5"/><path d="M19.5 15.5l-5-4.5-6 7"/>',
+    mail: '<path d="M4 6.5h16v11H4Z"/><path d="M4.5 7l7.5 6 7.5-6"/>',
+    brand: '<circle cx="12" cy="12" r="7.6"/><path d="M12 4.4a7.6 7.6 0 0 1 0 15.2Z" fill="currentColor" stroke="none"/>',
+    web: '<circle cx="12" cy="12" r="7.6"/><path d="M4.4 12h15.2"/><path d="M12 4.4c2.2 2.3 3.2 4.9 3.2 7.6s-1 5.3-3.2 7.6c-2.2-2.3-3.2-4.9-3.2-7.6s1-5.3 3.2-7.6Z"/>'
+  };
+  const ico = (k) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICON[k] || ICON.doc) + '</svg>';
+  function parseRead(items){
+    if (items == null) return null;
+    const out = [];
+    String(items).split('|').forEach(part => {
+      const p = part.trim(); if (!p || /^none$/i.test(p)) return;
+      const i = p.indexOf(':');
+      let kind = i > 0 ? norm(p.slice(0, i)) : '', name = (i > 0 ? p.slice(i + 1) : p).trim();
+      if (kind === 'supplier' || kind === 'factory' || kind === 'mill') kind = 'vendor';
+      if (kind === 'fabric') kind = 'material';
+      if (kind === 'screen') kind = 'page';
+      if (!RK[kind]) { name = p; kind = 'other'; }
+      if (!name && kind !== 'photo') return;
+      if (out.some(o => o.kind === kind && norm(o.name) === norm(name))) return;
+      out.push({ kind, name: name.slice(0, 80) });
+    });
+    return out.slice(0, 6);
+  }
+  function readRow(items){
+    if (!items || !items.length) return '';
+    const chips = items.map(it => {
+      const K = RK[it.kind]; let rec = null;
+      try { rec = K.find ? K.find(it.name) : null; } catch(e){}
+      const label = it.kind === 'brand' && /^voice$/i.test(it.name) ? 'VENIA voice'
+        : it.kind === 'page' ? (it.name ? 'This page: ' + it.name.replace(/^this page:?\s*/i, '') : 'This page')
+        : (it.name || K.word);
+      return '<span class="vn-rd-s' + (rec ? ' is-open' : '') + '" data-k="' + esc(it.kind) + '" data-n="' + esc(it.name) + '"' + (rec ? ' data-id="' + esc(rec.id) + '"' : '') + '>'
+        + '<button type="button" class="vn-rd-o"' + (rec ? ' title="Open"' : ' tabindex="-1"') + '>' + ico(K.icon) + '<span>' + esc(label) + '</span></button>'
+        + '<button type="button" class="vn-rd-x" aria-label="Answer again without ' + esc(label) + '" title="Answer again without this">×</button></span>';
+    }).join('');
+    return '<div class="vn-rd"><div class="vn-rd-h">Read ' + items.length + ' thing' + (items.length === 1 ? '' : 's') + '</div>'
+      + '<div class="vn-rd-c">' + chips + '<button type="button" class="vn-rd-add" title="Point Enigma at something else">+ Add</button></div></div>';
+  }
+  function lastAgentMsg(){ const all = $$('#sk-body > .sk-msg.agent'); return all[all.length - 1] || null; }
+  function fillBox(text, send){
+    if (send) { try { skSend(text); } catch(e){} return; }
+    const f = document.getElementById('sk-field'); if (!f) return;
+    f.value = text; f.focus();
+    try { f.setSelectionRange(f.value.length, f.value.length); } catch(e){}
+    try { skAutoGrow(f); } catch(e){}
+  }
+  document.addEventListener('click', ev => {
+    const row = ev.target.closest && ev.target.closest('.vn-rd'); if (!row) return;
+    const chip = ev.target.closest('.vn-rd-s');
+    if (ev.target.closest('.vn-rd-add')) { fillBox('Also look at ', false); return; }
+    if (!chip) return;
+    const K = RK[chip.dataset.k]; if (!K) return;
+    const label = (chip.querySelector('.vn-rd-o span') || {}).textContent || chip.dataset.n || K.word;
+    if (ev.target.closest('.vn-rd-x')) {
+      // Latest answer: ask again at once. An older one: put the ask in the box.
+      const msg = chip.closest('.sk-msg');
+      const ask = 'Answer that again without using ' + (K.word === 'page' ? 'the page I\'m on' : (K.word + ' "' + (chip.dataset.n || label) + '"')) + '.';
+      fillBox(ask, !!msg && msg === lastAgentMsg());
+      return;
+    }
+    if (!chip.dataset.id || !K.find || !K.open) return;
+    let rec = null; try { rec = K.find(chip.dataset.n); } catch(e){}
+    if (!rec) { toast('That ' + K.word + ' isn’t there any more'); return; }
+    if (phone()) { try { skToggle(false); } catch(e){} }
+    K.open(rec);
+  });
+
+  // The receipt line.
+  const OK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.4 4.4L19 7.4"/></svg>';
+  const rtext = (h) => { try { return agentReceiptText(h); } catch(e){ return String(h || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(); } };
+  function receiptLine(head, body, undoCall){
+    const title = rtext(head).replace(/^[✓→]\s*/, '').replace(/[.:]\s*$/, '');
+    const rows = rtext(body).split('\n').map(x => x.trim()).filter(Boolean);
+    const first = rows[0] || '';
+    const rest = rows.slice(1);
+    return '<div class="ag-msg from-agent vn-rc"><div class="ag-msg-bubble vn-rc-b" role="status">'
+      + '<div class="vn-rc-l"><span class="vn-rc-ok">' + OK_SVG + '</span>'
+      + '<span class="vn-rc-t"><b>' + esc(title) + (first ? '.' : '') + '</b>' + (first ? ' ' + esc(first) : '') + '</span>'
+      + (undoCall ? '<button type="button" class="vn-rc-u" onclick="' + String(undoCall).replace(/"/g, '&quot;') + '">Undo</button>' : '')
+      + '</div>'
+      + (rest.length ? '<button type="button" class="vn-rc-m" onclick="this.parentNode.classList.toggle(\'is-all\');this.textContent=this.parentNode.classList.contains(\'is-all\')?\'Show less\':\'Show all ' + (rows.length) + '\'">Show all ' + rows.length + '</button>'
+        + '<div class="vn-rc-all">' + rest.map(r => '<div>' + esc(r) + '</div>').join('') + '</div>' : '')
+      + '</div></div>';
+  }
+  function installTrust(){
+    hook('skSectionInfo', o => function(){
+      const r = o.apply(this, arguments);
+      if (!on() || !r || typeof r !== 'object') return r;
+      return Object.assign({}, r, { guide: String(r.guide || '') + READ_RULE });
+    });
+    // The line comes out everywhere (an old reply seen in the classic design
+    // too); the row is drawn in the new design only.
+    hook('skFormat', o => function(t){
+      const p = splitRead(t);
+      const html = o.call(this, p.text);
+      if (!on() || p.items == null) return html;
+      return html + readRow(parseRead(p.items));
+    });
+    hook('skBarText', o => function(){
+      const r = o.apply(this, arguments);
+      return typeof r === 'string' ? r.replace(/\s*\[\[[^\]]*(\]\]|…|$)/g, '').trim() : r;
+    });
+    hook('agentActionCard', o => function(chatBody, headline, lines, undoCall, btnLabel){
+      if (!on() || btnLabel || !chatBody) return o.apply(this, arguments);
+      try { agentReceipt(headline, lines); } catch(e){}
+      const hold = document.createElement('div');
+      hold.innerHTML = receiptLine(headline, lines, undoCall);
+      if (hold.firstChild) chatBody.appendChild(hold.firstChild);
+      chatBody.scrollTop = chatBody.scrollHeight;
+    });
+    hook('agentReceiptHTML', o => function(rec){
+      if (!on() || !rec || !rec.title) return o.apply(this, arguments);
+      return receiptLine(rec.title, String(rec.body || '').split('\n').map(esc).join('<br>'), '');
+    });
+  }
+
   function boot(){
     installHooks();
+    installTrust();
     const dock = document.getElementById('sk-dock');
     if (!dock) { setTimeout(boot, 800); return; }
     composer();
