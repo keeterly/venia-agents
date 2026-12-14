@@ -24,6 +24,14 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 //   {action:'feed', limit, max} -> published media, newest first: `limit` per
 //                          page (24), paged up to `max` (90, at most 150)
 //   {action:'disconnect'}  -> forget the account and the token
+//   {action:'insights', force} -> Build 922: what is working on the account
+//                          (reach, saves, when followers are online, who they
+//                          are), cached for an hour and kept one row a day in
+//                          venia_instagram_insights so history outlives
+//                          Instagram's 90 days. READ ONLY like everything here.
+//   {action:'authurl', insights:true} -> Build 922: the same authorization,
+//                          also asking for instagram_business_manage_insights
+//                          (read-only statistics; still no publishing).
 //
 // And one action with no founder behind it (Build 701):
 //   {action:'keepalive', secret} -> renews the token, from the daily
@@ -52,6 +60,12 @@ const FOUNDERS = ["keeter@veniacollection.com", "christine@veniacollection.com"]
 // the deliberate act that would make publishing possible; nothing else in this
 // file assumes it.
 const SCOPES = "instagram_business_basic";
+// Build 922: Insights. Reading statistics is its own read-only permission at
+// Meta. It is asked for only when the founder taps "Reconnect with insights"
+// on the Insights page (authurl with insights:true), so the everyday Connect
+// and Reconnect keep working even if the Meta app has not switched it on yet.
+// Neither scope can publish, comment, reply or delete.
+const SCOPES_INSIGHTS = "instagram_business_basic,instagram_business_manage_insights";
 
 // Meta issues 60 days and allows a refresh while the token is still valid. A
 // token refreshed with a week to spare survives a fortnight of nobody opening
@@ -151,7 +165,19 @@ async function keepalive(db: ReturnType<typeof admin>, secret: string) {
   const { data: row } = await db.from("venia_instagram").select("*").eq("id", "venia").maybeSingle();
   if (!row) return json({ ok: true, connected: false });
   const before = String(row.expires_at || "");
-  try { await liveToken(db, row, KEEPALIVE_WHEN_DAYS_LEFT); }
+  try {
+    const token = await liveToken(db, row, KEEPALIVE_WHEN_DAYS_LEFT);
+    // Build 922: one insights row a day, taken by the daily keepalive so the
+    // history grows even when nobody opens Social. Only for a connection that
+    // was granted the insights permission; in the background, so the
+    // keepalive answers at once; and it never touches last_error.
+    if (/manage_insights/.test(String(row.scopes || ""))) {
+      const job = snapshot(db, row, token).catch(() => null);
+      // deno-lint-ignore no-explicit-any
+      const rt = (globalThis as any).EdgeRuntime;
+      if (rt && typeof rt.waitUntil === "function") rt.waitUntil(job); else await job;
+    }
+  }
   catch (e) {
     await db.from("venia_instagram").update({
       last_error: String((e as Error).message), updated_at: new Date().toISOString(),
@@ -163,6 +189,161 @@ async function keepalive(db: ReturnType<typeof admin>, secret: string) {
     ok: true, connected: true, expired: pub.expired, daysLeft: pub.daysLeft,
     renewed: String(after?.expires_at || "") !== before, lastError: pub.lastError || "",
   });
+}
+
+// ── INSIGHTS (Build 922) ──────────────────────────────────────────────────
+// Everything below reads; nothing writes to Instagram. Each call is allowed to
+// fail on its own (a metric Meta has retired, a post too old, an account under
+// 100 followers), so one missing number never blanks the page. A token without
+// the insights permission is said plainly (hasInsights:false, why) and the
+// page still gets what the basic permission reads: followers and each post's
+// likes and comments.
+const CACHE_MS = 60 * 60 * 1000;
+const INSIGHTS_TZ = Deno.env.get("INSIGHTS_TZ") || "America/Los_Angeles";
+const POSTS_READ = 30;
+function localDay(d = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: INSIGHTS_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+type Got = { ok: boolean; j: any; perm: boolean; msg: string };
+// deno-lint-ignore no-explicit-any
+async function graph(path: string, params: Record<string, string>, token: string): Promise<Got> {
+  const u = new URL(IG_GRAPH + path);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  u.searchParams.set("access_token", token);
+  try {
+    const r = await fetch(u.toString());
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && !j.error) return { ok: true, j, perm: false, msg: "" };
+    const e = j?.error || {};
+    const msg = String(e.message || "Instagram refused the request");
+    // Code 10 / 200 / 190-with-permission: the token was never granted it.
+    const perm = e.code === 10 || e.code === 200 || /permission|not authorized|scope/i.test(msg);
+    return { ok: false, j, perm, msg };
+  } catch (e) { return { ok: false, j: null, perm: false, msg: String((e as Error).message) }; }
+}
+async function pool<T, R>(items: T[], n: number, f: (t: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; out[k] = await f(items[k]); }
+  }));
+  return out;
+}
+const num = (v: unknown) => (typeof v === "number" && isFinite(v) ? v : null);
+// One metric's single number from a total_value or values answer.
+// deno-lint-ignore no-explicit-any
+function one(j: any): number | null {
+  const d = (j?.data || [])[0]; if (!d) return null;
+  if (d.total_value && typeof d.total_value.value === "number") return d.total_value.value;
+  const vs = d.values || []; if (!vs.length) return null;
+  return vs.reduce((a: number, v: any) => a + (typeof v.value === "number" ? v.value : 0), 0);
+}
+// deno-lint-ignore no-explicit-any
+function series(j: any): { day: string; v: number }[] {
+  const d = (j?.data || [])[0]; if (!d) return [];
+  return (d.values || []).filter((v: any) => typeof v.value === "number")
+    .map((v: any) => ({ day: localDay(new Date(new Date(String(v.end_time)).getTime() - 3600_000)), v: v.value }));
+}
+async function collect(row: Record<string, unknown>, token: string) {
+  const now = Math.floor(Date.now() / 1000), d28 = now - 28 * 86400, d29 = now - 29 * 86400;
+  const notes: string[] = [];
+  const me = await graph("/me", { fields: "user_id,username,followers_count,follows_count,media_count,account_type" }, token);
+  const account = {
+    username: String(me.j?.username || row.username || ""),
+    followers: num(me.j?.followers_count), following: num(me.j?.follows_count), posts: num(me.j?.media_count),
+  };
+  // The probe: reach by day. Its answer decides whether this token can read
+  // statistics at all.
+  const probe = await graph("/me/insights", { metric: "reach", period: "day", since: String(d28), until: String(now) }, token);
+  const hasInsights = probe.ok;
+  const why = probe.ok ? "" : (probe.perm ? "permission" : probe.msg);
+
+  // The account's own media, newest first (one page of 50 is enough to judge).
+  const mm = await graph("/me/media", { fields: "id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count", limit: "50" }, token);
+  // deno-lint-ignore no-explicit-any
+  const media: any[] = mm.ok ? (mm.j.data || []) : [];
+  if (!mm.ok) notes.push("posts: " + mm.msg);
+
+  const out: Record<string, unknown> = {
+    fetchedAt: new Date().toISOString(), day: localDay(), tz: INSIGHTS_TZ,
+    hasInsights, why, account, notes,
+  };
+  const kindOf = (m: any) => m.media_type === "CAROUSEL_ALBUM" ? "carousel"
+    : m.media_type === "VIDEO" ? (m.media_product_type === "FEED" ? "video" : "reel") : "photo";
+
+  if (hasInsights) {
+    out.reachByDay = series(probe.j);
+    const tot: Record<string, number | null> = {};
+    const names = ["reach", "views", "accounts_engaged", "total_interactions", "saves", "shares", "profile_links_taps"];
+    await pool(names, 4, async (m) => {
+      const g = await graph("/me/insights", { metric: m, period: "day", metric_type: "total_value", since: String(d28), until: String(now) }, token);
+      tot[m] = g.ok ? one(g.j) : null;
+      if (!g.ok) notes.push(m + ": " + g.msg);
+    });
+    out.totals = tot;
+    const fc = await graph("/me/insights", { metric: "follower_count", period: "day", since: String(d29), until: String(now - 86400) }, token);
+    out.newFollowersByDay = fc.ok ? series(fc.j) : [];
+    // When followers are online: hours 0-23 per day for the last four weeks.
+    const on = await graph("/me/insights", { metric: "online_followers", period: "lifetime", since: String(d28), until: String(now) }, token);
+    // deno-lint-ignore no-explicit-any
+    out.online = on.ok ? ((on.j.data || [])[0]?.values || []).map((v: any) => ({
+      end: String(v.end_time || ""), hours: v.value && typeof v.value === "object" ? v.value : {},
+    })).filter((v: any) => Object.keys(v.hours).length) : [];
+    if (!on.ok) notes.push("online: " + on.msg);
+    // Who follows: age, gender, city, country.
+    const demo: Record<string, { k: string; v: number }[]> = {};
+    await pool(["age", "gender", "city", "country"], 4, async (br) => {
+      let g = await graph("/me/insights", { metric: "follower_demographics", period: "lifetime", metric_type: "total_value", breakdown: br }, token);
+      if (!g.ok) g = await graph("/me/insights", { metric: "follower_demographics", period: "lifetime", metric_type: "total_value", breakdown: br, timeframe: "this_month" }, token);
+      // deno-lint-ignore no-explicit-any
+      const res: any[] = g.ok ? (((g.j.data || [])[0]?.total_value?.breakdowns || [])[0]?.results || []) : [];
+      demo[br] = res.map((r) => ({ k: String((r.dimension_values || [])[0] || ""), v: Number(r.value) || 0 }))
+        .filter((r) => r.k).sort((a, b) => b.v - a.v).slice(0, 12);
+      if (!g.ok) notes.push("audience " + br + ": " + g.msg);
+    });
+    out.audience = demo;
+  }
+
+  // Each recent post, with its own numbers where the token can read them.
+  const recent = media.slice(0, POSTS_READ);
+  out.media = await pool(recent, 6, async (m) => {
+    const kind = kindOf(m);
+    const base: Record<string, unknown> = {
+      id: String(m.id), kind, at: String(m.timestamp || ""), permalink: String(m.permalink || ""),
+      mediaUrl: String(m.thumbnail_url || m.media_url || ""), caption: String(m.caption || "").slice(0, 400),
+      likes: num(m.like_count), comments: num(m.comments_count),
+    };
+    if (!hasInsights) return base;
+    const sets = kind === "reel"
+      ? ["reach,views,saved,shares,total_interactions,ig_reels_avg_watch_time,reels_skip_rate", "reach,views,saved,shares,total_interactions", "reach,saved,shares"]
+      : kind === "carousel"
+        ? ["reach,views,saved,shares,total_interactions", "reach,saved,shares"]
+        : ["reach,views,saved,shares,total_interactions,follows,profile_visits", "reach,views,saved,shares,total_interactions", "reach,saved,shares"];
+    for (const metric of sets) {
+      const g = await graph("/" + m.id + "/insights", { metric }, token);
+      if (!g.ok) continue;
+      // deno-lint-ignore no-explicit-any
+      for (const d of (g.j.data || []) as any[]) base[d.name] = one({ data: [d] });
+      break;
+    }
+    return base;
+  });
+  return out;
+}
+async function snapshot(db: ReturnType<typeof admin>, row: Record<string, unknown>, token: string) {
+  const data = await collect(row, token);
+  await db.from("venia_instagram_insights").upsert({
+    day: data.day, ig_user_id: String(row.ig_user_id || ""), fetched_at: data.fetchedAt, data,
+  });
+  return data;
+}
+// A year of daily rows, reduced to what a trend line needs.
+async function insightsHistory(db: ReturnType<typeof admin>) {
+  const { data } = await db.from("venia_instagram_insights")
+    .select("day, followers:data->account->followers, reach:data->totals->reach, insights:data->hasInsights")
+    .order("day", { ascending: true }).limit(400);
+  return (data || []).map((r: Record<string, unknown>) => ({
+    day: r.day, followers: num(r.followers), reach28: num(r.reach),
+  }));
 }
 
 Deno.serve(async (req: Request) => {
@@ -242,9 +423,10 @@ Deno.serve(async (req: Request) => {
       u.searchParams.set("client_id", appId);
       u.searchParams.set("redirect_uri", redirect);
       u.searchParams.set("response_type", "code");
-      u.searchParams.set("scope", SCOPES);
+      const scopes = b.insights === true ? SCOPES_INSIGHTS : SCOPES;
+      u.searchParams.set("scope", scopes);
       u.searchParams.set("state", state);
-      return json({ url: u.toString(), scopes: SCOPES });
+      return json({ url: u.toString(), scopes });
     }
 
     if (action === "feed") {
@@ -336,6 +518,24 @@ Deno.serve(async (req: Request) => {
         mediaUrlsExpire: true,
         username: row.username || "",
       });
+    }
+
+    if (action === "insights") {
+      if (!row) return json({ connected: false });
+      if (publicRow(row).expired) return json({ connected: true, expired: true });
+      const day = localDay();
+      const { data: today } = await db.from("venia_instagram_insights")
+        .select("data, fetched_at").eq("day", day).maybeSingle();
+      const fresh = today && (Date.now() - new Date(String(today.fetched_at)).getTime()) < CACHE_MS;
+      let out: Record<string, unknown>;
+      if (fresh && !b.force) out = Object.assign({}, today!.data as Record<string, unknown>, { cached: true });
+      else {
+        let token: string;
+        try { token = await liveToken(db, row); }
+        catch (e) { return json({ connected: true, expired: true, error: String((e as Error).message) }); }
+        out = await snapshot(db, row, token);
+      }
+      return json(Object.assign(out, { connected: true, history: await insightsHistory(db) }));
     }
 
     return json({ error: "unknown action" }, 400);
