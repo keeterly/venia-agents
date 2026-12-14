@@ -233,7 +233,7 @@
   }
 
   /* ── data ────────────────────────────────────────────────────────────── */
-  let D = null, A = null, loading = false, err = '', errKind = '', ins = false;
+  let D = null, A = null, loading = false, err = '', errKind = '', ins = false, fresh = false;
   try { const c = JSON.parse(localStorage.getItem(KEY) || 'null'); if (c && c.fetchedAt) { D = c; A = analyze(D); } } catch(e){}
   function keep(d){
     D = d; A = analyze(D);
@@ -267,7 +267,7 @@
     try { toast('Opening Instagram…'); j = await call({ action: 'authurl', insights: true }); }
     catch(e){ toast(String(e.message || e)); return; }
     if (!j || !j.url) { toast('Instagram did not give a link to open'); return; }
-    try { sessionStorage.setItem('venia_ig_return', '1'); } catch(e){}
+    try { sessionStorage.setItem('venia_ig_return', '1'); sessionStorage.setItem('vn_ins_return', '1'); } catch(e){}
     if (has('socNavigate')) socNavigate(j.url); else location.href = j.url;
   }
 
@@ -374,7 +374,14 @@
     const k = b.dataset.ins;
     if (k === 'refresh') load(true);
     else if (k === 'reconnect') reconnect();
-    else if (k === 'enigma') { try { VN.askEnigma('Plan next week’s Instagram posts around my best times and what works, from Social › Insights.'); } catch(e){} }
+    else if (k === 'enigma') {
+      // Build 924: send it, so one tap gets an answer. Enigma reads these
+      // numbers with every message (context below); any change it proposes
+      // still waits on a Do it card.
+      const q = 'Plan next week’s Instagram posts around my best times and what works, from Social › Insights.';
+      try { if (typeof window.skSend === 'function') { window.skSend(q); return; } } catch(e){}
+      if (!VN.askEnigma(q)) toast('Enigma isn’t available on this screen');
+    }
   }
 
   /* ── fitting into Social ─────────────────────────────────────────────── */
@@ -401,7 +408,11 @@
       const seg = $(':scope > .vn-seg', p.parentNode);
       if (seg && p.previousElementSibling !== seg) seg.insertAdjacentElement('afterend', p);
       const h = html(); if (h !== lastHtml) { p.innerHTML = h; lastHtml = h; }
-      if (!loading && !errKind && (!D || Date.now() - Date.parse(D.fetchedAt) > STALE)) load(false);
+      // Build 924: every time Insights opens, ask the server (it keeps its
+      // own one-hour copy, so this is cheap). The copy on this device only
+      // paints the page at once; it never decides whether to ask, so a
+      // reconnect or another device's newer read shows straight away.
+      if (!loading && (fresh || !D || Date.now() - Date.parse(D.fetchedAt) > STALE)) { fresh = false; errKind = ''; load(false); }
     }
     calendarHint(sc);
   }
@@ -415,7 +426,7 @@
     const content = $$('.ag-work > .ag-content', sc).find(c => c.offsetParent !== null);
     if (!content) return;
     const t = 'Best times to post: ' + slots.slice(0, 2).map(s => DSHORT[s.wd] + ' ' + hourWord(s.peakH)).join(' · ');
-    if (!el) { el = document.createElement('button'); el.type = 'button'; el.className = 'vn-ins-hint'; el.addEventListener('click', () => { ins = true; paintNow(); }); }
+    if (!el) { el = document.createElement('button'); el.type = 'button'; el.className = 'vn-ins-hint'; el.addEventListener('click', () => { ins = true; fresh = true; paintNow(); }); }
     if (el.parentNode !== content || content.firstElementChild !== el) content.insertBefore(el, content.firstChild);
     const w = t + '  ›  Insights';
     if (el.textContent !== w) el.textContent = w;
@@ -430,7 +441,7 @@
       v.is = () => !ins && (typeof is === 'function' ? !!is() : false);
     });
     m.views.push({ label: 'Insights', go: () => {
-      ins = true;
+      ins = true; fresh = true;
       if (!sectionSocial()) VN.clickNav('mk', "'social'");
       setTimeout(paintNow, 140); VN.schedule();
     }, is: () => ins });
@@ -483,5 +494,14 @@
   const hk = setInterval(() => { hookEnigma(); if (++tries > 60) clearInterval(hk); }, 1000);
   hookEnigma();
 
-  VN.insights = { analyze, data: () => D, open: () => { ins = true; paintNow(); }, load, context };
+  // Build 931: back from Instagram after "Reconnect with insights": land on
+  // Insights again (Social's own landing opens the grid first) and read fresh.
+  try {
+    if (sessionStorage.getItem('vn_ins_return') === '1') {
+      sessionStorage.removeItem('vn_ins_return');
+      setTimeout(() => { ins = true; fresh = true; paintNow(); }, 1400);
+    }
+  } catch(e){}
+
+  VN.insights = { analyze, data: () => D, open: () => { ins = true; fresh = true; paintNow(); }, load, context };
 })();
