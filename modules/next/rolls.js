@@ -145,7 +145,7 @@
       +   '<label>Unit<select class="vn-rc-in" data-f="unit"><option value="yd"' + (tag.unit !== 'm' ? ' selected' : '') + '>yd</option><option value="m"' + (tag.unit === 'm' ? ' selected' : '') + '>m</option></select></label></div>'
       + '</div></div>'
       + '<p class="vn-rc-sub vn-rl-read">' + esc([tag.quality, tag.content, tag.width, tag.netKg ? 'net ' + num(tag.netKg) + ' kg' : (tag.grossKg ? num(tag.grossKg) + ' kg' : ''), tag.origin ? 'made in ' + tag.origin : '', tag.supplier].filter(Boolean).join(' · ') || 'Nothing else printed') + '</p>'
-      + (dup ? '<p class="vn-rc-note vn-rl-dup">Roll ' + esc(tag.rollNo) + ' is already logged on ' + esc(dup.m.name || 'a fabric') + (dup.r.at ? ' on ' + esc((() => { try { return veniaDate(dup.r.at); } catch(e){ return dup.r.at; } })()) : '') + '. Saving logs it a second time.</p>' : '')
+      + (dup ? '<p class="vn-rc-note vn-rl-dup">Roll ' + esc(tag.rollNo) + ' is already logged on ' + esc(dup.m.name || 'a fabric') + (dup.r.at ? ' on ' + esc((() => { try { return veniaDate(dup.r.at); } catch(e){ return dup.r.at; } })()) : '') + '. If this is another roll, check the number on its tag.</p>' : '')
       + '<div class="vn-rc-h">Fabric</div>'
       + '<label class="vn-rl-f">' + matSel + '</label>'
       + '<p class="vn-rc-sub vn-rl-why"></p>'
@@ -223,6 +223,18 @@
         const len = +String(g('length').value).replace(/[^0-9.]/g, '') || 0;
         if (!(len > 0)) { toast('Add the length on the roll', 'warning'); g('length').focus(); return; }
         if (!has('fabLogRoll')) { toast('Update VENIA OS to log rolls', 'error'); return; }
+        // Build 927: the same roll number again asks first (Dec 14 one tag was
+        // logged three times). Each roll has its own number on its tag.
+        const d2 = dupOf(g('rollNo').value);
+        if (d2 && typeof window.veniaChoose === 'function') {
+          const where = (d2.m.name || 'a fabric') + (d2.r.lotNo ? ', lot ' + d2.r.lotNo : '') + (d2.r.at ? ', ' + (() => { try { return veniaDate(d2.r.at); } catch(e){ return d2.r.at; } })() : '');
+          const ask = window.veniaChoose({ title: 'Roll ' + String(g('rollNo').value).trim() + ' is already logged',
+            body: 'It is on ' + where + '. Each roll usually has its own number on its tag, so this may be the same roll twice.',
+            choices: [{ label: 'Change the number', value: 'fix', style: 'primary' }, { label: 'Log it as another roll', value: 'go' }], cancel: 'Cancel' });
+          { const ov = document.getElementById('venia-choose'); if (ov) ov.style.zIndex = '99990'; }   // above this sheet
+          const pick = await ask;
+          if (pick !== 'go') { if (pick === 'fix') { const f = g('rollNo'); f.focus(); f.select && f.select(); } return; }
+        }
         const u = g('unit').value;
         let mat = id, m = null;
         if (id === '__new') {
