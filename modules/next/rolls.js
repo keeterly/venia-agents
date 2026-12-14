@@ -140,7 +140,7 @@
       + '<div class="vn-rc-top"><button type="button" class="vn-rc-photo" data-rl="photo" aria-label="Open the tag photo"><img src="' + esc(job.preview) + '" alt=""></button>'
       + '<div class="vn-rc-fields">'
       +   '<div class="vn-rc-2"><label>Roll number<input class="vn-rc-in" data-f="rollNo" value="' + esc(tag.rollNo) + '" placeholder="As on the tag"></label>'
-      +   '<label>Lot<input class="vn-rc-in" data-f="lot" value="' + esc(tag.lot) + '" placeholder="If printed"></label></div>'
+      +   '<label>Mill lot<input class="vn-rc-in" data-f="lot" value="' + esc(tag.lot) + '" placeholder="If printed"></label></div>'
       +   '<div class="vn-rc-2"><label>Length<input class="vn-rc-in" inputmode="decimal" data-f="length" value="' + (tag.length == null ? '' : esc(tag.length)) + '" placeholder="0"></label>'
       +   '<label>Unit<select class="vn-rc-in" data-f="unit"><option value="yd"' + (tag.unit !== 'm' ? ' selected' : '') + '>yd</option><option value="m"' + (tag.unit === 'm' ? ' selected' : '') + '>m</option></select></label></div>'
       + '</div></div>'
@@ -152,7 +152,7 @@
       + '<div class="vn-rl-new" hidden><div class="vn-rc-2"><label>Name<input class="vn-rc-in" data-f="newName" value="' + esc(tag.quality || '') + '" placeholder="Fabric name"></label>'
       +   '<label>Supplier<input class="vn-rc-in" data-f="newSup" value="' + esc(tag.supplier || '') + '" placeholder="Mill or supplier"></label></div>'
       +   '<p class="vn-rc-sub">Its price, lead time and the rest can be added in Sourcing afterwards.</p></div>'
-      + '<div class="vn-rl-ord"><div class="vn-rc-h">Order</div><select class="vn-rc-in" data-f="po"></select></div>'
+      + '<div class="vn-rl-ord"><div class="vn-rc-h">Lot</div><select class="vn-rc-in" data-f="po"></select></div>'
       + '<div class="vn-rl-col" hidden><div class="vn-rc-h">Colour</div><select class="vn-rc-in" data-f="colour"></select></div>'
       + '<label class="vn-rc-chk vn-rl-rem" hidden><input type="checkbox" data-f="remember" checked> <span></span></label>'
       + '<p class="vn-rc-sub vn-rl-sum"></p>'
@@ -167,12 +167,23 @@
       $('.vn-rl-why', el).textContent = isNew ? 'A new fabric is added to Sourcing with this roll.'
         : !id ? (sug.length ? '' : 'This tag doesn’t match a fabric in Sourcing. Pick the fabric it is, or start a new one from the tag.')
         : s ? 'Suggested because ' + s.why.slice(0, 2).join(', and ') + '.' : '';
-      // orders for that fabric
+      // Build 925: the lot the roll goes into. Each order is a lot; a lot
+      // already on the fabric can take it; or it starts a lot of its own.
       const ords = m ? openOrders(m.id) : [];
-      const want = ords.find(p => p.id === ctx.poId) || ords[0] || null;
-      g('po').innerHTML = ords.map(p => '<option value="' + esc(p.id) + '"' + (want && p.id === want.id ? ' selected' : '') + '>'
-        + esc([(p.vendor || 'Order') + ', ' + num(p.qty) + ' ' + (p.unit || unitOf(m)), p.rolls ? (p.rollsIn || 0) + ' of ' + p.rolls + ' rolls in' : (p.cut ? 'cut to length' : ''), p.status === 'draft' ? 'not placed yet' : ''].filter(Boolean).join(' · ')) + '</option>').join('')
-        + '<option value=""' + (want ? '' : ' selected') + '>Not on an order</option>';
+      const lots = m ? (m.lots || []).map((l, i) => ({ l, i })).filter(x => x.l && !(x.l.poId && ords.some(p => p.id === x.l.poId))) : [];
+      const today = new Date().toISOString().slice(0, 10);
+      let want = '';
+      if (m && ctx.matId === m.id && ctx.lotIdx != null && (m.lots || [])[ctx.lotIdx]) {
+        const L = m.lots[ctx.lotIdx]; want = L.poId && ords.some(p => p.id === L.poId) ? 'po:' + L.poId : 'lot:' + ctx.lotIdx;
+      } else if (ords.some(p => p.id === ctx.poId)) want = 'po:' + ctx.poId;
+      else if (ords.find(p => p.status !== 'draft')) want = 'po:' + ords.find(p => p.status !== 'draft').id;
+      else { const t = lots.filter(x => x.l.dateReceived === today).pop(); want = t ? 'lot:' + t.i : 'new'; }
+      const lotName = (l, i) => has('fabLotLabel') ? fabLotLabel(m, l, i) : (l.lotNo || 'Lot ' + (i + 1));
+      g('po').innerHTML = ords.map(p => { const L = has('fabLotLabel') ? (m.lots || []).find(x => x && x.poId === p.id) : null;
+          return '<option value="po:' + esc(p.id) + '"' + (want === 'po:' + p.id ? ' selected' : '') + '>'
+          + esc([(L && L.lotNo ? L.lotNo + ': ' : '') + 'Order from ' + (p.vendor || 'the mill') + ', ' + num(p.qty) + ' ' + (p.unit || unitOf(m)), p.rolls ? (p.rollsIn || 0) + ' of ' + p.rolls + ' rolls in' : (p.cut ? 'cut to length' : ''), p.status === 'draft' ? 'not placed yet' : ''].filter(Boolean).join(' · ')) + '</option>'; }).join('')
+        + lots.map(x => '<option value="lot:' + x.i + '"' + (want === 'lot:' + x.i ? ' selected' : '') + '>' + esc(lotName(x.l, x.i) + (x.l.dateReceived ? ' · ' + (has('fabDay') ? fabDay(x.l.dateReceived) : x.l.dateReceived) : '')) + '</option>').join('')
+        + '<option value="new"' + (want === 'new' ? ' selected' : '') + '>A new lot</option>';
       $('.vn-rl-ord', el).hidden = isNew || !m;
       // colour, when the fabric comes in colours
       const cols = m ? String(m.colors || '').split(',').map(x => x.trim()).filter(Boolean) : [];
@@ -190,12 +201,13 @@
       const id = g('mat').value, m = id && id !== '__new' ? matById(id) : null;
       const len = +String(g('length').value).replace(/[^0-9.]/g, '') || 0;
       const u = g('unit').value;
-      const po = (S().pos || []).find(p => p.id === g('po').value);
+      const pv = String(g('po').value || ''), po = pv.slice(0, 3) === 'po:' ? (S().pos || []).find(p => p.id === pv.slice(3)) : null;
       const mu = m ? unitOf(m) : u;
       const qty = m ? inUnit(len, u, m) : len;
       const bits = [];
       if (len > 0) bits.push('Adds ' + num(qty) + ' ' + mu + (u !== mu ? ' (' + num(len) + ' ' + u + ')' : '') + ' to stock');
       if (po && po.rolls) bits.push('roll ' + ((parseInt(po.rollsIn, 10) || 0) + 1) + ' of ' + po.rolls + ' on this order');
+      if (m && pv) bits.push(pv === 'new' ? 'it starts a new lot' : po ? 'it goes into this order’s lot' : 'it goes into this lot');
       $('.vn-rl-sum', el).textContent = bits.join(', ') + (bits.length ? '.' : '');
     }
     el.addEventListener('change', ev => { if (ev.target === g('mat')) paint(); else sum(); });
@@ -226,7 +238,9 @@
         const res = window.fabLogRoll(mat, {
           qty, rollNo: g('rollNo').value, lot: g('lot').value, photoUrl, quality: tag.quality, origin: tag.origin, content: tag.content, width: tag.width,
           grossKg: tag.grossKg, netKg: tag.netKg, colour: g('colour').value || '', by: who(), lenRaw: u !== unitOf(m) ? len : 0, unitRaw: u
-        }, m ? (g('po').value || '') : '', { remember: rem && !rem.hidden && $('input', rem).checked ? tag.quality : '' });
+        }, m && String(g('po').value).slice(0, 3) === 'po:' ? String(g('po').value).slice(3) : '', {
+          remember: rem && !rem.hidden && $('input', rem).checked ? tag.quality : '',
+          lotIdx: m && String(g('po').value).slice(0, 4) === 'lot:' ? +String(g('po').value).slice(4) : null });
         if (!res) { toast('That roll couldn’t be saved', 'error'); return; }
         closeSheet();
         try { URL.revokeObjectURL(job.preview); } catch(e){}
@@ -234,7 +248,7 @@
         const po = res.po, rm = res.mat, u2 = unitOf(rm);
         const free = has('matFree') ? matFree(rm) : 0;
         const more = po && po.rolls && (parseInt(po.rollsIn, 10) || 0) < po.rolls;
-        const line = 'Roll ' + (res.roll.rollNo || '') + ' logged: ' + num(res.roll.qty) + ' ' + u2 + ' of ' + rm.name
+        const line = 'Roll ' + (res.roll.rollNo || '') + ' logged: ' + num(res.roll.qty) + ' ' + u2 + ' of ' + rm.name + (res.lot && res.lot.lotNo ? ' into lot ' + res.lot.lotNo : '')
           + (po ? (po.rolls ? ', ' + po.rollsIn + ' of ' + po.rolls + ' rolls in' : '') : '') + '. '
           + (free > 0 ? num(free) + ' ' + u2 + ' is left over.' : 'All of it is set aside for runs not cut yet.')
           + (photoUrl ? '' : ' The tag photo didn’t upload, so it isn’t kept.') + (res.made ? ' Add its price in Sourcing.' : '');

@@ -4482,11 +4482,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=923';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=925';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=923'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=925'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4620,8 +4620,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=923">
-<script src="/modules/goods/goods.js?b=923" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=925">
+<script src="/modules/goods/goods.js?b=925" defer></script>
 </head>
 <body>
 <script>
@@ -4779,7 +4779,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '923';
+  const BUILD = '925';
   const BUILD_DATE = '2026.12.14';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -8265,10 +8265,10 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
       <!-- Lot management -->
       <div class="form-section" style="margin-bottom:0">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <div class="form-section-title" style="margin-bottom:0">Lot Records</div>
+          <div class="form-section-title" style="margin-bottom:0">Lots and rolls</div>
           <button class="btn btn-ghost btn-sm" type="button" onclick="mmAddLot()">+ Add Lot</button>
         </div>
-        <div style="font-size:10px;color:var(--muted);margin-bottom:12px;line-height:1.5">Each lot tracks shrinkage, dye details, and cost. Styles link to a specific lot so their tech pack reflects the exact shrinkage for that material run.</div>
+        <div style="font-size:10px;color:var(--muted);margin-bottom:12px;line-height:1.5">Each fabric order is a lot. Rolls logged from their tags go into it, and its shrinkage, dye and cost go to the tech pack of styles that use it.</div>
         <div id="mm-lot-list" style="display:flex;flex-direction:column;gap:1px;background:var(--border)"></div>
         <div id="mm-lot-empty" style="padding:16px;text-align:center;font-size:10px;color:var(--muted);background:var(--bg-off);border:1px dashed var(--border)">No lots yet — base material only. Add a lot to track shrinkage per production run.</div>
       </div>
@@ -18807,10 +18807,14 @@ window.mmRollHint = function(){
 function mmRenderLots(lots) {
   const list = document.getElementById('mm-lot-list');
   const empty = document.getElementById('mm-lot-empty');
-  if (!lots.length) { list.innerHTML=''; list.style.display='none'; empty.style.display='block'; return; }
+  // Build 925: the fabric this panel is for, so each lot shows its order and rolls.
+  const _mid = (document.getElementById('mm-id') || {}).value || '';
+  const _m = _mid ? (STATE.materials || []).find(x => x && x.id === _mid) : null;
+  const _x = _m ? fabLotsExtraHtml(_m) : { top: '', bottom: '' };
+  if (!lots.length && !_x.top && !_x.bottom) { list.innerHTML=''; list.style.display='none'; empty.style.display='block'; return; }
   list.style.display='flex';
   empty.style.display='none';
-  list.innerHTML = lots.map((lot,i) => `
+  list.innerHTML = _x.top + lots.map((lot,i) => `
     <div style="background:var(--bg);padding:16px;border-bottom:1px solid var(--border)">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
         <div style="display:flex;align-items:center;gap:10px">
@@ -18823,6 +18827,9 @@ function mmRenderLots(lots) {
           <button class="btn btn-danger btn-sm" onclick="mmRemoveLot(${i})">✕</button>
         </div>
       </div>
+      ${fabLotTopHtml(_m, lot, i)}
+      <details ${(!_m || (!lot.poId && !fabLotRolls(_m, lot).length) || fabLotHasDetail(lot)) ? 'open' : ''}>
+      <summary style="cursor:pointer;font-size:10.5px;color:var(--muted);margin-bottom:10px">Lot number, shrinkage, dye and cost</summary>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px">
         <div class="fg"><label class="fl">Lot Number</label>
           <input class="fi fi-mono" value="${lot.lotNo||''}" placeholder="e.g. 60001" onchange="mmUpdateLot(${i},'lotNo',this.value)">
@@ -18881,7 +18888,8 @@ function mmRenderLots(lots) {
       <div class="fg" style="margin-top:10px"><label class="fl">Lot Notes</label>
         <input class="fi" value="${lot.notes||''}" placeholder="Test results, QC notes, special handling…" onchange="mmUpdateLot(${i},'notes',this.value)">
       </div>
-    </div>`).join('');
+      </details>
+    </div>`).join('') + _x.bottom;
 }
 
 // Lot management helpers (work on a temporary in-memory lot array)
@@ -18929,6 +18937,8 @@ function mmUpdateLot(idx, field, val) {
   if (id) {
     const m = STATE.materials.find(x=>x.id===id);
     if (m && m.lots && m.lots[idx]) {
+      // Build 925: a lot's rolls follow its new number.
+      if (field === 'lotNo') { const was = m.lots[idx].lotNo; if (was && was !== val) (m.rolls || []).forEach(r => { if (r && r.lotNo === was) r.lotNo = val; }); }
       m.lots[idx][field] = val;
       save();
       // Re-render just the shrinkage calculation display
@@ -18955,7 +18965,13 @@ function mmRemoveLot(idx) {
   const id = document.getElementById('mm-id').value;
   if (id) {
     const m = STATE.materials.find(x=>x.id===id);
-    if (m && m.lots) { m.lots.splice(idx,1); save(); mmRenderLots(m.lots); }
+    if (m && m.lots) {
+      // Build 925: its rolls stay on the fabric, listed as not in a lot.
+      const l = m.lots[idx], rs = l ? fabLotRolls(m, l) : [];
+      if (rs.length && !confirm('Remove lot ' + (l.lotNo || '') + '? Its ' + rs.length + (rs.length === 1 ? ' roll stays' : ' rolls stay') + ' on the fabric, not in a lot.')) return;
+      rs.forEach(r => { delete r.lotNo; });
+      m.lots.splice(idx,1); save(); mmRenderLots(m.lots);
+    }
   } else {
     MM_LOTS.splice(idx,1);
     mmRenderLots(MM_LOTS);
@@ -21686,6 +21702,124 @@ function fabAddRoll(m, r){
   m.updatedAt = fabNow();
   return rec;
 }
+// ── Build 925: an order is the lot, and its rolls are in it ────────────────
+// Keeter, Dec 14: "The log a roll and lot should be connected here. If I
+// order a fabric, that's the lot". A fabric order shows as a lot on the
+// fabric (its Lots section) from the moment it is made; the lot record is
+// written when its first roll or delivery comes in (lot.poId). Every roll
+// logged from its tag goes into a lot (roll.lotNo): its order's, one picked,
+// or a new one. The lot keeps what it kept before (shrinkage, dye, cost
+// override, active for the tech pack); its quantity is what its rolls add up
+// to. Lots and rolls made before 925 stay as they were: a roll not in a lot
+// is listed under the lots and goes into one only when someone puts it there.
+function fabToday(){ return new Date().toISOString().slice(0, 10); }
+function fabDay(d){ try { return d ? veniaDate(d) : ''; } catch(e){ return d || ''; } }
+window.fabDay = fabDay;
+function fabLotKey(m, vendor, day){
+  const base = (String(vendor || (m && m.supplier) || 'LOT').toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 8)) || 'LOT';
+  const d = String(day || fabToday()).slice(5, 10).replace('-', '');
+  const taken = new Set(((m && m.lots) || []).map(l => l && l.lotNo).filter(Boolean));
+  let key = base + '-' + d, n = 2;
+  while (taken.has(key)) key = base + '-' + d + '-' + (n++);
+  return key;
+}
+function fabLotOfPo(m, poId){ return poId ? ((m && m.lots) || []).find(l => l && l.poId === poId) || null : null; }
+function fabEnsureLot(m, po, millLot){
+  if (!m) return null;
+  let l = po ? fabLotOfPo(m, po.id) : null;
+  if (!l) {
+    m.lots = Array.isArray(m.lots) ? m.lots : [];
+    l = { lotNo: fabLotKey(m, po && po.vendor, fabToday()), poId: po ? po.id : '', millLot: '', dateReceived: fabToday(), qty: null,
+      shrinkL: null, shrinkW: null, dyeProcess: '', dyeHouse: '', costOverride: null, notes: '', active: !m.lots.some(x => x && x.active) };
+    m.lots.push(l); m.updatedAt = fabNow();
+  }
+  if (!l.lotNo) l.lotNo = fabLotKey(m, (po && po.vendor) || '', l.dateReceived || fabToday());
+  if (millLot && !l.millLot) l.millLot = String(millLot).slice(0, 40);
+  return l;
+}
+function fabLotRolls(m, l){ return l && l.lotNo ? ((m && m.rolls) || []).filter(r => r && r.lotNo === l.lotNo) : []; }
+window.fabLotRolls = fabLotRolls;
+function fabLotRefresh(m, l){
+  const rs = fabLotRolls(m, l);
+  if (rs.length) l.qty = fabR(rs.reduce((a, r) => a + (parseFloat(r.qty) || 0), 0));
+  return l;
+}
+function fabLotLabel(m, l, i){
+  if (!l) return 'Lot';
+  return l.lotNo || ('LOT ' + String((i || 0) + 1).padStart(3, '0'));
+}
+window.fabLotLabel = fabLotLabel;
+// What a lot is, in one line: its order, mill lot, rolls and what is left.
+function fabLotLine(m, l){
+  const u = (m && m.unit) || 'yd', po = l && l.poId ? (STATE.pos || []).find(p => p && p.id === l.poId) : null;
+  const rs = fabLotRolls(m, l), left = rs.reduce((a, r) => a + (parseFloat(r.left) || 0), 0);
+  const bits = [];
+  if (po) bits.push('Order from ' + (po.vendor || 'the mill') + (po.status === 'cancelled' ? ' (cancelled)' : '') + (po.rolls ? ', ' + po.rolls + (po.rolls === 1 ? ' roll' : ' rolls') : ''));
+  else if (l && l.poId) bits.push('Order ' + l.poId);
+  if (l && l.millLot) bits.push('mill lot ' + l.millLot);
+  if (rs.length) bits.push(rs.length + (rs.length === 1 ? ' roll in' : ' rolls in') + ', ' + fnNum(left) + ' ' + u + ' left');
+  else if (l && parseFloat(l.qty) > 0) bits.push(fnNum(l.qty) + ' ' + u + ' received');
+  return bits.join(' · ');
+}
+window.fabLotLine = fabLotLine;
+// Open fabric orders for a fabric that have no lot yet: shown as lots on order.
+function fabOrdersWithoutLot(m){
+  return (STATE.pos || []).filter(p => p && p.type === 'fabric' && p.materialId === (m && m.id) && !['received', 'cancelled'].includes(p.status) && !fabLotOfPo(m, p.id));
+}
+window.fabOrdersWithoutLot = fabOrdersWithoutLot;
+function fabRollsNoLot(m){ return ((m && m.rolls) || []).filter(r => r && !(r.lotNo && (m.lots || []).some(l => l && l.lotNo === r.lotNo))); }
+window.fabRollsNoLot = fabRollsNoLot;
+// Put one roll into a lot (one roll at a time, by the person's choice).
+// to: a lot's index, or 'new' for a lot of its own.
+window.fabRollToLot = function(matId, rollId, to){
+  const m = fabMat(matId); if (!m) return;
+  const r = (m.rolls || []).find(x => x && x.id === rollId); if (!r || to === '' || to == null) return;
+  let l;
+  if (to === 'new') { const po = r.poId ? (STATE.pos || []).find(p => p && p.id === r.poId) : null; l = po ? fabEnsureLot(m, po, r.lot) : null; if (!l) { m.lots = m.lots || []; l = { lotNo: fabLotKey(m, '', r.at || fabToday()), poId: '', millLot: r.lot || '', dateReceived: r.at || fabToday(), qty: null, shrinkL: null, shrinkW: null, dyeProcess: '', dyeHouse: '', costOverride: null, notes: '', active: !m.lots.some(x => x && x.active) }; m.lots.push(l); } }
+  else { l = (m.lots || [])[+to]; if (!l) return; if (!l.lotNo) l.lotNo = fabLotKey(m, '', l.dateReceived || r.at || fabToday()); if (r.lot && !l.millLot) l.millLot = r.lot; }
+  r.lotNo = l.lotNo; fabLotRefresh(m, l);
+  if (!l.dateReceived) l.dateReceived = r.at || fabToday();
+  m.updatedAt = fabNow();
+  save();
+  try { logActivity('Roll ' + (r.rollNo || '') + ' of ' + m.name + ' put in lot ' + l.lotNo); } catch(e){}
+  try { mmRenderLots(m.lots); mmStockPaint(m.id); } catch(e){}
+  try { if (window.VN && VN.schedule) VN.schedule(); } catch(e){}
+  showToast('Roll ' + (r.rollNo || '') + ' is in lot ' + l.lotNo, 'success');
+};
+// The lots section's extra rows: orders not in yet, and rolls not in a lot.
+function fabLotsExtraHtml(m){
+  if (!m || !m.id) return { top: '', bottom: '' };
+  const u = m.unit || 'yd', canLog = typeof window.vnRollLog === 'function';
+  const top = fabOrdersWithoutLot(m).map(p =>
+    '<div style="background:var(--bg);padding:14px 16px;border-bottom:1px solid var(--border)">'
+    + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-family:\'DM Mono\',monospace;font-size:11px;font-weight:700;color:var(--ink)">On order</span>'
+    + '<span style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;border:1px solid var(--border-mid);color:var(--muted);padding:2px 7px">' + slEsc(p.status === 'draft' ? 'not placed' : 'not in yet') + '</span></div>'
+    + '<div style="font-size:11px;color:var(--ink);margin-top:6px;line-height:1.5">' + slEsc((p.vendor || 'Mill') + ', ' + fnNum(p.qty) + ' ' + (p.unit || u) + (p.rolls ? ' (' + p.rolls + (p.rolls === 1 ? ' roll' : ' rolls') + ')' : p.cut ? ' cut to length' : '')) + '. It becomes a lot when its first roll comes in.</div>'
+    + (canLog && p.status !== 'draft' ? '<button class="btn btn-ghost btn-sm" type="button" style="margin-top:8px" onclick="vnRollLog({poId:\'' + p.id + '\'})">Log a roll into it</button>' : '')
+    + '</div>').join('');
+  const loose = fabRollsNoLot(m);
+  const opts = (m.lots || []).map((l, i) => '<option value="' + i + '">' + slEsc(fabLotLabel(m, l, i) + (l.dateReceived ? ' · ' + fabDay(l.dateReceived) : '')) + '</option>').join('') + '<option value="new">A new lot</option>';
+  const bottom = loose.length ? '<div style="background:var(--bg);padding:14px 16px;border-bottom:1px solid var(--border)">'
+    + '<div style="font-size:11px;font-weight:700;color:var(--ink)">Rolls not in a lot</div>'
+    + loose.map(r => '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:10.5px;color:var(--ink);padding:6px 0">'
+      + '<span style="font-family:\'DM Mono\',monospace">' + slEsc(r.rollNo ? 'Roll ' + r.rollNo : (r.cut ? 'Cut length' : 'Roll')) + '</span>'
+      + '<span>' + fnNum(r.left) + ' of ' + fnNum(r.qty) + ' ' + slEsc(u) + ' left</span><span style="color:var(--muted)">' + slEsc(fabDay(r.at)) + '</span>'
+      + '<select class="fs" style="width:auto;min-height:32px;font-size:16px" aria-label="Put this roll in a lot" onchange="fabRollToLot(\'' + m.id + '\',\'' + r.id + '\',this.value)"><option value="">Put in a lot…</option>' + opts + '</select></div>').join('')
+    + '</div>' : '';
+  return { top, bottom };
+}
+// One lot's order, rolls and Log a roll, above its shrinkage and dye fields.
+function fabLotTopHtml(m, l, i){
+  if (!m || !m.id) return '';
+  const u = m.unit || 'yd', line = fabLotLine(m, l), rs = fabLotRolls(m, l);
+  const rows = rs.map(r => '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:10.5px;color:var(--ink);padding:3px 0">'
+    + (r.photoUrl ? '<a href="' + slEsc(r.photoUrl) + '" target="_blank" rel="noopener" style="color:var(--teal)">Tag</a>' : '')
+    + '<span style="font-family:\'DM Mono\',monospace">' + slEsc(r.rollNo ? 'Roll ' + r.rollNo : (r.cut ? 'Cut length' : 'Roll')) + '</span>'
+    + '<span>' + fnNum(r.left) + ' of ' + fnNum(r.qty) + ' ' + slEsc(u) + ' left</span><span style="color:var(--muted)">' + slEsc(fabDay(r.at)) + '</span></div>').join('');
+  const log = typeof window.vnRollLog === 'function' ? '<button class="btn btn-ghost btn-sm" type="button" style="margin-top:6px" onclick="vnRollLog({matId:\'' + m.id + '\',lotIdx:' + i + '})">Log a roll into this lot</button>' : '';
+  return '<div style="margin:-4px 0 10px">' + (line ? '<div style="font-size:11px;color:var(--muted);line-height:1.5">' + slEsc(line) + '</div>' : '') + (rows ? '<div style="margin-top:4px">' + rows + '</div>' : '') + log + '</div>';
+}
+function fabLotHasDetail(l){ return !!(l && (l.shrinkL || l.shrinkW || l.dyeProcess || l.dyeHouse || l.costOverride || l.notes)); }
 // The orders on a run that 858 keeps track of.
 function fabRunOrders(run){
   const ids = new Set(run.fabricPoIds || []);
@@ -21834,6 +21968,12 @@ window.fabLogRoll = function(mat, roll, poId, opts){
   const qty = fabR(roll && roll.qty); if (!(qty > 0)) return null;
   const po = poId ? (STATE.pos || []).find(p => p && p.id === poId && p.type === 'fabric') : null;
   const rec = fabAddRoll(m, Object.assign({}, roll, { qty, poId: po ? po.id : '' }));
+  // Build 925: into its order's lot, the lot picked, or a lot of its own.
+  let lot = null;
+  if (po) lot = fabEnsureLot(m, po, roll && roll.lot);
+  else if (opts.lotIdx != null && (m.lots || [])[+opts.lotIdx]) { lot = m.lots[+opts.lotIdx]; if (!lot.lotNo) lot.lotNo = fabLotKey(m, '', lot.dateReceived || fabToday()); if (roll && roll.lot && !lot.millLot) lot.millLot = String(roll.lot).slice(0, 40); }
+  else lot = fabEnsureLot(m, null, roll && roll.lot);
+  rec.lotNo = lot.lotNo; fabLotRefresh(m, lot);
   fabArrive(m, qty);
   if (po) {
     po.inQty = fabR((parseFloat(po.inQty) || 0) + qty); po.rollsIn = (parseInt(po.rollsIn, 10) || 0) + 1;
@@ -21847,10 +21987,10 @@ window.fabLogRoll = function(mat, roll, poId, opts){
     if (!m.tagNames.some(t => String(t).toLowerCase() === tag.toLowerCase())) m.tagNames.push(tag.slice(0, 60));
   }
   save();
-  try { logActivity('Roll ' + (rec.rollNo || '') + ' logged in: ' + fnNum(qty) + ' ' + (m.unit || 'yd') + ' of ' + m.name + (po ? ' on ' + po.id : '') + (made ? ' (new fabric from the tag)' : '')); } catch(e){}
+  try { logActivity('Roll ' + (rec.rollNo || '') + ' logged in: ' + fnNum(qty) + ' ' + (m.unit || 'yd') + ' of ' + m.name + ' into lot ' + lot.lotNo + (po ? ' (order ' + po.id + ')' : '') + (made ? ' (new fabric from the tag)' : '')); } catch(e){}
   try { renderMaterials(); } catch(e){}
   try { renderProduction(); } catch(e){}
-  return { roll: rec, mat: m, po, made };
+  return { roll: rec, mat: m, po, made, lot };
 };
 window.fabRememberTag = function(matId, tag){
   const m = fabMat(matId); tag = String(tag || '').trim(); if (!m || !tag) return;
@@ -21866,7 +22006,8 @@ function fabStockHtml(m){
   if (r) bits.push('Sold by the roll: ' + fnNum(r.len) + ' ' + unit + (r.price > 0 ? ' at $' + fabR(r.price).toLocaleString('en-US') : ''));
   if (ear > 0) bits.push(fnNum(ear) + ' ' + unit + ' set aside for runs not cut yet');
   if (ear > 0 || rs.length || (m.rolls || []).length) bits.push(fnNum(free) + ' ' + unit + ' left over');
-  const list = rs.slice().sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))).slice(0, 8).map(x =>
+  // Build 925: each roll is listed in its lot below, so not here.
+  const list = [].map(x =>
     '<div style="display:flex;gap:8px;align-items:center;font-size:10.5px;color:var(--ink);padding:3px 0">'
     + (x.photoUrl ? '<a href="' + slEsc(x.photoUrl) + '" target="_blank" rel="noopener" style="color:var(--teal)">Tag</a>' : '')
     + '<span style="font-family:\'DM Mono\',monospace">' + slEsc(x.rollNo ? 'Roll ' + x.rollNo : (x.cut ? 'Cut length' : 'Roll')) + '</span>'
@@ -23102,12 +23243,20 @@ window.poReceive = function(id){
     const rollsLeft = po.type === 'fabric' && po.rolls ? Math.max(0, po.rolls - (parseInt(po.rollsIn, 10) || 0)) : 0;
     if (!confirm('Receive fabric PO ' + id + ' — add ' + add + ' ' + (po.unit||'yd') + (rollsLeft ? ' (' + rollsLeft + (rollsLeft === 1 ? ' roll' : ' rolls') + ')' : '') + (m ? ' of ' + m.name : '') + ' into material stock?'
       + ((parseInt(po.rollsIn, 10) || 0) ? '\n' + po.rollsIn + (po.rollsIn === 1 ? ' roll is' : ' rolls are') + ' already logged in.' : ''))) return;
+    // Build 925: the order is the lot, and what comes in goes into it.
+    const lot = m && po.type === 'fabric' ? fabEnsureLot(m, po) : null;
     if (m && po.type === 'fabric' && po.track === FAB_TRACK) {
       // Rolls not logged one by one come in without a roll number.
-      if (rollsLeft) { let rest = add; for (let i = 0; i < rollsLeft && rest > 0; i++) { const q = i === rollsLeft - 1 ? rest : Math.min(rest, parseFloat(po.rollLen) || rest); fabAddRoll(m, { qty: q, poId: po.id }); rest = fabR(rest - q); } }
-      else if (add > 0) fabAddRoll(m, { qty: add, poId: po.id, cut: !!po.cut });
+      const made = [];
+      if (rollsLeft) { let rest = add; for (let i = 0; i < rollsLeft && rest > 0; i++) { const q = i === rollsLeft - 1 ? rest : Math.min(rest, parseFloat(po.rollLen) || rest); made.push(fabAddRoll(m, { qty: q, poId: po.id })); rest = fabR(rest - q); } }
+      else if (add > 0) made.push(fabAddRoll(m, { qty: add, poId: po.id, cut: !!po.cut }));
+      made.forEach(r => { if (r && lot) r.lotNo = lot.lotNo; });
+      if (lot) fabLotRefresh(m, lot);
       fabArrive(m, add);
-    } else if (m) m.qtyOnHand = Math.round(((parseFloat(m.qtyOnHand)||0) + add) * 100) / 100;
+    } else if (m) {
+      m.qtyOnHand = Math.round(((parseFloat(m.qtyOnHand)||0) + add) * 100) / 100;
+      if (lot && !fabLotRolls(m, lot).length) lot.qty = fabR((parseFloat(lot.qty) || 0) + add);
+    }
     po.inQty = parseFloat(po.qty) || 0; if (po.rolls) po.rollsIn = po.rolls;
     po.status = 'received'; po.receivedAt = new Date().toISOString(); po.updatedAt = po.receivedAt;
     try { fabRunsOf(po).forEach(rid => rsSyncFromFabric(rid)); } catch(e){}
