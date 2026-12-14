@@ -251,7 +251,7 @@
       if (!o || ['draft', 'cancelled', 'shipped', 'delivered'].includes(o.status) || o.inventoryApplied) return;
       let os = ''; try { os = window.ppOrderSeason(o) || ''; } catch(e){}
       if (sea && os && os !== sea) return;
-      const items = (o.items || []).filter(it => it && (parseInt(it.qty, 10) || 0) > 0).map(it => ({ sid: it.styleId || '', name: it.name || '', color: it.color || it.colour || '', qty: (function(){ try { return window.ppItemUnits(it); } catch(e){ return parseInt(it.qty, 10) || 0; } })() }));
+      const items = (o.items || []).map((it, ix) => it && (parseInt(it.qty, 10) || 0) > 0 ? ({ ix, fromStock: !!it.fromStock, sid: it.styleId || '', name: it.name || '', color: it.color || it.colour || '', qty: (function(){ try { return window.ppItemUnits(it); } catch(e){ return parseInt(it.qty, 10) || 0; } })() }) : null).filter(Boolean);
       if (!items.length) return;
       out.push({ kind: o.kind === 'private' ? 'private' : 'sales', id: o.id, who: o.account || 'Order', when: String(o.deliveryDate || o.shipStart || '').slice(0, 10), items, sea: os });
     });
@@ -274,6 +274,7 @@
     const forRun = {};
     out.forEach(o => o.items.forEach(it => {
       it.st = 'none';
+      if (it.fromStock) { it.st = 'from'; return; }   // Build 928
       if (!it.sid || !(ST().styles || []).some(x => x && x.id === it.sid)) { it.st = 'unknown'; return; }
       const run = runs.find(p => runSid(p) === it.sid && sameCol(p.colour, it.color));
       if (run) { it.st = 'run'; it.run = run.id; it.placed = (run.status || 'draft') !== 'draft'; (forRun[run.id] = forRun[run.id] || []).push({ who: o.who, qty: it.qty }); return; }
@@ -294,11 +295,11 @@
     if (x.units > sum) bits.push('stock ' + (x.units - sum));
     return 'for ' + bits.join(' · ');
   }
-  const ST_PIECE = { run: 'On a run', stock: 'In stock', none: 'Not started', unknown: 'Not in VENIA OS' };
+  const ST_PIECE = { run: 'On a run', stock: 'In stock', from: 'From stock, not made', none: 'Not started', unknown: 'Not in VENIA OS' };
   function orderRow(o){
     const sub = [o.kind === 'shopify' ? 'Shopify ' + o.num : o.kind === 'private' ? 'Private order' : '', plural2(o.n, 'piece'), o.when ? (o.kind === 'shopify' ? 'ordered ' : 'deliver by ') + vDate(o.when) : ''].filter(Boolean).join(' · ');
     const tone = o.todo ? 'warn' : o.unknown ? 'warn' : 'ok';
-    const rt = o.todo ? o.todo + ' not started' : o.unknown ? o.unknown + ' to match' : o.items.every(it => it.st === 'stock') ? 'In stock' : 'Being made';
+    const rt = o.todo ? o.todo + ' not started' : o.unknown ? o.unknown + ' to match' : o.items.every(it => it.st === 'stock' || it.st === 'from') ? 'In stock' : 'Being made';
     return '<button type="button" class="vn-row vn-pp-run vn-pp-ord" data-ord="' + esc(o.kind + ':' + o.id) + '"><span class="vn-pp-dot ' + tone + '" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(o.who) + '</b><small>' + esc(sub) + '</small></span>'
       + '<span class="vn-pp-nx"><b class="' + tone + '">' + esc(rt) + '</b></span><i aria-hidden="true">›</i></button>';
   }
@@ -382,18 +383,37 @@
       const st = it.st === 'run' ? (it.placed ? 'Being made' : 'On a draft run') : ST_PIECE[it.st];
       const btn = it.st === 'none' ? '<button type="button" class="vn-btn vn-pp-mini" data-st="' + esc(it.sid) + '" data-q="' + it.qty + '">Start</button>'
         : it.st === 'run' ? '<button type="button" class="vn-btn vn-pp-mini" data-orun="' + esc(it.run) + '">Open run</button>' : '';
-      return '<div class="vn-row vn-pp-strow"><span class="vn-pp-dot ' + (it.st === 'none' || it.st === 'unknown' ? 'warn' : 'ok') + '" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc((s && s.name) || it.name || 'Item') + ' × ' + it.qty + '</b><small>'
-        + esc([it.color, it.size, st].filter(Boolean).join(' · ')) + '</small></span>' + btn + '</div>';
+      // Build 928: a wholesale or private line can be filled from stock
+      // instead of made, and switched back.
+      const tog = o.kind !== 'shopify' && it.st !== 'run' ? '<button type="button" class="vn-link vn-pp-tog" data-fs="' + it.ix + '">' + (it.fromStock ? 'Make it instead' : 'Fill from stock') + '</button>' : '';
+      return '<div class="vn-row vn-pp-strow">' + thumb(s) + '<span class="vn-pp-sn"><b>' + esc((s && s.name) || it.name || 'Item') + ' × ' + it.qty + '</b><small>'
+        + esc([it.color, it.size, st].filter(Boolean).join(' · ')) + '</small>' + tog + '</span>' + btn + '</div>';
     };
     const sub = o.kind === 'shopify' ? 'Shopify ' + o.num + ' · ordered ' + vDate(o.when) + (o.paid ? ' · ' + String(o.paid).replace(/_/g, ' ') : '') : [o.kind === 'private' ? 'Private order' : 'Wholesale order', o.when ? 'deliver by ' + vDate(o.when) : '', o.sea].filter(Boolean).join(' · ');
     const note = o.unknown ? '<p class="vn-pp-fnote">' + (o.unknown === 1 ? 'One piece doesn’t match' : o.unknown + ' pieces don’t match') + (o.kind === 'shopify' ? ' a product in VENIA OS by its Shopify code or name. Link the product in Product > Inventory to count it.' : ' a product still in VENIA OS. Open the order to fix it.') + '</p>' : '';
     const opts = o.kind !== 'shopify' ? { action: { label: 'Open order', run: () => { try { VN.closeSheet(); } catch(e){} call('slOpenOrderDetail', o.id); } } } : null;
     const b = VN.sheet(o.who, '<div class="vn-pp-ps"><p class="vn-pp-psub">' + esc(sub) + '</p><div class="vn-list">' + o.items.map(row).join('') + '</div>' + note + '</div>', opts);
     (b.closest('.vn-sheet') || b).addEventListener('click', ev => {
+      const fs = ev.target.closest('[data-fs]'); if (fs) { setFromStock(o.id, parseInt(fs.dataset.fs, 10)); setTimeout(() => orderSheet(key), 80); return; }
       const t = ev.target.closest('[data-st]'); if (t) { try { VN.closeSheet(); } catch(e){} startFor(t.dataset.st, parseInt(t.dataset.q, 10) || 1); return; }
       const r = ev.target.closest('[data-orun]'); if (r) { try { VN.closeSheet(); } catch(e){} call('rsOpen', r.dataset.orun); }
     });
   }
+  function setFromStock(id, ix){
+    const o = (ST().slOrders || []).find(x => x && x.id === id); if (!o || !fn('slOrderCommit')) return;
+    const items = (o.items || []).map((it, n) => { if (n !== ix) return it; const c = Object.assign({}, it); if (c.fromStock) delete c.fromStock; else c.fromStock = true; return c; });
+    call('slOrderCommit', id, { items });
+    memo = null; VN.schedule();
+  }
+  // A product's picture, where it has one (photo, else its 3D render).
+  function thumb(s){
+    const u = s && String(s.photoUrl || s.cloThumbUrl || '').trim();
+    return '<span class="vn-pp-th">' + (u && /^(https:|data:image\/)/i.test(u) ? '<img src="' + esc(u) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>';
+  }
+  const stockOf = s => { try { return s ? (window.invStockEffective(s).units || 0) : 0; } catch(e){ return 0; } };
+  const CAT_WORDS = [[/\b(HAT|CAP|BERET|BAG|TOTE|BELT|SCARF|GLOVES?|SOCKS?|RING|NECKLACE|EARRINGS?|BRACELET|WALLET|MASK|TIE)\b/, 'Accessories'],
+    [/\b(DRESS|GOWN)\b/, 'Dresses'], [/\b(PANTS?|TROUSERS?|SKIRT|SHORTS|JEANS?|LEGGINGS?)\b/, 'Bottoms'],
+    [/\b(COAT|JACKET|BLAZER|CLOAK|VEST|DUSTER|PARKA|CAPE|TRENCH)\b/, 'Outerwear']];
   function startFor(sid, qty){
     const s = (ST().styles || []).find(x => x && x.id === sid) || {};
     setTimeout(() => startSheet({ season: String(s.season || '').trim(), sid, qty }), 80);
@@ -404,16 +424,24 @@
   const PRIV = { who: '', when: '', note: '', q: '', items: [] };
   function privBody(){
     const styles = (ST().styles || []).filter(x => x && x.status !== 'archived');
-    const q = PRIV.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const raw = PRIV.q.trim(), q = raw.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = q.length ? styles.filter(x => !PRIV.items.some(i => i.sid === x.id) && q.every(w => ((x.name || '') + ' ' + (x.colors || '') + ' ' + (x.styleId || '') + ' ' + (x.season || '')).toLowerCase().indexOf(w) >= 0)).slice(0, 8) : [];
+    const exact = raw && styles.some(x => String(x.name || '').trim().toLowerCase() === raw.toLowerCase());
+    const line = (i, n) => {
+      const s = i.sid ? styles.find(x => x.id === i.sid) : null, have = stockOf(s);
+      const sub = i.sid ? (have ? have + ' in stock' : 'None in stock') : 'New product, saved with the order';
+      return '<div class="vn-row vn-pp-strow vn-pp-pline" data-i="' + n + '">' + thumb(s) + '<span class="vn-pp-sn"><b>' + esc(i.name) + '</b><small>' + esc(sub) + '</small><input type="text" class="vn-pp-col" data-f="col" value="' + esc(i.color) + '" placeholder="Colour" aria-label="Colour">'
+        + '<span class="vn-pp-seg" role="group" aria-label="Make it or fill from stock"><button type="button" data-mk="0" class="' + (i.fromStock ? '' : 'on') + '" aria-pressed="' + !i.fromStock + '">Make it</button><button type="button" data-mk="1" class="' + (i.fromStock ? 'on' : '') + '" aria-pressed="' + !!i.fromStock + '">From stock</button></span></span>'
+        + '<span class="vn-rt"><input type="number" min="1" inputmode="numeric" class="vn-pp-extra" data-f="qty" value="' + i.qty + '" aria-label="How many"></span><button type="button" class="vn-pp-x" data-rm="' + n + '" aria-label="Remove">✕</button></div>';
+    };
     return '<label class="vn-pp-lab">Who it’s for<input type="text" class="vn-pp-oneq" data-f="who" value="' + esc(PRIV.who) + '" placeholder="Name" autocomplete="off"></label>'
-      + (PRIV.items.length ? '<div class="vn-list">' + PRIV.items.map((i, n) => '<div class="vn-row vn-pp-strow" data-i="' + n + '"><span class="vn-pp-sn"><b>' + esc(i.name) + '</b><input type="text" class="vn-pp-col" data-f="col" value="' + esc(i.color) + '" placeholder="Colour" aria-label="Colour"></span>'
-        + '<span class="vn-rt"><input type="number" min="1" inputmode="numeric" class="vn-pp-extra" data-f="qty" value="' + i.qty + '" aria-label="How many"></span><button type="button" class="vn-pp-x" data-rm="' + n + '" aria-label="Remove">✕</button></div>').join('') + '</div>' : '')
+      + (PRIV.items.length ? '<div class="vn-list">' + PRIV.items.map(line).join('') + '</div>' : '')
       + '<input type="search" class="vn-pp-oneq vn-pp-stsearch" data-f="q" placeholder="' + (PRIV.items.length ? 'Add another product' : 'Find a product') + '" aria-label="Find a product" autocomplete="off" value="' + esc(PRIV.q) + '">'
-      + (hits.length ? '<div class="vn-list">' + hits.map(x => '<button type="button" class="vn-row vn-pp-allrow" data-add="' + esc(x.id) + '"><span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc([x.season, x.colors].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">Add</span></button>').join('') + '</div>' : '')
+      + (hits.length || (raw && !exact) ? '<div class="vn-list">' + hits.map(x => '<button type="button" class="vn-row vn-pp-allrow vn-pp-hit" data-add="' + esc(x.id) + '">' + thumb(x) + '<span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc([x.season, x.colors, stockOf(x) ? stockOf(x) + ' in stock' : ''].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">Add</span></button>').join('')
+        + (raw && !exact ? '<button type="button" class="vn-row vn-pp-allrow vn-pp-hit" data-new="1"><span class="vn-pp-th vn-pp-plus" aria-hidden="true">+</span><span class="vn-pp-sn"><b>Create “' + esc(raw) + '” as a product</b><small>Added to this order; fill in its details later in Product</small></span><span class="vn-rt">Create</span></button>' : '') + '</div>' : '')
       + '<label class="vn-pp-lab">Needed by<input type="date" class="vn-pp-oneq" data-f="when" value="' + esc(PRIV.when) + '"></label>'
       + '<label class="vn-pp-lab">Note<input type="text" class="vn-pp-oneq" data-f="note" value="' + esc(PRIV.note) + '" placeholder="Optional" autocomplete="off"></label>'
-      + '<p class="vn-pp-fnote">Saved in Sales with your other orders. Nothing is charged or sent.</p>';
+      + '<p class="vn-pp-fnote">Saved in Sales with your other orders. “From stock” pieces aren’t made. Nothing is charged or sent.</p>';
   }
   function privateSheet(){
     PRIV.who = ''; PRIV.when = ''; PRIV.note = ''; PRIV.q = ''; PRIV.items = [];
@@ -423,23 +451,44 @@
       if (!who) { try { window.showToast('Add who it’s for'); } catch(e){} return; }
       if (!items.length) { try { window.showToast('Add a product'); } catch(e){} return; }
       if (!fn('slOrderCommit')) return;
+      // Build 928: a product typed in that isn't in VENIA OS yet is made now,
+      // as a concept with just its name (Product's own styleCreateConcept).
+      const fresh = items.filter(i => !i.sid);
+      if (fresh.length && !fn('styleCreateConcept')) { try { window.showToast('Product isn’t switched on, so new products can’t be made here'); } catch(e){} return; }
+      fresh.forEach((i, n) => {
+        const u = String(i.name).toUpperCase(), cat = (CAT_WORDS.find(c => c[0].test(u)) || [0, 'Tops'])[1];
+        const st = window.styleCreateConcept({ name: i.name, category: cat, gender: cat === 'Accessories' ? 'unisex' : '', colors: i.color || '' });
+        if (!st) return;
+        // Its id is the time in ms: two made in the same ms would share one.
+        if ((ST().styles || []).filter(x => x && x.id === st.id).length > 1) { st.id = st.id + '-' + (n + 1); call('save'); }
+        i.sid = st.id; i.name = st.name;
+      });
+      if (items.some(i => !i.sid)) { try { window.showToast('A new product couldn’t be made. Nothing was saved.'); } catch(e){} return; }
       const now = new Date().toISOString(), id = 'ORD-' + Date.now().toString(36).toUpperCase();
       const seas = [...new Set(items.map(i => String(((ST().styles || []).find(x => x && x.id === i.sid) || {}).season || '').trim()))];
-      const rec = { account: who, kind: 'private', status: 'confirmed', items: items.map(i => ({ styleId: i.sid, name: i.name, color: i.color, qty: i.qty, ws: 0, sizes: {}, note: '' })),
+      const rec = { account: who, kind: 'private', status: 'confirmed', items: items.map(i => Object.assign({ styleId: i.sid, name: i.name, color: i.color, qty: i.qty, ws: 0, sizes: {}, note: '' }, i.fromStock ? { fromStock: true } : {})),
         deliveryDate: PRIV.when || '', shipStart: PRIV.when || '', notes: PRIV.note.trim(), total: 0, currency: 'USD', units: items.reduce((a, i) => a + i.qty, 0),
         buyerSyncedAt: now, createdAt: now };
       if (seas.length === 1 && seas[0]) rec.season = seas[0];
       call('slOrderCommit', id, rec);
       try { VN.closeSheet(); } catch(e){}
       memo = null; VN.schedule();
-      try { window.showToast('Saved ' + who + '’s order', 'success'); } catch(e){}
+      try { window.showToast('Saved ' + who + '’s order' + (fresh.length ? ' and ' + plural2(fresh.length, 'new product') : ''), 'success'); } catch(e){}
     };
     const b = VN.sheet('Private order', '<div class="vn-pp-priv">' + privBody() + '</div>', { action: { label: 'Save order', run: save } });
     const w = b.closest('.vn-sheet') || b, box = $('.vn-pp-priv', w);
     const redraw = () => { const a = document.activeElement, f = a && a.dataset && a.dataset.f; box.innerHTML = privBody(); if (f === 'q') { const i = $('[data-f="q"]', box); if (i) { i.focus(); const n = i.value.length; try { i.setSelectionRange(n, n); } catch(e){} } } };
+    const add = (s, name) => {
+      const cols = s ? String(s.colors || '').split(/\s*,\s*/).filter(Boolean) : [];
+      // Stock covers it: fill from stock unless switched back.
+      PRIV.items.push({ sid: s ? s.id : '', name: s ? (s.name || 'Untitled') : name, color: cols.length === 1 ? cols[0] : '', qty: 1, fromStock: !!s && stockOf(s) >= 1 });
+      PRIV.q = ''; redraw();
+    };
     w.addEventListener('click', ev => {
       const a = ev.target.closest('[data-add]');
-      if (a && box.contains(a)) { const s = (ST().styles || []).find(x => x && x.id === a.dataset.add); if (s) { const cols = String(s.colors || '').split(/\s*,\s*/).filter(Boolean); PRIV.items.push({ sid: s.id, name: s.name || 'Untitled', color: cols.length === 1 ? cols[0] : '', qty: 1 }); PRIV.q = ''; redraw(); } return; }
+      if (a && box.contains(a)) { const s = (ST().styles || []).find(x => x && x.id === a.dataset.add); if (s) add(s); return; }
+      if (ev.target.closest('[data-new]') && PRIV.q.trim()) { add(null, PRIV.q.trim().slice(0, 60)); return; }
+      const m = ev.target.closest('[data-mk]'); if (m && box.contains(m)) { const row = m.closest('[data-i]'), it = row && PRIV.items[parseInt(row.dataset.i, 10)]; if (it) { it.fromStock = m.dataset.mk === '1'; redraw(); } return; }
       const r = ev.target.closest('[data-rm]'); if (r && box.contains(r)) { PRIV.items.splice(parseInt(r.dataset.rm, 10), 1); redraw(); }
     });
     w.addEventListener('input', ev => {

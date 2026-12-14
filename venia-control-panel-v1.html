@@ -22375,11 +22375,15 @@ function ppItemUnits(it){
 // sizes in shippedSizes. inTransit is what has shipped but not been taken out
 // of stock yet (stock comes off when an order is marked delivered).
 function ppOrderedFor(styleId, season){
-  const out = { units: 0, sizes: {}, src: [], shipped: 0, inTransit: 0, shippedSizes: {}, shippedSrc: [] };
-  const take = (items, into) => {
+  const out = { units: 0, sizes: {}, src: [], shipped: 0, inTransit: 0, shippedSizes: {}, shippedSrc: [], reserved: 0 };
+  // Build 928: an order line marked "from stock" (it.fromStock) is filled
+  // from what is on hand, so it is not made: it leaves the plan and holds
+  // its units out of the stock the plan counts (out.reserved).
+  const take = (items, into, live) => {
     let n = 0;
     (items||[]).forEach(it => {
       if (!it || it.styleId !== styleId) return;
+      if (it.fromStock) { if (live) out.reserved += ppItemUnits(it); return; }
       n += ppItemUnits(it);
       Object.entries(it.sizes||{}).forEach(([k, v]) => { const q = parseInt(v,10)||0; if (q) into[k] = (into[k]||0) + q; });
     });
@@ -22390,7 +22394,7 @@ function ppOrderedFor(styleId, season){
     if (!o || ['draft','cancelled'].includes(o.status)) return;
     const os = ppOrderSeason(o); if (season && os && os !== season) return;
     const gone = ['shipped','delivered'].includes(o.status) || !!o.inventoryApplied;
-    const n = take(o.items, gone ? out.shippedSizes : out.sizes);
+    const n = take(o.items, gone ? out.shippedSizes : out.sizes, !gone);
     if (!n) return;
     out.units += n;
     if (gone){
@@ -22425,7 +22429,7 @@ function ppRows(season){
     // Build 727: units already shipped to buyers are made; ones on their way
     // are still in the stock figure until delivered, so they come off it.
     const shipped = ord.shipped || 0;
-    const stock = Math.max(0, (function(){ try { return invStockEffective(s).units || 0; } catch(e){ return parseInt(s.stock,10)||0; } })() - (ord.inTransit || 0));
+    const stock = Math.max(0, (function(){ try { return invStockEffective(s).units || 0; } catch(e){ return parseInt(s.stock,10)||0; } })() - (ord.inTransit || 0) - (ord.reserved || 0));
     // UNITS PUT ON A RUN BY HAND ARE EXTRA (Build 731). Keeter makes runs of 8
     // or 10 where buyers ordered 2: the rest is stock VENIA wants. With no
     // Extra typed, the plan said "Run has 8, plan says 2 · Update run to 2",
