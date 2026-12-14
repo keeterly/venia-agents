@@ -14675,7 +14675,7 @@ function styleDuplicate(id){
   const s = (STATE.styles||[]).find(x => x.id === id); if (!s) return null;
   const c = JSON.parse(JSON.stringify(s));
   const now = new Date().toISOString();
-  ['shareToken','issued','rev','shopifyProductIds','shopifySkus','shopifyStock','shopifyAt','fromShopify','sampleLog',
+  ['shareToken','issued','rev','shopifyProductIds','shopifySkus','shopifyLineNames','shopifyStock','shopifyAt','fromShopify','sampleLog',
    'comments','checklist','stock','prevStyleId','builtFrom','planExtra','planExtraSizes','carryOver','carryover','bestSeller','flag','drop',
    'reorderPoint','reorderQty','fitPhotos','tpProdStatus'].forEach(k => { delete c[k]; });
   c.id = 'STY' + Date.now() + Math.random().toString(36).slice(2,6);
@@ -24405,17 +24405,27 @@ window.ppStartProduction = function(season, lines){
   const res = { created: [], added: [], placed: [] };
   const rows = season ? ppRows(season) : [];
   const keep = RS_DRAFT;
+  // Build 932: a line may carry its own sizes (a private order's S 1, M 1);
+  // they are used as given when they add up to the line's quantity, else
+  // the quantity is spread by the product's curve as before.
+  const own = (l, q) => {
+    const z = {}; let n = 0;
+    Object.entries((l && l.sizes) || {}).forEach(([k, v]) => { const x = parseInt(v, 10) || 0; if (x > 0) { z[k] = x; n += x; } });
+    return n === q ? z : null;
+  };
+  const plus = (a, b) => { const o = Object.assign({}, a || {}); Object.keys(b).forEach(k => { o[k] = (o[k] || 0) + b[k]; }); return o; };
   try {
     (lines || []).forEach(l => {
       const q = Math.max(0, parseInt(l && l.qty, 10) || 0); if (!q) return;
       const s = (STATE.styles||[]).find(x => x.id === (l && l.styleId)); if (!s) return;
+      const z = own(l, q);
       const run = ppRunForStyle(s, season);
       if (run) {
         if ((run.status || 'draft') !== 'draft') { res.placed.push(run.id); return; }
         const it = (run.items || [])[0] || {};
         RS_DRAFT = JSON.parse(JSON.stringify(run));
         RS_DRAFT.qty = (it.qty || run.units || 0) + q;
-        RS_DRAFT.sizes = ppAddSizes(it.sizes, s, q);
+        RS_DRAFT.sizes = z ? plus(it.sizes, z) : ppAddSizes(it.sizes, s, q);
         RS_DRAFT.cost = it.cost || 0;
         if (RS_DRAFT.bomShared) RS_DRAFT.bom = rsBomFromStyle(s);
         rsCommit({ keepStyleBom: true });
@@ -24426,10 +24436,10 @@ window.ppStartProduction = function(season, lines){
       let d;
       if (r && r.toPlan > 0) {
         d = ppDraft(r, season, PP_BUFFER);
-        if (q !== d.qty) { d.qty = q; d.sizes = ppAddSizes({}, s, q); }
+        if (q !== d.qty) { d.qty = q; d.sizes = z || ppAddSizes({}, s, q); }
       } else {
         d = rsNewDraft(s);
-        d.qty = q; d.sizes = ppAddSizes({}, s, q);
+        d.qty = q; d.sizes = z || ppAddSizes({}, s, q);
       }
       d.season = season;
       RS_DRAFT = d;
