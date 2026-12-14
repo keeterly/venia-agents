@@ -347,22 +347,37 @@
     let list = ((Array.isArray(m.shrink) ? m.shrink : []).filter(Boolean)).map(x => ({ c: x.c || '', l: x.l || '', w: x.w || '', lot: x.lot || '' }));
     const picks = colourChoices(m);
     if (!list.length) list = picks.length ? picks.map(c => ({ c, l: '', w: '', lot: '' })) : [{ c: '', l: '', w: '', lot: '' }];
+    // Build 929: the lot is picked from this fabric's lots (Lots and rolls).
+    const lots = (m.lots || []).map((l, i) => ({ l, i })).filter(x => x.l);
+    const lotName = (l, i) => fn('fabLotLabel') ? window.fabLotLabel(m, l, i) : (l.lotNo || 'Lot ' + (i + 1));
+    const lotSel = (cur) => {
+      cur = String(cur || '').trim();
+      const known = lots.some(x => x.l.lotNo && x.l.lotNo === cur);
+      return '<select class="vn-shr-lot" aria-label="Lot it was measured on">'
+        + '<option value="">' + (lots.length ? 'Measured on which lot?' : 'No lots yet') + '</option>'
+        + lots.map(x => '<option value="' + esc(x.l.lotNo ? x.l.lotNo : '#' + x.i) + '"' + (x.l.lotNo && x.l.lotNo === cur ? ' selected' : '') + '>'
+          + esc('Lot ' + lotName(x.l, x.i) + (x.l.dateReceived ? ' · ' + (fn('fabDay') ? window.fabDay(x.l.dateReceived) : x.l.dateReceived) : '')) + '</option>').join('')
+        + (cur && !known ? '<option value="' + esc(cur) + '" selected>' + esc(cur + ' (typed before)') + '</option>' : '')
+        + '</select>';
+    };
     const rowH = (x, i) => '<div class="vn-shr-row" data-i="' + i + '">'
       + '<input class="vn-shr-c" placeholder="Every colour" value="' + esc(x.c) + '" aria-label="Colour or wash" list="vn-shr-picks">'
       + '<label><input class="vn-shr-l" inputmode="decimal" value="' + esc(x.l) + '" placeholder="0" aria-label="Length shrinkage"><span>%</span></label>'
       + '<label><input class="vn-shr-w" inputmode="decimal" value="' + esc(x.w) + '" placeholder="0" aria-label="Width shrinkage"><span>%</span></label>'
-      + '<input class="vn-shr-lot" placeholder="Lot (optional)" value="' + esc(x.lot) + '" aria-label="Lot">'
+      + lotSel(x.lot)
       + '<button type="button" class="vn-shr-x" aria-label="Remove">✕</button></div>';
-    const paint = () => '<p class="vn-src-note">How much this fabric shrinks after washing or dyeing, measured on the current lot. Fabric to order and each run add it for the run\'s colour. Leave the colour empty for every colour not listed.</p>'
+    const paint = () => '<p class="vn-src-note">How much this fabric shrinks after washing or dyeing, and the lot you measured it on. Fabric to order and each run add it for the run\'s colour. Leave the colour empty for every colour not listed.</p>'
       + '<datalist id="vn-shr-picks">' + picks.map(c => '<option value="' + esc(c) + '">').join('') + '</datalist>'
       + '<div class="vn-shr-list"><div class="vn-shr-head"><span>Colour or wash</span><span>Length</span><span>Width</span></div>' + list.map(rowH).join('') + '</div>'
       + '<button type="button" class="vn-row vn-shr-add">+ Add a colour</button>';
     const read = (body) => $$('.vn-shr-row', body).map(r => ({ c: $('.vn-shr-c', r).value, l: $('.vn-shr-l', r).value, w: $('.vn-shr-w', r).value, lot: $('.vn-shr-lot', r).value }));
+    // A lot without a number gets one when a row is saved on it.
+    const named = (vals) => vals.map(x => (String(x.lot || '').charAt(0) === '#' && fn('fabLotNameAt')) ? Object.assign({}, x, { lot: window.fabLotNameAt(id, String(x.lot).slice(1)) }) : x);
     const body = VN.sheet('Shrinkage · ' + (m.name || 'Fabric'), paint(), { action: { label: 'Save', run: () => {
       const vals = read(body);
       const bad = vals.find(x => (parseFloat(x.l) || 0) >= 60 || (parseFloat(x.w) || 0) >= 60 || parseFloat(x.l) < 0 || parseFloat(x.w) < 0);
       if (bad) { try { toast('Shrinkage is a percent between 0 and 60'); } catch(e){} return; }
-      if (call('matShrinkSave', id, vals) !== false) { VN.closeSheet(); try { toast('Shrinkage saved for ' + (m.name || 'this fabric')); } catch(e){} VN.schedule(); }
+      if (call('matShrinkSave', id, named(vals)) !== false) { VN.closeSheet(); try { toast('Shrinkage saved for ' + (m.name || 'this fabric')); } catch(e){} VN.schedule(); }
     } } });
     body.addEventListener('click', ev => {
       const x = ev.target.closest('.vn-shr-x');
