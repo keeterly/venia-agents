@@ -63,8 +63,10 @@
     const td = todayStr();
     const snoozed = (i) => !!(i.snooze && !i.done && i.snooze > td);
     const open = all.filter(i => !i.done && !snoozed(i));
-    // Build 851: an idea waiting in Inbox is not a task yet.
-    const goals = open.filter(isGroup), inbox = open.filter(i => !isGroup(i) && i.inbox), tasks = open.filter(i => !isGroup(i) && !i.inbox);
+    // Build 933: no Inbox step. Everything that isn't a goal is a task; an
+    // older idea that still carries the Inbox flag simply shows as a task
+    // (the flag stays in the data, untouched).
+    const goals = open.filter(isGroup), inbox = [], tasks = open.filter(i => !isGroup(i));
     let fromToday = 0;
     try { fromToday = (STATE.todayTasks || []).filter(t => t && !t.done && !t.deleted && String(t.text || '').trim()).length; } catch(e){}
     let sd = 0, st = 0;
@@ -96,7 +98,7 @@
           text: i.t || 'A task', sub: 'Task · ' + dueWords(i.due), label: 'Mark done' });
       }
     };
-    D.open.filter(i => !i.inbox && daysUntil(i.due) != null).sort((a, b) => daysUntil(a.due) - daysUntil(b.due)).forEach(add);
+    D.open.filter(i => daysUntil(i.due) != null).sort((a, b) => daysUntil(a.due) - daysUntil(b.due)).forEach(add);
     D.goals.filter(g => daysUntil(g.due) == null).forEach(add);
     return out;
   }
@@ -144,18 +146,18 @@
   const START = '<div class="vn-bs-start"><b>Start with what’s on your mind</b>'
     + '<p>Brainstorm keeps what you’re working toward: your goals, the tasks that get you there, and the ideas you haven’t sorted yet.</p>'
     + '<ol class="vn-bs-first">'
-    + '<li><b>Jot down an idea</b><span>It waits in Inbox until you keep it as a task, add it to a goal or make it a goal.</span></li>'
+    + '<li><b>Add a task</b><span>Type it in the line at the top and press Return. It goes straight on your list.</span></li>'
     + '<li><b>Set a goal</b><span>Give it a date and the tasks that get you there.</span></li>'
     + '<li><b>Tick it off</b><span>Each goal shows its next task, here and on Today.</span></li>'
     + '</ol><div class="vn-bs-start-b">'
-    + '<button type="button" class="vn-pri" data-act="add">Add an idea</button>'
+    + '<button type="button" class="vn-pri" data-act="add">Add a task</button>'
     + '</div></div>';
 
   function onTopClick(ev){
     const b = ev.target.closest('button[data-act]'); if (!b) return;
     const a = b.dataset.act;
     if (a === 'stepnext') { const l = nextList(data()); const n = l.length ? (stepI + 1) % l.length : 0; stepId = l[n] ? l[n].id : null; paint(); return; }
-    if (a === 'add') { call('dumpComposeOpen'); return; }
+    if (a === 'add') { addFocus(); return; }
     if (a === 'goal') { call('dumpNewGoal'); return; }
     if (a === 'step') {
       const s = nextList(data())[stepI]; if (!s) return;
@@ -170,7 +172,8 @@
   function menuItems(){
     const D = data(), items = [];
     items.push({ head: 'Add' });
-    items.push({ label: 'An idea', run: () => call('dumpComposeOpen') });
+    items.push({ label: 'A task', run: addFocus });   // Build 933
+    items.push({ label: 'Several at once', run: () => call('dumpComposeOpen') });
     items.push({ label: 'A goal', run: () => { call('dumpTab', 'inbox'); call('dumpNewGoal'); } });
     const see = [];
     if (D.inbox.length) see.push({ label: 'Inbox (' + D.inbox.length + ')', run: inboxSheet });
@@ -192,8 +195,8 @@
     if (!$(':scope > .vn-bs-add', box)) {
       const add = document.createElement('button'); add.type = 'button'; add.className = 'vn-pri vn-bs-add';
       add.innerHTML = '<span aria-hidden="true">+</span> Add';
-      add.setAttribute('aria-label', 'Add an idea');
-      add.addEventListener('click', ev => { ev.stopPropagation(); call('dumpComposeOpen'); });
+      add.setAttribute('aria-label', 'Add a task');
+      add.addEventListener('click', ev => { ev.stopPropagation(); addFocus(); });   // Build 933: the add line, not a new screen
       box.insertBefore(add, box.firstChild);
     }
     if (!$(':scope > .vn-dots', box)) {
@@ -239,7 +242,7 @@
     // The writing space: plain words in its hint (attribute only).
     const inp = $('#dump-input', s);
     if (inp && !$('#dump-scroll', s)) {
-      const ph = 'Write an idea, or a few.\n\nEach idea waits in Inbox to be sorted. A heading with lines that start with a dash becomes a goal with its tasks.\nAdd saves it as written. Adjust lets Enigma update what you already have.';
+      const ph = 'Write a few tasks at once.\n\nLeave a blank line between them. A heading with lines that start with a dash becomes a goal with its tasks.\nAdd saves them as written. Adjust lets Enigma update what you already have.';
       if (inp.getAttribute('placeholder') !== ph) inp.setAttribute('placeholder', ph);
     }
     // Plan: Today · Week · Priorities is one segmented control.
@@ -960,13 +963,11 @@
     const run = (n, ...a) => () => { close(); call(n, ...a); };
     const due = it.done ? '' : dueWords(it.due);
     let body = '<p class="vn-bs-tfull">' + esc(String(it.t || '')) + '</p>';
-    if (it.inbox && !it.done) body += '<p class="vn-bs-tsub">In Inbox. Keep it as a task, add it to a goal or make it a goal.</p>';
     if (due) body += '<p class="vn-bs-tsub' + (daysUntil(it.due) < 0 ? ' late' : '') + '">' + esc(due) + '</p>';
     if (it.work) body += '<p class="vn-bs-tsub">Enigma has finished work on this.</p>';
     if (linksOf(it).length) body += '<div class="vn-bs-tlinks">' + linksOf(it).map(linkChip).join('') + '</div>';
     if (dwWords(it)) body += '<p class="vn-bs-tsub">' + esc(dwWords(it)) + '</p>';   // Build 855
     const more = [];
-    if (it.inbox && !it.done) more.push({ label: 'Mark done', run: run('dumpToggle', id) });
     more.push({ label: 'Edit', run: () => { close(); textSheet(id, 'Edit task'); } });   // Build 864
     if (!it.done) {
       more.push({ label: 'Add to a goal', run: () => goalPick(id) });
@@ -986,8 +987,7 @@
     more.push('-');
     more.push({ label: 'Delete', danger: true, run: run('dumpDelete', id) });
     const title = String(it.t || 'Task').split('\n')[0];
-    const action = it.inbox && !it.done ? { label: 'Keep as a task', run: run('dumpSetInbox', id, false) }
-      : { label: it.done ? 'Bring back' : 'Mark done', run: run('dumpToggle', id) };
+    const action = { label: it.done ? 'Bring back' : 'Mark done', run: run('dumpToggle', id) };
     const b = VN.sheet(title.length > 40 ? title.slice(0, 38) + '…' : title, body, { action, more });
     b.addEventListener('click', ev => { const lo = ev.target.closest('[data-lopen]'); if (lo) { const [m, rid] = lo.getAttribute('data-lopen').split('|'); openLink({ mod: m, id: rid }); } });
   }
@@ -1004,7 +1004,81 @@
       call('dumpTaskToGoal', id, b.getAttribute('data-gid'));
     });
   }
-  /* Inbox: the ideas waiting to be sorted. Tap one to sort it. */
+  /* ── Build 933: one add line ───────────────────────────────────────────
+     Keeter: "The whole Tracker -> Add -> Brainstorm -> Inbox needs sorting is
+     all very confusing". So there is no Inbox step any more: you type a task
+     in the line at the top of the list, press Return, and it is on the list,
+     right there. The goal chip files it under a goal instead. Each add is
+     Brainstorm's own dumpAddTask, one task at a time; nothing already saved
+     changes. Writing several at once stays in "…" (the classic composer). */
+  let addDraft = '', addGid = '', addHad = false;
+  function addGoalName(){
+    const g = addGid && goalOf(addGid);
+    if (addGid && (!g || !isGroup(g) || g.done)) addGid = '';
+    return addGid ? String(g.t || 'Goal').split('\n')[0] : '';
+  }
+  function addLineHtml(){
+    const gn = addGoalName();
+    return '<input type="text" class="vn-bs-addin" enterkeyhint="done" autocomplete="off" placeholder="' + (gn ? 'Add a task to this goal' : 'Add a task') + '" aria-label="Add a task">'
+      + (data().goals.length || gn ? '<button type="button" class="vn-bs-addgoal' + (gn ? ' on' : '') + '" data-addgoal="1" aria-label="Choose a goal for it">' + esc(gn ? (gn.length > 22 ? gn.slice(0, 21) + '…' : gn) : 'Goal') + '</button>' : '')
+      + '<button type="button" class="vn-pri vn-bs-addgo" data-addgo="1"' + (addDraft.trim() ? '' : ' hidden') + '>Add</button>';
+  }
+  function addSubmit(el){
+    const t = String(el.value || '').trim(); if (!t) return;
+    const gid = addGid;
+    const r = window.dumpAddTask ? window.dumpAddTask({ t, gid: gid || undefined }) : null;
+    if (!r) { try { VN.toast && VN.toast('Couldn’t add that. Try again.'); } catch(e){} return; }
+    addDraft = '';
+    if (window.showToast) { try { showToast(gid ? 'Added to “' + addGoalName() + '”' : 'Added', 'success'); } catch(e){} }
+    // The classic list just redrew the sheet: draw the line again now and
+    // keep the keyboard up for the next one.
+    addHad = true; paint(); addFocus();
+  }
+  function paintAddLine(sc, D){
+    if (scope === 'team') { const old = $(':scope > .vn-bs-addline', sc); if (old) old.remove(); return; }
+    let al = $(':scope > .vn-bs-addline', sc);
+    if (!al) {
+      al = document.createElement('div'); al.className = 'vn-bs-addline';
+      al.innerHTML = addLineHtml();
+      const inp = $('.vn-bs-addin', al);
+      inp.value = addDraft;
+      inp.addEventListener('input', () => { addDraft = inp.value; const go = $('.vn-bs-addgo', al); if (go) go.hidden = !addDraft.trim(); });
+      inp.addEventListener('focus', () => { addHad = true; });
+      inp.addEventListener('blur', () => setTimeout(() => { if (inp.isConnected) addHad = false; }, 0));
+      inp.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); addSubmit(inp); }
+        else if (ev.key === 'Escape') { inp.value = ''; addDraft = ''; inp.blur(); }
+      });
+      al.addEventListener('click', ev => {
+        if (ev.target.closest('[data-addgo]')) { addSubmit(inp); return; }
+        const gb = ev.target.closest('[data-addgoal]'); if (!gb) return;
+        const items = [{ head: 'Add it to' }, { label: addGid ? 'No goal' : 'No goal ✓', run: () => { addGid = ''; redrawAddLine(); } }];
+        data().goals.forEach(g => items.push({ label: String(g.t || 'Goal').split('\n')[0].slice(0, 60) + (g.id === addGid ? ' ✓' : ''), run: () => { addGid = g.id; redrawAddLine(); } }));
+        if (VN.menu) VN.menu(gb, items);
+      });
+      const home = $(':scope > .vn-bs-home', sc), bar = $(':scope > .vn-bs-scope', sc);
+      if (home) home.before(al); else if (bar) bar.after(al); else sc.insertBefore(al, sc.firstChild);
+      // A redraw while you were typing: keep the words and the cursor.
+      if (addHad) { try { inp.focus({ preventScroll: true }); const n = inp.value.length; inp.setSelectionRange(n, n); } catch(e){} }
+    }
+  }
+  function redrawAddLine(){
+    const sc = $('#dump-scroll', sheet() || document); if (!sc) return;
+    const al = $(':scope > .vn-bs-addline', sc); if (al) al.remove();
+    paintAddLine(sc, data()); addFocus();
+  }
+  function addFocus(){
+    const s = sheet();
+    if (!s) { call('dumpOpen'); setTimeout(addFocus, 120); return; }
+    let inp = $('#dump-scroll > .vn-bs-addline .vn-bs-addin', s);
+    if (!inp) { if (tab() !== 'goals') { call('dumpTab', 'inbox'); } paint(); inp = $('#dump-scroll > .vn-bs-addline .vn-bs-addin', s); }
+    if (!inp) { call('dumpComposeOpen'); return; }   // the team list or the classic list: the composer instead
+    addHad = true;
+    try { inp.focus(); const n = inp.value.length; inp.setSelectionRange(n, n); } catch(e){}
+  }
+  VN.bsAddFocus = addFocus;
+  /* Inbox: the ideas waiting to be sorted. Tap one to sort it. (Build 933:
+     no longer reached; kept so nothing that still calls it breaks.) */
   function inboxSheet(){
     const list = data().inbox;
     if (!list.length) { try { VN.closeSheet(); } catch(e){} return; }
@@ -1423,7 +1497,6 @@
     }
     let L = topHtml(D);
     if (capHere && !capOff) L = '<button type="button" class="vn-bs-hererow" data-here="1"><span>' + esc(linkName(capHere)) + '</span><b>+ Add a task for it</b></button>' + L;   // Build 855
-    if (D.inbox.length) L += '<button type="button" class="vn-bs-inbox" data-inbox="1"><b>Inbox</b><span>' + D.inbox.length + (D.inbox.length === 1 ? ' idea' : ' ideas') + ' to sort</span><i aria-hidden="true">›</i></button>';
     if (goals.length) L += '<h3 class="vn-bs-h">Goals</h3><div class="vn-bs-glist">' + goals.map(goalRow).join('') + '</div>';
     if (week.length) L += '<h3 class="vn-bs-h">This week</h3><div class="vn-bs-tlist" data-list="week">' + week.map(i => taskRow(i)).join('') + '</div>';
     const rest = [];
@@ -1455,13 +1528,14 @@
     if (mo) { const k = mo.getAttribute('data-more'); homeOpen[k] = !homeOpen[k]; lastHome = ''; paint(); }
   }
   function paintHome(s, sc, D){
+    paintAddLine(sc, D);
     let home = $(':scope > .vn-bs-home', sc);
     if (!home) {
       home = document.createElement('div'); home.className = 'vn-bs-home';
       home.addEventListener('click', onHomeClick);
       boxKeys(home, (ev) => { const p = ev.target.closest('.vn-bs-pane[data-pane]'); return p ? p.getAttribute('data-pane') : null; });
-      const bar = $(':scope > .vn-bs-scope', sc);
-      if (bar) bar.after(home); else sc.insertBefore(home, sc.firstChild);
+      const bar = $(':scope > .vn-bs-scope', sc), al = $(':scope > .vn-bs-addline', sc);
+      if (al) al.after(home); else if (bar) bar.after(home); else sc.insertBefore(home, sc.firstChild);
       lastHome = '';
     }
     if (!sc.__vnBsScroll) { sc.__vnBsScroll = 1; sc.addEventListener('scroll', () => { if (s.classList.contains('vn-bs-homeon')) homeTop = sc.scrollTop; }, { passive: true }); }
@@ -1527,6 +1601,7 @@
     } else if (ipb) ipb.remove();
     if (!classic) { if (top) top.remove(); paintHome(s, sc, D); return; }
     const home = $(':scope > .vn-bs-home', sc); if (home) home.remove();
+    const al = $(':scope > .vn-bs-addline', sc); if (al) al.remove();
     lastHome = '';
     if (top) top.remove();
   }

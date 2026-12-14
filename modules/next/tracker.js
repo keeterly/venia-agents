@@ -95,7 +95,7 @@
       + '<button type="button" class="vn-trk-x" data-act="hide" aria-label="Hide the tracker">Hide</button></div>';
     h += '<div class="vn-trk-body">';
     if (!G.length && !T.length) {
-      h += '<p class="vn-trk-empty">Nothing open. Add an idea, a task or a goal and it shows here while you work.</p>';
+      h += '<p class="vn-trk-empty">Nothing open. Add a task below and it shows here while you work.</p>';
     }
     if (G.length) {
       h += '<div class="vn-trk-sec">Next steps</div><div class="vn-trk-list">'
@@ -112,9 +112,6 @@
     // Build 802: Undo sits under the list, so a tick never pushes the rows down.
     h += '</div>';
     if (undo) h += '<div class="vn-trk-undo"><span>Marked “' + esc(String(undo.text).slice(0, 40)) + '” done</span><button type="button" data-act="undo">Undo</button></div>';
-    h += '<div class="vn-trk-foot">'
-      + '<button type="button" class="vn-trk-add" data-act="add">+ Add</button>'
-      + '<button type="button" class="vn-trk-all" data-act="all">Open Brainstorm</button></div>';
     return h;
   }
   function find(kind, id, gid){
@@ -127,7 +124,7 @@
     const b = ev.target.closest && ev.target.closest('[data-act]'); if (!b || !panel.contains(b)) return;
     const a = b.dataset.act;
     if (a === 'hide') { setWanted(false); sync(); return; }
-    if (a === 'add') { call('dumpOpen'); setTimeout(() => call('dumpComposeOpen'), 80); return; }
+    if (a === 'add') { const i = $('.vn-trk-addin', panel); if (i) i.focus(); return; }
     if (a === 'all') { call('dumpOpen'); return; }
     if (a === 'open') { call('dumpOpen'); const g = b.dataset.gid; if (g) setTimeout(() => call('dumpAgendaGo', g), 120); return; }
     if (a === 'tick') {
@@ -152,6 +149,46 @@
     }
   }
   let holdUntil = 0, holdT = null;
+  /* Build 933: add a task right here. Return puts it on the list (a goal
+     chosen on the chip takes it as one of its tasks); nothing opens. */
+  let trkGid = '';
+  function goalName(id){ const g = ((window.STATE && STATE.dump) || []).find(i => i && i.id === id && isGroup(i) && !i.done); return g ? String(g.t || 'Goal').split('\n')[0] : ''; }
+  function footHtml(){
+    return '<div class="vn-trk-foot">'
+      + '<div class="vn-trk-addline"><input type="text" class="vn-trk-addin" autocomplete="off" placeholder="Add a task" aria-label="Add a task">'
+      + '<button type="button" class="vn-trk-goal" data-goalpick="1">Goal</button></div>'
+      + '<button type="button" class="vn-trk-all" data-act="all">Open Brainstorm</button></div>';
+  }
+  function chip(){
+    const b = $('.vn-trk-goal', panel); if (!b) return;
+    const n = trkGid ? goalName(trkGid) : '';
+    if (trkGid && !n) trkGid = '';
+    b.textContent = n ? (n.length > 18 ? n.slice(0, 17) + '…' : n) : 'Goal';
+    b.classList.toggle('on', !!n);
+    const i = $('.vn-trk-addin', panel); if (i) i.placeholder = n ? 'Add a task to this goal' : 'Add a task';
+  }
+  function wireFoot(){
+    const inp = $('.vn-trk-addin', panel), gb = $('.vn-trk-goal', panel);
+    if (inp) inp.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape') { inp.value = ''; inp.blur(); return; }
+      if (ev.key !== 'Enter' || ev.isComposing) return;
+      ev.preventDefault();
+      const t = inp.value.trim(); if (!t) return;
+      const r = typeof window.dumpAddTask === 'function' ? window.dumpAddTask({ t, gid: trkGid || undefined }) : null;
+      if (!r) return;
+      inp.value = '';
+      if (window.showToast) { try { showToast(trkGid ? 'Added to “' + goalName(trkGid) + '”' : 'Added', 'success'); } catch(e){} }
+      last = ''; paint();
+    });
+    if (gb) gb.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const goals = ((window.STATE && STATE.dump) || []).filter(i => i && isGroup(i) && !i.done);
+      const items = [{ head: 'Add it to' }, { label: 'No goal' + (trkGid ? '' : ' ✓'), run: () => { trkGid = ''; chip(); } }];
+      goals.forEach(g => items.push({ label: String(g.t || 'Goal').split('\n')[0].slice(0, 60) + (g.id === trkGid ? ' ✓' : ''), run: () => { trkGid = g.id; chip(); } }));
+      if (VN.menu) VN.menu(gb, items);
+    });
+    chip();
+  }
   function paint(){
     if (!panel || panel.hidden) return;
     if (holdUntil && Date.now() < holdUntil) return;
@@ -159,7 +196,10 @@
     if (s === last) return;
     last = s;
     const sc = $('.vn-trk-body', panel), top = sc ? sc.scrollTop : 0;
-    panel.innerHTML = html();
+    // Build 933: only the list redraws; the add line below it stays as you typed it.
+    let main = $('.vn-trk-main', panel);
+    if (!main) { panel.innerHTML = '<div class="vn-trk-main"></div>' + footHtml(); main = $('.vn-trk-main', panel); wireFoot(); }
+    main.innerHTML = html();
     const sc2 = $('.vn-trk-body', panel); if (sc2) sc2.scrollTop = top;
   }
 
