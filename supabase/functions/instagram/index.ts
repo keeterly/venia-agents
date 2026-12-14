@@ -526,7 +526,15 @@ Deno.serve(async (req: Request) => {
       const day = localDay();
       const { data: today } = await db.from("venia_instagram_insights")
         .select("data, fetched_at").eq("day", day).maybeSingle();
-      const fresh = today && (Date.now() - new Date(String(today.fetched_at)).getTime()) < CACHE_MS;
+      // Build 923: a row read before the last reconnect is not fresh, nor is
+      // a basic-access row once the connection may read statistics, so a
+      // reconnect shows its new numbers at once instead of after an hour.
+      const at = today ? new Date(String(today.fetched_at)).getTime() : 0;
+      const since = row.connected_at ? new Date(String(row.connected_at)).getTime() : 0;
+      // deno-lint-ignore no-explicit-any
+      const was = (today?.data || {}) as any;
+      const fresh = !!today && (Date.now() - at) < CACHE_MS && at >= since
+        && (was.hasInsights || !/manage_insights/.test(String(row.scopes || "")));
       let out: Record<string, unknown>;
       if (fresh && !b.force) out = Object.assign({}, today!.data as Record<string, unknown>, { cached: true });
       else {
