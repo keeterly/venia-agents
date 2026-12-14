@@ -692,7 +692,9 @@
     const payTxt = total ? (paid >= total ? 'All ' + money(total, o.currency) + ' paid' : money(paid, o.currency) + ' of ' + money(total, o.currency) + ' paid, ' + money(total - paid, o.currency) + ' to come') : '';
     // More than three: the first three, then "Show all".
     const more = rows.length > 3 ? '<button type="button" class="vn-row vn-tr-row vn-tr-more" data-more="1"><span class="vn-tr-sn"><b>Show all ' + rows.length + '</b></span></button>' : '';
-    const html = '<div class="vn-tr-h">Making it</div><div class="vn-list">' + rows.map((r, i) => i >= 3 ? r.replace('class="vn-row vn-tr-row"', 'class="vn-row vn-tr-row vn-tr-x"') : r).join('') + more + '</div>'
+    // Build 934: a piece on the wrong product moves to the right one.
+    const fix = VN.production && VN.production.lines && (o.items || []).length ? '<button type="button" class="vn-row vn-tr-row vn-tr-fix" data-lines="1"><span class="vn-tr-sn"><b>Change a piece’s product</b><small>When a line is on the wrong product</small></span><i aria-hidden="true">›</i></button>' : '';
+    const html = '<div class="vn-tr-h">Making it</div><div class="vn-list">' + rows.map((r, i) => i >= 3 ? r.replace('class="vn-row vn-tr-row"', 'class="vn-row vn-tr-row vn-tr-x"') : r).join('') + more + fix + '</div>'
       + (payTxt ? '<div class="vn-tr-h">Payment</div><div class="vn-tr-pay">' + esc(payTxt) + '</div>' : '');
     let p = $(':scope > .vn-tr', body);
     if (!p) {
@@ -700,6 +702,7 @@
       p.addEventListener('click', ev => {
         const b = ev.target.closest('.vn-tr-row'); if (!b) return;
         if (b.dataset.more) { p.classList.add('vn-tr-all'); return; }
+        if (b.dataset.lines && VN.production && VN.production.lines) { VN.production.lines(p.__oid); return; }
         // Build 880: a run whose product is no longer on file opens its own small sheet (Sourcing's).
         if (b.dataset.gone && VN.runGone) { const id = b.dataset.gone; try { closeModal('sl-ord-modal'); } catch(e){} VN.runGone(id); return; }
         // The run page lives in Product's screen: go there, then open it.
@@ -709,6 +712,7 @@
       const nx = $(':scope > .vn-sl-next', body);
       if (nx) nx.insertAdjacentElement('afterend', p); else body.insertBefore(p, body.firstChild);
     }
+    p.__oid = o.id;
     if (p.__html !== html) { p.__html = html; p.innerHTML = rows.length || payTxt ? html : ''; }
   }
 

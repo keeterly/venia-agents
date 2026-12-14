@@ -402,7 +402,9 @@
         : it.st === 'run' ? '<button type="button" class="vn-btn vn-pp-mini" data-orun="' + esc(it.run) + '">Open run</button>' : '';
       // Build 928: a wholesale or private line can be filled from stock
       // instead of made, and switched back.
-      const tog = o.kind !== 'shopify' && it.st !== 'run' ? '<button type="button" class="vn-link vn-pp-tog" data-fs="' + it.ix + '">' + (it.fromStock ? 'Make it instead' : 'Fill from stock') + '</button>'
+      // Build 934: a wholesale or private line can move to another product.
+      const tog = o.kind !== 'shopify' ? (it.st !== 'run' ? '<button type="button" class="vn-link vn-pp-tog" data-fs="' + it.ix + '">' + (it.fromStock ? 'Make it instead' : 'Fill from stock') + '</button>' : '')
+          + '<button type="button" class="vn-link vn-pp-tog" data-chg="' + it.ix + '">Wrong product? Change it</button>'
         : o.kind === 'shopify' && it.title ? '<button type="button" class="vn-link vn-pp-tog" data-pick="' + n + '">' + (it.sid ? 'Wrong product? Change it' : 'Pick its product') + '</button>' : '';
       const sz = it.sizes && szText(it.sizes);
       return '<div class="vn-row vn-pp-strow">' + thumb(s) + '<span class="vn-pp-sn"><b>' + esc((s && s.name) || it.name || 'Item') + ' × ' + it.qty + '</b><small>'
@@ -413,6 +415,7 @@
     const opts = o.kind !== 'shopify' ? { action: { label: 'Open order', run: () => { try { VN.closeSheet(); } catch(e){} call('slOpenOrderDetail', o.id); } } } : null;
     const b = VN.sheet(o.who, '<div class="vn-pp-ps"><p class="vn-pp-psub">' + esc(sub) + '</p><div class="vn-list">' + o.items.map(row).join('') + '</div>' + note + '</div>', opts);
     (b.closest('.vn-sheet') || b).addEventListener('click', ev => {
+      const cg = ev.target.closest('[data-chg]'); if (cg) { changeLine(o.id, parseInt(cg.dataset.chg, 10), () => setTimeout(() => orderSheet(key), 80)); return; }
       const fs = ev.target.closest('[data-fs]'); if (fs) { setFromStock(o.id, parseInt(fs.dataset.fs, 10)); setTimeout(() => orderSheet(key), 80); return; }
       const pk = ev.target.closest('[data-pick]'); if (pk) { const it = o.items[parseInt(pk.dataset.pick, 10)]; if (it) pickSheet(it.title, sid => { remember(it.title, sid); memo = null; VN.schedule(); setTimeout(() => orderSheet(key), 80); }); return; }
       const t = ev.target.closest('[data-st]'); if (t) { const it = o.items[parseInt(t.dataset.n, 10)] || {}; try { VN.closeSheet(); } catch(e){} startFor(t.dataset.st, parseInt(t.dataset.q, 10) || 1, it.sizes && Object.keys(it.sizes).length ? it.sizes : null); return; }
@@ -439,6 +442,63 @@
     setTimeout(() => startSheet({ season: String(s.season || '').trim(), sid, qty, sizes }), 80);
   }
   let XSZ = {};
+  /* ── Build 934: move an order line to another product ──────────────
+     Keeter: wholesale and private lines get "Wrong product? Change it" like
+     Shopify lines. The line keeps its colour, sizes, quantity and price; its
+     styleId (and the name, which carries the product's code) move. If the old
+     product's open run in that colour was counting it, the units follow:
+     from a draft run they move to the new product's run (ppMoveRunUnits); a
+     placed run is left alone and said so. */
+  const findOrder = id => (ST().slOrders || []).find(x => x && x.id === id);
+  function changeLine(orderId, ix, after){
+    const o = findOrder(orderId), it = o && (o.items || [])[ix]; if (!it) return;
+    const old = (ST().styles || []).find(x => x && x.id === it.styleId);
+    const nm = (old && old.name) || String(it.name || '').replace(/^\S+-\S+-\S+\s+/, '') || 'this piece';
+    pickSheet(nm, sid => moveLine(orderId, ix, sid, after), nm);
+  }
+  function moveLine(orderId, ix, sid, after){
+    const o = findOrder(orderId), it = o && (o.items || [])[ix]; if (!it || !fn('slOrderCommit')) return;
+    if (it.styleId === sid) { if (after) after(); return; }
+    const ns = (ST().styles || []).find(x => x && x.id === sid); if (!ns) return;
+    const oldSid = it.styleId, os = (ST().styles || []).find(x => x && x.id === oldSid);
+    let runs = []; try { runs = window.rsRuns().filter(p => (fn('poOpen') ? window.poOpen(p) : true)); } catch(e){}
+    const oldRun = it.fromStock ? null : runs.find(p => runSid(p) === oldSid && sameCol(p.colour, it.color || it.colour));
+    const qty = (function(){ try { return window.ppItemUnits(it); } catch(e){ return parseInt(it.qty, 10) || 0; } })();
+    const items = (o.items || []).map((x, n) => n !== ix ? x : Object.assign({}, x, { styleId: sid, name: (ns.styleId ? ns.styleId + ' ' : '') + (ns.name || '') }));
+    call('slOrderCommit', orderId, { items });
+    memo = null; VN.schedule();
+    const done = msg => { try { window.showToast(msg, 'success'); } catch(e){} if (after) after(); };
+    const was = (os && os.name) || String(it.name || '').replace(/^\S+-\S+-\S+\s+/, '') || 'old product', now = ns.name || 'the new product';
+    const runHas = oldRun ? ((((oldRun.items || [])[0]) || {}).qty || oldRun.units || 0) : 0;
+    if (!oldRun || !(runHas > 0) || !(qty > 0)) { done('That piece is now ' + now); return; }
+    if ((oldRun.status || 'draft') !== 'draft') { done('That piece is now ' + now + '. The run for ' + was + ' is placed with the factory, so change it on its run page.'); return; }
+    const b = VN.sheet('Move its units too?', '<div class="vn-pp-ps"><p class="vn-pp-psub">' + esc('The draft run for ' + was + ' was counting ' + plural2(Math.min(qty, runHas), 'unit') + ' for this order. Move ' + (Math.min(qty, runHas) === 1 ? 'it' : 'them') + ' to ' + now + '?') + '</p>'
+      + '<div class="vn-pp-acts"><button type="button" class="vn-btn" data-mv="1">' + esc('Move ' + plural2(Math.min(qty, runHas), 'unit')) + '</button><button type="button" class="vn-btn" data-mv="0">Leave the runs</button></div></div>');
+    (b.closest('.vn-sheet') || b).addEventListener('click', ev => {
+      const t = ev.target.closest('[data-mv]'); if (!t) return;
+      try { VN.closeSheet(); } catch(e){}
+      if (t.dataset.mv !== '1') { done('That piece is now ' + now + '. The runs are as they were.'); return; }
+      const res = fn('ppMoveRunUnits') ? window.ppMoveRunUnits(oldRun.id, sid, qty, it.sizes || null) : null;
+      memo = null; VN.schedule();
+      if (!res) { done('That piece is now ' + now + '. The units couldn’t be moved; change the runs on their pages.'); return; }
+      done('Moved ' + plural2(res.moved, 'unit') + ' to ' + now + (res.placed && res.placed.length ? ' (its run is placed, so add them there by hand)' : res.created && res.created.length ? ', in a new draft run' : ''));
+    });
+  }
+  // Sales' order sheet: each piece, with "Change product".
+  function linesSheet(orderId){
+    const o = findOrder(orderId); if (!o) return;
+    const body = () => '<div class="vn-list">' + (o.items || []).map((it, n) => {
+      if (!it) return '';
+      const s = (ST().styles || []).find(x => x && x.id === it.styleId);
+      return '<div class="vn-row vn-pp-strow">' + thumb(s) + '<span class="vn-pp-sn"><b>' + esc((s && s.name) || it.name || 'Item') + ' × ' + (it.qty || 0) + '</b><small>' + esc([it.color || it.colour, szText(it.sizes), s ? pickSub(s) : 'Not a product in VENIA OS'].filter(Boolean).join(' · ')) + '</small>'
+        + '<button type="button" class="vn-link vn-pp-tog" data-chg="' + n + '">' + (s ? 'Wrong product? Change it' : 'Pick its product') + '</button></span></div>';
+    }).join('') + '</div>';
+    const b = VN.sheet('Pieces on ' + (o.account || 'this order'), '<div class="vn-pp-lines">' + body() + '</div>');
+    (b.closest('.vn-sheet') || b).addEventListener('click', ev => {
+      const cg = ev.target.closest('[data-chg]'); if (!cg) return;
+      changeLine(orderId, parseInt(cg.dataset.chg, 10), () => setTimeout(() => linesSheet(orderId), 80));
+    });
+  }
   // Build 932: point a Shopify line at the right product. Remembered on the
   // product by the line's name, and taken off any other product first.
   function remember(title, sid){
@@ -455,13 +515,13 @@
     try { window.showToast('“' + title + '” now counts as ' + ((s && s.name) || 'that product'), 'success'); } catch(e){}
   }
   const pickSub = x => [x.season, x.fabric, x.colors, x.status === 'concept' ? 'concept' : '', stockOf(x) ? stockOf(x) + ' in stock' : ''].filter(Boolean).join(' · ');
-  function pickSheet(title, done){
+  function pickSheet(title, done, what){
     const P = { q: String(title || '').replace(/[^A-Za-z0-9 ]+/g, ' ').trim().split(/\s+/)[0] || '' };
     const body = () => {
       const styles = (ST().styles || []).filter(x => x && x.status !== 'archived');
       const q = P.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const hits = q.length ? styles.filter(x => q.every(w => ((x.name || '') + ' ' + (x.fabric || '') + ' ' + (x.colors || '') + ' ' + (x.styleId || '') + ' ' + (x.season || '')).toLowerCase().indexOf(w) >= 0)).slice(0, 12) : [];
-      return '<p class="vn-pp-psub">Which product is “' + esc(title) + '”? Orders with this name will count as it from now on.</p>'
+      return '<p class="vn-pp-psub">' + (what ? 'Which product should ' + esc(what) + ' be? Its colour, sizes and price stay.' : 'Which product is “' + esc(title) + '”? Orders with this name will count as it from now on.') + '</p>'
         + '<input type="search" class="vn-pp-oneq vn-pp-stsearch" data-f="pq" placeholder="Find a product" aria-label="Find a product" autocomplete="off" value="' + esc(P.q) + '">'
         + (hits.length ? '<div class="vn-list">' + hits.map(x => '<button type="button" class="vn-row vn-pp-allrow vn-pp-hit" data-pid="' + esc(x.id) + '">' + thumb(x) + '<span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc(pickSub(x)) + '</small></span><span class="vn-rt">Pick</span></button>').join('') + '</div>' : '<div class="vn-pp-empty">No product matches.</div>');
     };
@@ -1319,5 +1379,5 @@
     });
   }
 
-  VN.production = { paint, primary, timeline, inventory, stock, start: o => startSheet(o), repaint: () => { memo = null; const r = document.getElementById('production-content'); if (r) paint(r, true); } };
+  VN.production = { paint, primary, timeline, inventory, stock, start: o => startSheet(o), lines: id => linesSheet(id), repaint: () => { memo = null; const r = document.getElementById('production-content'); if (r) paint(r, true); } };
 })();
