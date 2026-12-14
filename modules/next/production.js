@@ -25,7 +25,7 @@
   const ST = () => window.STATE || {};
 
   /* view state (not stored): which folded parts are open */
-  const V = { qty: false, all: false, gone: false, held: false };
+  const V = { qty: false, all: false, gone: false, held: false, done: false };
   /* Build 912: Keeter Dec 13: "It should help all pieces that need to be
      produced." Production opens on every season at once (Core's runs were
      hidden while SS27 was picked); the title's season pill narrows it. In
@@ -90,7 +90,9 @@
     const info = runs.map(runInfo);
     const order = { bad: 0, warn: 1, ok: 2 };
     info.sort((a, b) => (order[a.st] - order[b.st]) || String((a.s || {}).name || '').localeCompare(String((b.s || {}).name || '')));
-    return { sea, all, rows, make, cands, info };
+    const d = { sea, all, rows, make, cands, info };
+    d.orders = ordersData(d);   // Build 924
+    return d;
   }
 
   function topHtml(d){
@@ -119,14 +121,14 @@
       + '</div>';
     return h;
   }
-  function runRow(x, st){
+  function runRow(x, st, forTxt){
     let nm = (x.s && x.s.name) || (((x.po.items || [])[0] || {}).name) || x.po.id, code = (x.s && x.s.styleId) || '';
     // A line named "VN-SS27-UB01 HORDEUM SHORTS": the code reads under the name.
     const mm = !x.s && /^([A-Z]{2,}-[A-Z0-9-]+)\s+(.+)$/.exec(nm); if (mm) { code = mm[1]; nm = mm[2]; }
     const col = x.po.colour || (x.s && x.s.colors) || '';
     const one = noSea(x.po) ? 'No season' + (x.po.oneOff && x.po.oneOff.who ? ', for ' + x.po.oneOff.who : '') : '';
     const sea = allSea() && !noSea(x.po) ? String(x.po.season || '').trim() : '';
-    const sub = [one, col, x.units + ' unit' + (x.units === 1 ? '' : 's'), x.who, sea || code].filter(Boolean).join(' · ');
+    const sub = [one, col, x.units + ' unit' + (x.units === 1 ? '' : 's'), forTxt || '', x.who, sea || code].filter(Boolean).join(' · ');
     // Build 820: one next step per run; the rest to settle is on its run page.
     const why = st === 'bad' ? (x.dc.short || ST_L.bad) : '';
     return '<button type="button" class="vn-row vn-pp-run vn-g-row" data-run="' + esc(x.po.id) + '"><span class="vn-pp-dot ' + st + '" aria-hidden="true"></span>'
@@ -193,66 +195,267 @@
     });
     return Object.values(out).sort((a, b) => b.qty - a.qty);
   }
+  /* ── Build 924: Production as one story ─────────────────────────────
+     Keeter Dec 13: "Product | Production is confusing to me ... Runs and
+     Purchase orders -- is this all the styles being ordered?" The page now
+     reads top to bottom as who is waiting, what is being made for them, and
+     what to buy:
+       Orders to fill  open wholesale and private orders from Sales, and
+                       Shopify orders not yet sent (read live, read only);
+                       each piece says on a run, in stock, or not started.
+       Making          products not started yet (with Start production), then
+                       one row per run saying who it is for ("for Devastator
+                       2 · Alicia 1 · stock 5") and its next step.
+       To buy          fabric to order, every purchase order folded under it.
+     "+ Private order" saves an order in Sales (kind 'private'), so private
+     clients sit alongside wholesale buyers. Nothing here writes Shopify. */
+  const SHOP = { at: 0, orders: null, err: '', busy: false };
+  const shopOn = () => { try { return typeof window.shopifyConnected === 'function' ? !!window.shopifyConnected() : !!window._shopifyServerConfigured; } catch(e){ return false; } };
+  function shopFetch(){
+    if (SHOP.busy || Date.now() - SHOP.at < 5 * 60e3 || !shopOn() || typeof window.shopifyProxy !== 'function') return;
+    SHOP.busy = true;
+    window.shopifyProxy('orders', { status: 'open', limit: 50 }).then(d => {
+      SHOP.orders = (d && d.orders) || []; SHOP.err = '';
+    }).catch(e => { SHOP.err = String((e && e.message) || e || 'error'); }).then(() => {
+      SHOP.at = Date.now(); SHOP.busy = false; memo = null; VN.schedule();
+    });
+  }
+  const normT = t => String(t || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+  const STOPW = { THE: 1, AND: 1, IN: 1, OF: 1, A: 1 };
+  function styleForLine(li){
+    const styles = (ST().styles || []).filter(x => x && x.status !== 'archived');
+    const pid = li.product_id != null ? String(li.product_id) : '';
+    if (pid && fn('styleShopifyIds')) { const s = styles.find(x => window.styleShopifyIds(x).indexOf(pid) >= 0); if (s) return s; }
+    if (li.sku && fn('invSkuStyleId')) { const id = window.invSkuStyleId(li.sku); const s = id && styles.find(x => x.id === id); if (s) return s; }
+    const t = normT(li.title); if (!t) return null;
+    // Several records can share one name (a product and its samples): the
+    // one with an open run, else the one sold in the shop, else the newest.
+    let runs = []; try { runs = window.rsRuns().filter(p => (fn('poOpen') ? window.poOpen(p) : true)); } catch(e){}
+    const pick = list => list.slice().sort((a, b) => ((runs.some(p => runSid(p) === b.id) ? 1 : 0) - (runs.some(p => runSid(p) === a.id) ? 1 : 0))
+      || (((b.shopifySkus || []).length ? 1 : 0) - ((a.shopifySkus || []).length ? 1 : 0)) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0];
+    const ex = styles.filter(x => normT(x.name) === t); if (ex.length) return pick(ex);
+    // Words shared with the product name ("Vivienne Duster" is VIVIENNE -
+    // SINGLE LAYER DUSTER, not VIVIENNE COAT): two at least, one clear best.
+    const want = t.split(' ').filter(w => w.length > 1 && !STOPW[w]);
+    let bs = 0, top = [];
+    styles.forEach(x => { const have = normT(x.name).split(' '); const n = want.filter(w => have.indexOf(w) >= 0).length; if (n > bs) { bs = n; top = [x]; } else if (n && n === bs) top.push(x); });
+    if (bs < 2 || !top.length || new Set(top.map(x => normT(x.name))).size > 1) return null;
+    return pick(top);
+  }
+  const sameCol = (a, b) => { a = String(a || '').trim().toLowerCase(); b = String(b || '').trim().toLowerCase(); return !a || !b || a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0; };
+  const runSid = po => { const s = fn('rsStyle') ? window.rsStyle(po) : null; return (s && s.id) || po.styleId || ((po.items || [])[0] || {}).styleId || ''; };
+  function ordersData(d){
+    const out = [];
+    const sea = d.all ? '' : d.sea;
+    (((window.VeniaOS && window.VeniaOS.get('sales.orders')) || ST().slOrders) || []).forEach(o => {
+      if (!o || ['draft', 'cancelled', 'shipped', 'delivered'].includes(o.status) || o.inventoryApplied) return;
+      let os = ''; try { os = window.ppOrderSeason(o) || ''; } catch(e){}
+      if (sea && os && os !== sea) return;
+      const items = (o.items || []).filter(it => it && (parseInt(it.qty, 10) || 0) > 0).map(it => ({ sid: it.styleId || '', name: it.name || '', color: it.color || it.colour || '', qty: (function(){ try { return window.ppItemUnits(it); } catch(e){ return parseInt(it.qty, 10) || 0; } })() }));
+      if (!items.length) return;
+      out.push({ kind: o.kind === 'private' ? 'private' : 'sales', id: o.id, who: o.account || 'Order', when: String(o.deliveryDate || o.shipStart || '').slice(0, 10), items, sea: os });
+    });
+    (SHOP.orders || []).forEach(o => {
+      if (!o || o.cancelled_at || ['refunded', 'voided'].includes(o.financial_status) || !(o.fulfillment_status == null || o.fulfillment_status === 'partial')) return;
+      const items = (o.line_items || []).map(li => {
+        const q = li.fulfillable_quantity != null ? li.fulfillable_quantity : li.quantity;
+        if (!(q > 0) || li.gift_card) return null;
+        const s = styleForLine(li);
+        return { sid: s ? s.id : '', name: (s && s.name) || li.title || li.name || '', color: '', qty: q, size: li.variant_title || '' };
+      }).filter(Boolean);
+      if (!items.length) return;
+      const c = o.customer || {}, b = o.billing_address || o.shipping_address || {};
+      const who = [c.first_name, c.last_name].filter(Boolean).join(' ') || b.name || o.email || 'Shopify customer';
+      out.push({ kind: 'shopify', id: String(o.id), num: o.name || ('#' + (o.order_number || '')), who, when: String(o.created_at || '').slice(0, 10), items, paid: o.financial_status });
+    });
+    // What each piece rests on: an open run of the product in its colour,
+    // else stock, else nothing yet. Runs get the list of who they are for.
+    let runs = []; try { runs = window.rsRuns().filter(p => (fn('poOpen') ? window.poOpen(p) : true)); } catch(e){}
+    const forRun = {};
+    out.forEach(o => o.items.forEach(it => {
+      it.st = 'none';
+      if (!it.sid || !(ST().styles || []).some(x => x && x.id === it.sid)) { it.st = 'unknown'; return; }
+      const run = runs.find(p => runSid(p) === it.sid && sameCol(p.colour, it.color));
+      if (run) { it.st = 'run'; it.run = run.id; it.placed = (run.status || 'draft') !== 'draft'; (forRun[run.id] = forRun[run.id] || []).push({ who: o.who, qty: it.qty }); return; }
+      const s = (ST().styles || []).find(x => x && x.id === it.sid);
+      let have = 0; try { have = s ? window.invStockEffective(s).units : 0; } catch(e){}
+      if (have >= it.qty) it.st = 'stock';
+    }));
+    out.forEach(o => { o.n = o.items.reduce((a, it) => a + it.qty, 0); o.todo = o.items.filter(it => it.st === 'none').length; o.unknown = o.items.filter(it => it.st === 'unknown').length; });
+    out.sort((a, b) => (b.todo - a.todo) || String(a.when || '9').localeCompare(String(b.when || '9')));
+    return { list: out, forRun };
+  }
+  const firstName = w => { const t = String(w || '').trim(); return t.split(/\s+/)[0] || t; };
+  function forLine(x, D){
+    const f = D.forRun[x.po.id] || []; if (!f.length) return '';
+    const by = {}; f.forEach(y => { by[y.who] = (by[y.who] || 0) + y.qty; });
+    const sum = f.reduce((a, y) => a + y.qty, 0);
+    const bits = Object.keys(by).map(k => firstName(k) + ' ' + by[k]);
+    if (x.units > sum) bits.push('stock ' + (x.units - sum));
+    return 'for ' + bits.join(' · ');
+  }
+  const ST_PIECE = { run: 'On a run', stock: 'In stock', none: 'Not started', unknown: 'Not in VENIA OS' };
+  function orderRow(o){
+    const sub = [o.kind === 'shopify' ? 'Shopify ' + o.num : o.kind === 'private' ? 'Private order' : '', plural2(o.n, 'piece'), o.when ? (o.kind === 'shopify' ? 'ordered ' : 'deliver by ') + vDate(o.when) : ''].filter(Boolean).join(' · ');
+    const tone = o.todo ? 'warn' : o.unknown ? 'warn' : 'ok';
+    const rt = o.todo ? o.todo + ' not started' : o.unknown ? o.unknown + ' to match' : o.items.every(it => it.st === 'stock') ? 'In stock' : 'Being made';
+    return '<button type="button" class="vn-row vn-pp-run vn-pp-ord" data-ord="' + esc(o.kind + ':' + o.id) + '"><span class="vn-pp-dot ' + tone + '" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(o.who) + '</b><small>' + esc(sub) + '</small></span>'
+      + '<span class="vn-pp-nx"><b class="' + tone + '">' + esc(rt) + '</b></span><i aria-hidden="true">›</i></button>';
+  }
+  function ordersHtml(d){
+    const D = d.orders;
+    let h = '<div class="vn-sec vn-pp-sec vn-pp-sec-a"><span>Orders to fill</span>' + (D.list.length ? '<b>' + D.list.length + '</b>' : '') + '<button type="button" class="vn-pp-add" data-a="private">+ Private order</button></div>';
+    if (D.list.length) h += '<div class="vn-list">' + D.list.map(orderRow).join('') + '</div>';
+    else h += '<div class="vn-pp-empty">No open orders' + (d.all ? '' : ' for ' + esc(d.sea)) + '.</div>';
+    if (shopOn() && SHOP.err && !SHOP.orders) h += '<p class="vn-pp-fnote">Shopify orders couldn’t be read just now. They show here once it answers.</p>';
+    else if (shopOn() && !SHOP.at) h += '<p class="vn-pp-fnote">Reading Shopify orders…</p>';
+    return h;
+  }
   function planHtml(d){
-    const make = d.rows.filter(r => r.toMake > 0 || r.run);
-    const units = make.reduce((a, r) => a + r.toMake, 0);
     const c = { bad: 0, warn: 0, ok: 0 }; d.info.forEach(x => c[x.st]++);
-    // Build 820: the runs counted are the ones listed (runs for products no
-    // longer in the line have their own row and are not counted here).
-    const bits = [plural2(make.length, 'product') + ', ' + units + ' units', plural2(d.info.filter(x => x.s).length, 'run')];
-    if (c.bad) bits.push(c.bad + " can't make delivery");
-    let h = '<div class="vn-pp-hrow"><div class="vn-pp-h">' + esc(d.all ? 'Everything to make' : d.sea + ' plan') + '</div><button type="button" class="vn-pp-info" data-a="info" aria-label="How the plan works">ⓘ</button></div>'
-      + '<div class="vn-pp-line">' + esc(bits.join(' · ')) + '</div>';
-    // Build 831: the same fabric total Sourcing shows (VN.fabricTotal), so
-    // the two never disagree. This season's runs are part of it.
+    let h = ordersHtml(d);
+    // Making: what is not started yet first, then every run.
+    const needs = d.cands, held = d.rows.filter(r => r.s.ppHold && r.toPlan > 0 && !r.run);
+    const seen = new Set(needs.map(r => r.s.id));
+    const extra = [];
+    d.orders.list.forEach(o => o.items.forEach(it => {
+      if (it.st !== 'none' || seen.has(it.sid)) return;
+      const e = extra.find(x => x.sid === it.sid);
+      if (e) { e.qty += it.qty; e.who.push(o.who); } else extra.push({ sid: it.sid, qty: it.qty, who: [o.who] });
+    }));
+    const gone = d.info.filter(x => !x.s), live = d.info.filter(x => x.s);
+    const order = ['bad', 'warn', 'ok'];
+    live.sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st));
+    const nMaking = needs.length + extra.length + live.length;
+    h += '<div class="vn-sec vn-pp-sec vn-pp-sec-a" id="vn-pp-runs-h"><span>Making</span>' + (nMaking ? '<b>' + nMaking + '</b>' : '') + '<button type="button" class="vn-pp-info" data-a="info" aria-label="How the plan works">ⓘ</button></div>';
+    if (c.bad) h += '<div class="vn-pp-line">' + esc(plural2(c.bad, 'run') + " can't make delivery") + '</div>';
+    h += '<div class="vn-list">';
+    needs.forEach(r => {
+      const del = r.deliverBy ? 'deliver by ' + vDate(r.deliverBy) : '';
+      const sub = ['Make ' + r.toPlan, rowSizes(r), del, d.all ? r.sea : ''].filter(Boolean).join(' · ');
+      h += '<button type="button" class="vn-row vn-pp-run vn-pp-need vn-g-row" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot warn" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || 'Untitled') + '</b><small>' + esc(sub) + '</small></span>'
+        + '<span class="vn-pp-nx"><b class="warn">Not started</b></span><i aria-hidden="true">›</i></button>';
+    });
+    extra.forEach(e => {
+      const s = (ST().styles || []).find(x => x && x.id === e.sid) || {};
+      const sub = ['Make ' + e.qty, 'for ' + [...new Set(e.who.map(firstName))].join(' · '), String(s.season || '').trim()].filter(Boolean).join(' · ');
+      h += '<button type="button" class="vn-row vn-pp-run vn-pp-need" data-start="' + esc(e.sid) + '" data-q="' + e.qty + '"><span class="vn-pp-dot warn" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(s.name || 'Untitled') + '</b><small>' + esc(sub) + '</small></span>'
+        + '<span class="vn-pp-nx"><b class="warn">Not started</b></span><i aria-hidden="true">›</i></button>';
+    });
+    live.forEach(x => { h += runRow(x, x.st, forLine(x, d.orders)); });
+    if (gone.length) {
+      h += '<button type="button" class="vn-row vn-pp-allrow vn-pp-gone" data-a="gone"><span class="vn-pp-sn"><b>' + plural2(gone.length, 'run') + ' for products no longer in the line</b>'
+        + '<small>Open one to see its factory and code.</small></span><span class="vn-rt">' + (V.gone ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>';
+      if (V.gone) gone.forEach(x => { h += runRow(x, x.st, forLine(x, d.orders)); });
+    }
+    h += '</div>';
+    if (!nMaking && !gone.length) h += '<div class="vn-pp-empty">Nothing being made' + (d.all ? '' : ' for ' + esc(d.sea)) + '. Start production to begin a run.</div>';
+    const done = d.rows.filter(r => r.toMake > 0 && r.toPlan <= 0 && !r.run);
+    const folds = [];
+    if (done.length) folds.push('<button type="button" class="vn-row vn-pp-allrow" data-a="done"><span class="vn-pp-sn"><b>' + plural2(done.length, 'product') + ' already covered</b><small>In stock, on order or shipped: nothing more to make</small></span><span class="vn-rt">' + (V.done ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>'
+      + (V.done ? done.map(r => {
+        const have = [r.stock ? r.stock + ' in stock' : '', r.onPo ? r.onPo + ' on order' : '', r.shipped ? r.shipped + ' shipped' : ''].filter(Boolean).join(', ');
+        return '<button type="button" class="vn-row vn-pp-run" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot ok" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || 'Untitled') + '</b><small>' + esc('Make ' + r.toMake + (have ? ' · covered: ' + have : '')) + '</small></span><i aria-hidden="true">›</i></button>';
+      }).join('') : ''));
+    if (held.length) folds.push('<button type="button" class="vn-row vn-pp-allrow" data-a="held"><span class="vn-pp-sn"><b>' + plural2(held.length, 'product') + ' on hold</b><small>Kept out of the plan until released: ' + esc(held.slice(0, 3).map(r => r.s.name).join(', ')) + '</small></span><span class="vn-rt">' + (V.held ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>'
+      + (V.held ? held.map(r => '<button type="button" class="vn-row vn-pp-run" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || '') + '</b><small>' + esc('Make ' + r.toPlan + ' when released') + '</small></span><i aria-hidden="true">›</i></button>').join('') : ''));
+    if (!d.all) folds.push('<button type="button" class="vn-row vn-pp-allrow" data-a="qty"><span class="vn-pp-sn"><b>Quantities for every ' + esc(d.sea) + ' product</b><small>Ordered, Extra and what is in hand, as a table</small></span><span class="vn-rt">' + (V.qty ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>');
+    if (folds.length) h += '<div class="vn-list vn-pp-folds">' + folds.join('') + '</div>';
+    return h;
+  }
+  function buyHtml(){
+    let h = '<div class="vn-sec vn-pp-sec vn-pp-sec-a"><span>To buy</span></div><div class="vn-list">';
     const ft = VN.fabricTotal ? VN.fabricTotal() : null;
     if (ft && ft.short.length) {
       const one = r => ft.num(r.toOrder) + ' ' + ft.unitWord(r.m.unit || r.unit) + ' ' + (r.m.name || '');
-      h += '<div class="vn-list"><button type="button" class="vn-row vn-pp-allrow vn-pp-fab" data-a="fabric"><span class="vn-pp-sn"><b>Fabric to order</b><small>'
+      h += '<button type="button" class="vn-row vn-pp-allrow vn-pp-fab" data-a="fabric"><span class="vn-pp-sn"><b>Fabric to order</b><small>'
         + esc(plural2(ft.short.length, 'fabric') + ': ' + ft.short.slice(0, 2).map(one).join(', ') + (ft.short.length > 2 ? ', +' + (ft.short.length - 2) + ' more' : ''))
-        + '</small></span><span class="vn-rt warn">' + esc(ft.text || ft.short.map(r => ft.num(r.toOrder) + ' ' + ft.unitWord(r.m.unit || r.unit)).join(' · ')) + '</span><i aria-hidden="true">›</i></button></div>';
-    }
-    const needs = d.cands, held = d.rows.filter(r => r.s.ppHold && r.toPlan > 0 && !r.run);
-    if (needs.length) {
-      h += secH('Needs a run', needs.length, 'warn') + '<div class="vn-list">' + needs.map(r => {
-        const del = r.deliverBy ? 'deliver by ' + vDate(r.deliverBy) : '';
-        const sub = ['Make ' + r.toPlan, rowSizes(r), del, d.all ? r.sea : ''].filter(Boolean).join(' · ');
-        return '<button type="button" class="vn-row vn-pp-run vn-pp-need vn-g-row" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot warn" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || 'Untitled') + '</b><small>' + esc(sub) + '</small></span>'
-          + '<span class="vn-pp-nx"><b class="warn">No run yet</b></span><i aria-hidden="true">›</i></button>';
-      }).join('') + '</div>';
-    }
-    if (d.info.length) {
-      const order = ['bad', 'warn', 'ok'];
-      const list = d.info.slice().sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st));
-      const gone = list.filter(x => !x.s), live = list.filter(x => x.s);
-      h += secH('In progress', live.length, c.bad ? 'bad' : c.warn ? 'warn' : 'ok', 'vn-pp-runs-h') + '<div class="vn-list">' + live.map(x => runRow(x, x.st)).join('');
-      if (gone.length) {
-        h += '<button type="button" class="vn-row vn-pp-allrow vn-pp-gone" data-a="gone"><span class="vn-pp-sn"><b>' + plural2(gone.length, 'run') + ' for products no longer in the line</b>'
-          + '<small>Open one to see its factory and code.</small></span><span class="vn-rt">' + (V.gone ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>';
-        if (V.gone) gone.forEach(x => { h += runRow(x, x.st); });
-      }
-      h += '</div>';
-    }
-    const done = d.rows.filter(r => r.toMake > 0 && r.toPlan <= 0 && !r.run);
-    if (done.length) {
-      h += secH('Done', done.length, 'ok') + '<div class="vn-list">' + done.map(r => {
-        const have = [r.stock ? r.stock + ' in stock' : '', r.onPo ? r.onPo + ' on order' : '', r.shipped ? r.shipped + ' shipped' : ''].filter(Boolean).join(', ');
-        return '<button type="button" class="vn-row vn-pp-run" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot ok" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || 'Untitled') + '</b><small>' + esc('Make ' + r.toMake + (have ? ' · covered: ' + have : '')) + '</small></span><i aria-hidden="true">›</i></button>';
-      }).join('') + '</div>';
-    }
-    if (held.length) {
-      h += '<div class="vn-list vn-pp-heldw"><button type="button" class="vn-row vn-pp-allrow" data-a="held"><span class="vn-pp-sn"><b>' + plural2(held.length, 'product') + ' on hold</b><small>Kept out of the plan until released: ' + esc(held.slice(0, 3).map(r => r.s.name).join(', ')) + '</small></span><span class="vn-rt">' + (V.held ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button>'
-        + (V.held ? held.map(r => '<button type="button" class="vn-row vn-pp-run" data-prod="' + esc(r.s.id) + '"><span class="vn-pp-dot" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(r.s.name || '') + '</b><small>' + esc('Make ' + r.toPlan + ' when released') + '</small></span><i aria-hidden="true">›</i></button>').join('') : '') + '</div>';
-    }
-    if (!needs.length && !d.info.length && !done.length) h += '<div class="vn-pp-empty">Nothing to make for ' + esc(d.all ? 'any season' : d.sea) + ' yet. Add Extra to a product to plan stock.</div>';
-    if (!d.all) h += '<div class="vn-list vn-pp-qtyw"><button type="button" class="vn-row vn-pp-allrow" data-a="qty"><span class="vn-pp-sn"><b>Quantities for every ' + esc(d.sea) + ' product</b><small>Ordered, Extra and what is in hand, as a table</small></span><span class="vn-rt">' + (V.qty ? 'Hide' : 'Show') + '</span><i aria-hidden="true">›</i></button></div>';
-    return h;
+        + '</small></span><span class="vn-rt warn">' + esc(ft.text || ft.short.map(r => ft.num(r.toOrder) + ' ' + ft.unitWord(r.m.unit || r.unit)).join(' · ')) + '</span><i aria-hidden="true">›</i></button>';
+    } else h += '<div class="vn-row vn-pp-allrow"><span class="vn-pp-sn"><b>Fabric</b><small>Every open run’s fabric is ordered or in stock</small></span></div>';
+    return h + allHtml() + '</div>';
+  }
+  function orderSheet(key){
+    const d = data();
+    const o = d.orders.list.find(x => x.kind + ':' + x.id === key); if (!o) return;
+    const row = it => {
+      const s = it.sid ? (ST().styles || []).find(x => x && x.id === it.sid) : null;
+      const st = it.st === 'run' ? (it.placed ? 'Being made' : 'On a draft run') : ST_PIECE[it.st];
+      const btn = it.st === 'none' ? '<button type="button" class="vn-btn vn-pp-mini" data-st="' + esc(it.sid) + '" data-q="' + it.qty + '">Start</button>'
+        : it.st === 'run' ? '<button type="button" class="vn-btn vn-pp-mini" data-orun="' + esc(it.run) + '">Open run</button>' : '';
+      return '<div class="vn-row vn-pp-strow"><span class="vn-pp-dot ' + (it.st === 'none' || it.st === 'unknown' ? 'warn' : 'ok') + '" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc((s && s.name) || it.name || 'Item') + ' × ' + it.qty + '</b><small>'
+        + esc([it.color, it.size, st].filter(Boolean).join(' · ')) + '</small></span>' + btn + '</div>';
+    };
+    const sub = o.kind === 'shopify' ? 'Shopify ' + o.num + ' · ordered ' + vDate(o.when) + (o.paid ? ' · ' + String(o.paid).replace(/_/g, ' ') : '') : [o.kind === 'private' ? 'Private order' : 'Wholesale order', o.when ? 'deliver by ' + vDate(o.when) : '', o.sea].filter(Boolean).join(' · ');
+    const note = o.unknown ? '<p class="vn-pp-fnote">' + (o.unknown === 1 ? 'One piece doesn’t match' : o.unknown + ' pieces don’t match') + (o.kind === 'shopify' ? ' a product in VENIA OS by its Shopify code or name. Link the product in Product > Inventory to count it.' : ' a product still in VENIA OS. Open the order to fix it.') + '</p>' : '';
+    const opts = o.kind !== 'shopify' ? { action: { label: 'Open order', run: () => { try { VN.closeSheet(); } catch(e){} call('slOpenOrderDetail', o.id); } } } : null;
+    const b = VN.sheet(o.who, '<div class="vn-pp-ps"><p class="vn-pp-psub">' + esc(sub) + '</p><div class="vn-list">' + o.items.map(row).join('') + '</div>' + note + '</div>', opts);
+    (b.closest('.vn-sheet') || b).addEventListener('click', ev => {
+      const t = ev.target.closest('[data-st]'); if (t) { try { VN.closeSheet(); } catch(e){} startFor(t.dataset.st, parseInt(t.dataset.q, 10) || 1); return; }
+      const r = ev.target.closest('[data-orun]'); if (r) { try { VN.closeSheet(); } catch(e){} call('rsOpen', r.dataset.orun); }
+    });
+  }
+  function startFor(sid, qty){
+    const s = (ST().styles || []).find(x => x && x.id === sid) || {};
+    setTimeout(() => startSheet({ season: String(s.season || '').trim(), sid, qty }), 80);
+  }
+  /* + Private order: who, what, by when. Saved in Sales as a confirmed order
+     (kind 'private') through the classic slOrderCommit. buyerSyncedAt is set
+     so saving it never moves a buyer in the CRM. */
+  const PRIV = { who: '', when: '', note: '', q: '', items: [] };
+  function privBody(){
+    const styles = (ST().styles || []).filter(x => x && x.status !== 'archived');
+    const q = PRIV.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = q.length ? styles.filter(x => !PRIV.items.some(i => i.sid === x.id) && q.every(w => ((x.name || '') + ' ' + (x.colors || '') + ' ' + (x.styleId || '') + ' ' + (x.season || '')).toLowerCase().indexOf(w) >= 0)).slice(0, 8) : [];
+    return '<label class="vn-pp-lab">Who it’s for<input type="text" class="vn-pp-oneq" data-f="who" value="' + esc(PRIV.who) + '" placeholder="Name" autocomplete="off"></label>'
+      + (PRIV.items.length ? '<div class="vn-list">' + PRIV.items.map((i, n) => '<div class="vn-row vn-pp-strow" data-i="' + n + '"><span class="vn-pp-sn"><b>' + esc(i.name) + '</b><input type="text" class="vn-pp-col" data-f="col" value="' + esc(i.color) + '" placeholder="Colour" aria-label="Colour"></span>'
+        + '<span class="vn-rt"><input type="number" min="1" inputmode="numeric" class="vn-pp-extra" data-f="qty" value="' + i.qty + '" aria-label="How many"></span><button type="button" class="vn-pp-x" data-rm="' + n + '" aria-label="Remove">✕</button></div>').join('') + '</div>' : '')
+      + '<input type="search" class="vn-pp-oneq vn-pp-stsearch" data-f="q" placeholder="' + (PRIV.items.length ? 'Add another product' : 'Find a product') + '" aria-label="Find a product" autocomplete="off" value="' + esc(PRIV.q) + '">'
+      + (hits.length ? '<div class="vn-list">' + hits.map(x => '<button type="button" class="vn-row vn-pp-allrow" data-add="' + esc(x.id) + '"><span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc([x.season, x.colors].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">Add</span></button>').join('') + '</div>' : '')
+      + '<label class="vn-pp-lab">Needed by<input type="date" class="vn-pp-oneq" data-f="when" value="' + esc(PRIV.when) + '"></label>'
+      + '<label class="vn-pp-lab">Note<input type="text" class="vn-pp-oneq" data-f="note" value="' + esc(PRIV.note) + '" placeholder="Optional" autocomplete="off"></label>'
+      + '<p class="vn-pp-fnote">Saved in Sales with your other orders. Nothing is charged or sent.</p>';
+  }
+  function privateSheet(){
+    PRIV.who = ''; PRIV.when = ''; PRIV.note = ''; PRIV.q = ''; PRIV.items = [];
+    const save = () => {
+      const who = PRIV.who.trim();
+      const items = PRIV.items.filter(i => i.qty > 0);
+      if (!who) { try { window.showToast('Add who it’s for'); } catch(e){} return; }
+      if (!items.length) { try { window.showToast('Add a product'); } catch(e){} return; }
+      if (!fn('slOrderCommit')) return;
+      const now = new Date().toISOString(), id = 'ORD-' + Date.now().toString(36).toUpperCase();
+      const seas = [...new Set(items.map(i => String(((ST().styles || []).find(x => x && x.id === i.sid) || {}).season || '').trim()))];
+      const rec = { account: who, kind: 'private', status: 'confirmed', items: items.map(i => ({ styleId: i.sid, name: i.name, color: i.color, qty: i.qty, ws: 0, sizes: {}, note: '' })),
+        deliveryDate: PRIV.when || '', shipStart: PRIV.when || '', notes: PRIV.note.trim(), total: 0, currency: 'USD', units: items.reduce((a, i) => a + i.qty, 0),
+        buyerSyncedAt: now, createdAt: now };
+      if (seas.length === 1 && seas[0]) rec.season = seas[0];
+      call('slOrderCommit', id, rec);
+      try { VN.closeSheet(); } catch(e){}
+      memo = null; VN.schedule();
+      try { window.showToast('Saved ' + who + '’s order', 'success'); } catch(e){}
+    };
+    const b = VN.sheet('Private order', '<div class="vn-pp-priv">' + privBody() + '</div>', { action: { label: 'Save order', run: save } });
+    const w = b.closest('.vn-sheet') || b, box = $('.vn-pp-priv', w);
+    const redraw = () => { const a = document.activeElement, f = a && a.dataset && a.dataset.f; box.innerHTML = privBody(); if (f === 'q') { const i = $('[data-f="q"]', box); if (i) { i.focus(); const n = i.value.length; try { i.setSelectionRange(n, n); } catch(e){} } } };
+    w.addEventListener('click', ev => {
+      const a = ev.target.closest('[data-add]');
+      if (a && box.contains(a)) { const s = (ST().styles || []).find(x => x && x.id === a.dataset.add); if (s) { const cols = String(s.colors || '').split(/\s*,\s*/).filter(Boolean); PRIV.items.push({ sid: s.id, name: s.name || 'Untitled', color: cols.length === 1 ? cols[0] : '', qty: 1 }); PRIV.q = ''; redraw(); } return; }
+      const r = ev.target.closest('[data-rm]'); if (r && box.contains(r)) { PRIV.items.splice(parseInt(r.dataset.rm, 10), 1); redraw(); }
+    });
+    w.addEventListener('input', ev => {
+      const el = ev.target, f = el.dataset && el.dataset.f; if (!f || !box.contains(el)) return;
+      if (f === 'q') { PRIV.q = el.value || ''; redraw(); return; }
+      if (f === 'who' || f === 'when' || f === 'note') { PRIV[f] = el.value || ''; return; }
+      const row = el.closest('[data-i]'), it = row && PRIV.items[parseInt(row.dataset.i, 10)]; if (!it) return;
+      if (f === 'qty') it.qty = Math.max(0, parseInt(el.value, 10) || 0);
+      if (f === 'col') it.color = el.value || '';
+    });
   }
   function infoSheet(){
-    VN.sheet('How the plan works', '<div class="vn-pp-info-b"><p><b>Make</b> is what buyers ordered (shipped orders included) plus <b>Extra</b>, what VENIA wants on top.</p>'
-      + '<p>What is already on a run, in stock or shipped counts against it. What is left <b>needs a run</b>.</p>'
-      + '<p><b>Start runs</b> drafts one run per product, its calendar worked back from the first delivery. Nothing goes to a factory until you place the run on its page.</p>'
-      + '<p>A run then needs its factory, fabric and dates. Its row says the next one.</p></div>');
+    VN.sheet('How Making works', '<div class="vn-pp-info-b"><p><b>Make</b> is what buyers ordered (wholesale and private orders, shipped ones included) plus <b>Extra</b>, what you want on top for stock.</p>'
+      + '<p>What is already on a run, in stock or shipped counts against it. What is left is <b>not started</b>. Shopify orders not yet sent show as not started when their product has no run and not enough stock.</p>'
+      + '<p><b>Start production</b> adds the units to the product\u2019s draft run, or drafts a new one. Nothing goes to a factory until you place the run on its page.</p>'
+      + '<p>Each run says who it is for and its next step: factory, fabric or dates.</p></div>');
   }
   /* Build 831: one fabric total. The sheet lists what Sourcing lists, and
      says for each fabric how the number is made: needed, on hand, on order,
@@ -372,7 +575,8 @@
     o = o || {};
     START.season = o.season != null ? String(o.season).trim() : (allSea() ? null : (season() || null));
     START.qty = {}; START.q = '';
-    if (o.sid) { let n = 1; try { const r = START.season ? window.ppRows(START.season).find(x => x.s.id === o.sid) : null; if (r && r.toPlan > 0) n = r.toPlan; } catch(e){} START.qty[o.sid] = n; }
+    if (o.sid && o.qty > 0) START.qty[o.sid] = o.qty;
+    else if (o.sid) { let n = 1; try { const r = START.season ? window.ppRows(START.season).find(x => x.s.id === o.sid) : null; if (r && r.toPlan > 0) n = r.toPlan; } catch(e){} START.qty[o.sid] = n; }
     // The plan's numbers count unless changed; a typed number wins.
     const lines = () => {
       const R = startRows(START.season || ''), ids = new Set(Object.keys(R.plan).concat(Object.keys(START.qty)));
@@ -426,6 +630,8 @@
       el.addEventListener('click', ev => {
         const r = ev.target.closest('[data-run]'); if (r && el.contains(r)) { call('rsOpen', r.dataset.run); return; }
         const pr = ev.target.closest('[data-prod]'); if (pr && el.contains(pr)) { prodSheet(pr.dataset.prod); return; }
+        const od = ev.target.closest('[data-ord]'); if (od && el.contains(od)) { orderSheet(od.dataset.ord); return; }
+        const sr = ev.target.closest('[data-start]'); if (sr && el.contains(sr)) { startFor(sr.dataset.start, parseInt(sr.dataset.q, 10) || 1); return; }
         const t = ev.target.closest('[data-a]'); if (t && el.contains(t)) act(t.dataset.a);
       });
     }
@@ -456,6 +662,8 @@
     if (a === 'all') { V.all = !V.all; paint(root, true); return; }
     if (a === 'gone') { V.gone = !V.gone; paint(root, true); return; }
     if (a === 'held') { V.held = !V.held; paint(root, true); return; }
+    if (a === 'done') { V.done = !V.done; paint(root, true); return; }
+    if (a === 'private') { privateSheet(); return; }
     if (a === 'info') { infoSheet(); return; }
     if (a === 'fabric') { fabricSheet(); return; }
   }
@@ -472,7 +680,8 @@
     const anchor = document.getElementById('pp-season') || top;
     const runs = host(root, 'vn-pp-runs', anchor);
     const all = host(root, 'vn-pp-allw', runs);
-    const h1 = planHtml(d), h2 = '', h3 = allHtml();   // Build 799: one plan
+    shopFetch();
+    const h1 = planHtml(d), h2 = '', h3 = buyHtml();   // Build 924: orders, making, to buy
     if (top.__h !== h1) { top.__h = h1; top.innerHTML = h1; }
     if (runs.__h !== h2) { runs.__h = h2; runs.innerHTML = h2; }
     if (all.__h !== h3) { all.__h = h3; all.innerHTML = h3; }

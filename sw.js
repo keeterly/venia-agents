@@ -9,7 +9,7 @@ const CACHE = 'venia-shell-v925';
 // loads a newer save fix by itself instead of waiting for someone to tap
 // Update (see "SAVE FIXES LOAD THEMSELVES" in the app). Every other build
 // leaves it alone and keeps waiting for the tap, as before.
-const BUILD = '915';
+const BUILD = '925';
 const SAVES_FIXED_IN = '874';   // Build 874: a save refused for emptying a section heals itself
 // A window older than this cannot be trusted to save: before Build 593 a
 // signed-out window kept sending every change and having every one refused,
