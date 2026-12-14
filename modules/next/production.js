@@ -224,6 +224,10 @@
   const STOPW = { THE: 1, AND: 1, IN: 1, OF: 1, A: 1 };
   function styleForLine(li){
     const styles = (ST().styles || []).filter(x => x && x.status !== 'archived');
+    // Build 932: a line pointed at a product by hand is remembered by its
+    // name on that product (shopifyLineNames), and that choice wins.
+    const t0 = normT(li.title);
+    if (t0) { const r = styles.find(x => Array.isArray(x.shopifyLineNames) && x.shopifyLineNames.indexOf(t0) >= 0); if (r) return r; }
     const pid = li.product_id != null ? String(li.product_id) : '';
     if (pid && fn('styleShopifyIds')) { const s = styles.find(x => window.styleShopifyIds(x).indexOf(pid) >= 0); if (s) return s; }
     if (li.sku && fn('invSkuStyleId')) { const id = window.invSkuStyleId(li.sku); const s = id && styles.find(x => x.id === id); if (s) return s; }
@@ -242,6 +246,17 @@
     if (bs < 2 || !top.length || new Set(top.map(x => normT(x.name))).size > 1) return null;
     return pick(top);
   }
+  const sizesOf = s => { try { const z = s ? window.rsSizesFor(s) : []; return z && z.length ? z : ['XS', 'S', 'M', 'L', 'XL']; } catch(e){ return ['XS', 'S', 'M', 'L', 'XL']; } };
+  // A Shopify variant "Black / S" names its size: the part that is one of
+  // the product's sizes.
+  function sizeFromVariant(s, v, q){
+    if (!s || !v) return null;
+    const list = sizesOf(s), parts = String(v).split('/').map(x => x.trim().toUpperCase());
+    const k = list.find(z => parts.indexOf(String(z).toUpperCase()) >= 0);
+    return k ? { [k]: q } : null;
+  }
+  const addSz = (a, b) => { if (!b) return a; const o = Object.assign({}, a || {}); Object.keys(b).forEach(k => { o[k] = (o[k] || 0) + (parseInt(b[k], 10) || 0); }); return o; };
+  const szText = z => Object.keys(z || {}).filter(k => z[k] > 0).map(k => k + ' ' + z[k]).join(', ');
   const sameCol = (a, b) => { a = String(a || '').trim().toLowerCase(); b = String(b || '').trim().toLowerCase(); return !a || !b || a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0; };
   const runSid = po => { const s = fn('rsStyle') ? window.rsStyle(po) : null; return (s && s.id) || po.styleId || ((po.items || [])[0] || {}).styleId || ''; };
   function ordersData(d){
@@ -251,7 +266,7 @@
       if (!o || ['draft', 'cancelled', 'shipped', 'delivered'].includes(o.status) || o.inventoryApplied) return;
       let os = ''; try { os = window.ppOrderSeason(o) || ''; } catch(e){}
       if (sea && os && os !== sea) return;
-      const items = (o.items || []).map((it, ix) => it && (parseInt(it.qty, 10) || 0) > 0 ? ({ ix, fromStock: !!it.fromStock, sid: it.styleId || '', name: it.name || '', color: it.color || it.colour || '', qty: (function(){ try { return window.ppItemUnits(it); } catch(e){ return parseInt(it.qty, 10) || 0; } })() }) : null).filter(Boolean);
+      const items = (o.items || []).map((it, ix) => it && (parseInt(it.qty, 10) || 0) > 0 ? ({ ix, fromStock: !!it.fromStock, sizes: Object.assign({}, it.sizes || {}), sid: it.styleId || '', name: it.name || '', color: it.color || it.colour || '', qty: (function(){ try { return window.ppItemUnits(it); } catch(e){ return parseInt(it.qty, 10) || 0; } })() }) : null).filter(Boolean);
       if (!items.length) return;
       out.push({ kind: o.kind === 'private' ? 'private' : 'sales', id: o.id, who: o.account || 'Order', when: String(o.deliveryDate || o.shipStart || '').slice(0, 10), items, sea: os });
     });
@@ -261,7 +276,7 @@
         const q = li.fulfillable_quantity != null ? li.fulfillable_quantity : li.quantity;
         if (!(q > 0) || li.gift_card) return null;
         const s = styleForLine(li);
-        return { sid: s ? s.id : '', name: (s && s.name) || li.title || li.name || '', color: '', qty: q, size: li.variant_title || '' };
+        return { sid: s ? s.id : '', name: (s && s.name) || li.title || li.name || '', title: li.title || li.name || '', color: '', qty: q, size: li.variant_title || '', sizes: sizeFromVariant(s, li.variant_title, q) };
       }).filter(Boolean);
       if (!items.length) return;
       const c = o.customer || {}, b = o.billing_address || o.shipping_address || {};
@@ -322,11 +337,13 @@
     d.orders.list.forEach(o => o.items.forEach(it => {
       if (it.st !== 'none' || seen.has(it.sid)) return;
       const e = extra.find(x => x.sid === it.sid);
-      if (e) { e.qty += it.qty; e.who.push(o.who); } else extra.push({ sid: it.sid, qty: it.qty, who: [o.who] });
+      const z = it.sizes && Object.keys(it.sizes).length ? it.sizes : null;
+      if (e) { e.qty += it.qty; e.who.push(o.who); e.sizes = e.sizes && z ? addSz(e.sizes, z) : null; } else extra.push({ sid: it.sid, qty: it.qty, who: [o.who], sizes: z ? addSz({}, z) : null });
     }));
     const gone = d.info.filter(x => !x.s), live = d.info.filter(x => x.s);
     const order = ['bad', 'warn', 'ok'];
     live.sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st));
+    XSZ = {}; extra.forEach(e => { if (e.sizes) XSZ[e.sid] = e.sizes; });
     const nMaking = needs.length + extra.length + live.length;
     h += '<div class="vn-sec vn-pp-sec vn-pp-sec-a" id="vn-pp-runs-h"><span>Making</span>' + (nMaking ? '<b>' + nMaking + '</b>' : '') + '<button type="button" class="vn-pp-info" data-a="info" aria-label="How the plan works">ⓘ</button></div>';
     if (c.bad) h += '<div class="vn-pp-line">' + esc(plural2(c.bad, 'run') + " can't make delivery") + '</div>';
@@ -339,7 +356,7 @@
     });
     extra.forEach(e => {
       const s = (ST().styles || []).find(x => x && x.id === e.sid) || {};
-      const sub = ['Make ' + e.qty, 'for ' + [...new Set(e.who.map(firstName))].join(' · '), String(s.season || '').trim()].filter(Boolean).join(' · ');
+      const sub = ['Make ' + e.qty + (e.sizes && szText(e.sizes) ? ' (' + szText(e.sizes) + ')' : ''), 'for ' + [...new Set(e.who.map(firstName))].join(' · '), String(s.season || '').trim()].filter(Boolean).join(' · ');
       h += '<button type="button" class="vn-row vn-pp-run vn-pp-need" data-start="' + esc(e.sid) + '" data-q="' + e.qty + '"><span class="vn-pp-dot warn" aria-hidden="true"></span><span class="vn-pp-sn"><b>' + esc(s.name || 'Untitled') + '</b><small>' + esc(sub) + '</small></span>'
         + '<span class="vn-pp-nx"><b class="warn">Not started</b></span><i aria-hidden="true">›</i></button>';
     });
@@ -378,16 +395,18 @@
   function orderSheet(key){
     const d = data();
     const o = d.orders.list.find(x => x.kind + ':' + x.id === key); if (!o) return;
-    const row = it => {
+    const row = (it, n) => {
       const s = it.sid ? (ST().styles || []).find(x => x && x.id === it.sid) : null;
       const st = it.st === 'run' ? (it.placed ? 'Being made' : 'On a draft run') : ST_PIECE[it.st];
-      const btn = it.st === 'none' ? '<button type="button" class="vn-btn vn-pp-mini" data-st="' + esc(it.sid) + '" data-q="' + it.qty + '">Start</button>'
+      const btn = it.st === 'none' ? '<button type="button" class="vn-btn vn-pp-mini" data-st="' + esc(it.sid) + '" data-q="' + it.qty + '" data-n="' + n + '">Start</button>'
         : it.st === 'run' ? '<button type="button" class="vn-btn vn-pp-mini" data-orun="' + esc(it.run) + '">Open run</button>' : '';
       // Build 928: a wholesale or private line can be filled from stock
       // instead of made, and switched back.
-      const tog = o.kind !== 'shopify' && it.st !== 'run' ? '<button type="button" class="vn-link vn-pp-tog" data-fs="' + it.ix + '">' + (it.fromStock ? 'Make it instead' : 'Fill from stock') + '</button>' : '';
+      const tog = o.kind !== 'shopify' && it.st !== 'run' ? '<button type="button" class="vn-link vn-pp-tog" data-fs="' + it.ix + '">' + (it.fromStock ? 'Make it instead' : 'Fill from stock') + '</button>'
+        : o.kind === 'shopify' && it.title ? '<button type="button" class="vn-link vn-pp-tog" data-pick="' + n + '">' + (it.sid ? 'Wrong product? Change it' : 'Pick its product') + '</button>' : '';
+      const sz = it.sizes && szText(it.sizes);
       return '<div class="vn-row vn-pp-strow">' + thumb(s) + '<span class="vn-pp-sn"><b>' + esc((s && s.name) || it.name || 'Item') + ' × ' + it.qty + '</b><small>'
-        + esc([it.color, it.size, st].filter(Boolean).join(' · ')) + '</small>' + tog + '</span>' + btn + '</div>';
+        + esc([it.color, sz || it.size, o.kind === 'shopify' && it.title && s && normT(it.title) !== normT(s.name) ? 'Shopify: ' + it.title : '', st].filter(Boolean).join(' · ')) + '</small>' + tog + '</span>' + btn + '</div>';
     };
     const sub = o.kind === 'shopify' ? 'Shopify ' + o.num + ' · ordered ' + vDate(o.when) + (o.paid ? ' · ' + String(o.paid).replace(/_/g, ' ') : '') : [o.kind === 'private' ? 'Private order' : 'Wholesale order', o.when ? 'deliver by ' + vDate(o.when) : '', o.sea].filter(Boolean).join(' · ');
     const note = o.unknown ? '<p class="vn-pp-fnote">' + (o.unknown === 1 ? 'One piece doesn’t match' : o.unknown + ' pieces don’t match') + (o.kind === 'shopify' ? ' a product in VENIA OS by its Shopify code or name. Link the product in Product > Inventory to count it.' : ' a product still in VENIA OS. Open the order to fix it.') + '</p>' : '';
@@ -395,7 +414,8 @@
     const b = VN.sheet(o.who, '<div class="vn-pp-ps"><p class="vn-pp-psub">' + esc(sub) + '</p><div class="vn-list">' + o.items.map(row).join('') + '</div>' + note + '</div>', opts);
     (b.closest('.vn-sheet') || b).addEventListener('click', ev => {
       const fs = ev.target.closest('[data-fs]'); if (fs) { setFromStock(o.id, parseInt(fs.dataset.fs, 10)); setTimeout(() => orderSheet(key), 80); return; }
-      const t = ev.target.closest('[data-st]'); if (t) { try { VN.closeSheet(); } catch(e){} startFor(t.dataset.st, parseInt(t.dataset.q, 10) || 1); return; }
+      const pk = ev.target.closest('[data-pick]'); if (pk) { const it = o.items[parseInt(pk.dataset.pick, 10)]; if (it) pickSheet(it.title, sid => { remember(it.title, sid); memo = null; VN.schedule(); setTimeout(() => orderSheet(key), 80); }); return; }
+      const t = ev.target.closest('[data-st]'); if (t) { const it = o.items[parseInt(t.dataset.n, 10)] || {}; try { VN.closeSheet(); } catch(e){} startFor(t.dataset.st, parseInt(t.dataset.q, 10) || 1, it.sizes && Object.keys(it.sizes).length ? it.sizes : null); return; }
       const r = ev.target.closest('[data-orun]'); if (r) { try { VN.closeSheet(); } catch(e){} call('rsOpen', r.dataset.orun); }
     });
   }
@@ -414,9 +434,41 @@
   const CAT_WORDS = [[/\b(HAT|CAP|BERET|BAG|TOTE|BELT|SCARF|GLOVES?|SOCKS?|RING|NECKLACE|EARRINGS?|BRACELET|WALLET|MASK|TIE)\b/, 'Accessories'],
     [/\b(DRESS|GOWN)\b/, 'Dresses'], [/\b(PANTS?|TROUSERS?|SKIRT|SHORTS|JEANS?|LEGGINGS?)\b/, 'Bottoms'],
     [/\b(COAT|JACKET|BLAZER|CLOAK|VEST|DUSTER|PARKA|CAPE|TRENCH)\b/, 'Outerwear']];
-  function startFor(sid, qty){
+  function startFor(sid, qty, sizes){
     const s = (ST().styles || []).find(x => x && x.id === sid) || {};
-    setTimeout(() => startSheet({ season: String(s.season || '').trim(), sid, qty }), 80);
+    setTimeout(() => startSheet({ season: String(s.season || '').trim(), sid, qty, sizes }), 80);
+  }
+  let XSZ = {};
+  // Build 932: point a Shopify line at the right product. Remembered on the
+  // product by the line's name, and taken off any other product first.
+  function remember(title, sid){
+    const t = normT(title); if (!t || !sid) return;
+    const now = new Date().toISOString();
+    (ST().styles || []).forEach(x => {
+      if (!x) return;
+      const had = Array.isArray(x.shopifyLineNames) && x.shopifyLineNames.indexOf(t) >= 0;
+      if (x.id === sid && !had) { x.shopifyLineNames = (x.shopifyLineNames || []).concat([t]); x.updatedAt = now; }
+      else if (x.id !== sid && had) { x.shopifyLineNames = x.shopifyLineNames.filter(y => y !== t); x.updatedAt = now; }
+    });
+    call('save');
+    const s = (ST().styles || []).find(x => x && x.id === sid);
+    try { window.showToast('“' + title + '” now counts as ' + ((s && s.name) || 'that product'), 'success'); } catch(e){}
+  }
+  const pickSub = x => [x.season, x.fabric, x.colors, x.status === 'concept' ? 'concept' : '', stockOf(x) ? stockOf(x) + ' in stock' : ''].filter(Boolean).join(' · ');
+  function pickSheet(title, done){
+    const P = { q: String(title || '').replace(/[^A-Za-z0-9 ]+/g, ' ').trim().split(/\s+/)[0] || '' };
+    const body = () => {
+      const styles = (ST().styles || []).filter(x => x && x.status !== 'archived');
+      const q = P.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = q.length ? styles.filter(x => q.every(w => ((x.name || '') + ' ' + (x.fabric || '') + ' ' + (x.colors || '') + ' ' + (x.styleId || '') + ' ' + (x.season || '')).toLowerCase().indexOf(w) >= 0)).slice(0, 12) : [];
+      return '<p class="vn-pp-psub">Which product is “' + esc(title) + '”? Orders with this name will count as it from now on.</p>'
+        + '<input type="search" class="vn-pp-oneq vn-pp-stsearch" data-f="pq" placeholder="Find a product" aria-label="Find a product" autocomplete="off" value="' + esc(P.q) + '">'
+        + (hits.length ? '<div class="vn-list">' + hits.map(x => '<button type="button" class="vn-row vn-pp-allrow vn-pp-hit" data-pid="' + esc(x.id) + '">' + thumb(x) + '<span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc(pickSub(x)) + '</small></span><span class="vn-rt">Pick</span></button>').join('') + '</div>' : '<div class="vn-pp-empty">No product matches.</div>');
+    };
+    const b = VN.sheet('Pick the product', '<div class="vn-pp-pick">' + body() + '</div>');
+    const w = b.closest('.vn-sheet') || b, box = $('.vn-pp-pick', w);
+    w.addEventListener('input', ev => { if (ev.target.dataset.f !== 'pq') return; P.q = ev.target.value || ''; box.innerHTML = body(); const i = $('[data-f="pq"]', box); if (i) { i.focus(); const n = i.value.length; try { i.setSelectionRange(n, n); } catch(e){} } });
+    w.addEventListener('click', ev => { const t = ev.target.closest('[data-pid]'); if (!t || !box.contains(t)) return; try { VN.closeSheet(); } catch(e){} done(t.dataset.pid); });
   }
   /* + Private order: who, what, by when. Saved in Sales as a confirmed order
      (kind 'private') through the classic slOrderCommit. buyerSyncedAt is set
@@ -425,19 +477,22 @@
   function privBody(){
     const styles = (ST().styles || []).filter(x => x && x.status !== 'archived');
     const raw = PRIV.q.trim(), q = raw.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = q.length ? styles.filter(x => !PRIV.items.some(i => i.sid === x.id) && q.every(w => ((x.name || '') + ' ' + (x.colors || '') + ' ' + (x.styleId || '') + ' ' + (x.season || '')).toLowerCase().indexOf(w) >= 0)).slice(0, 8) : [];
+    const hits = q.length ? styles.filter(x => !PRIV.items.some(i => i.sid === x.id) && q.every(w => ((x.name || '') + ' ' + (x.fabric || '') + ' ' + (x.colors || '') + ' ' + (x.styleId || '') + ' ' + (x.season || '')).toLowerCase().indexOf(w) >= 0)).slice(0, 8) : [];
     const exact = raw && styles.some(x => String(x.name || '').trim().toLowerCase() === raw.toLowerCase());
     const line = (i, n) => {
       const s = i.sid ? styles.find(x => x.id === i.sid) : null, have = stockOf(s);
-      const sub = i.sid ? (have ? have + ' in stock' : 'None in stock') : 'New product, saved with the order';
+      const sub = i.sid ? [s && s.fabric, s && s.season, have ? have + ' in stock' : 'None in stock'].filter(Boolean).join(' · ') : 'New product, saved with the order';
       return '<div class="vn-row vn-pp-strow vn-pp-pline" data-i="' + n + '">' + thumb(s) + '<span class="vn-pp-sn"><b>' + esc(i.name) + '</b><small>' + esc(sub) + '</small><input type="text" class="vn-pp-col" data-f="col" value="' + esc(i.color) + '" placeholder="Colour" aria-label="Colour">'
-        + '<span class="vn-pp-seg" role="group" aria-label="Make it or fill from stock"><button type="button" data-mk="0" class="' + (i.fromStock ? '' : 'on') + '" aria-pressed="' + !i.fromStock + '">Make it</button><button type="button" data-mk="1" class="' + (i.fromStock ? 'on' : '') + '" aria-pressed="' + !!i.fromStock + '">From stock</button></span></span>'
-        + '<span class="vn-rt"><input type="number" min="1" inputmode="numeric" class="vn-pp-extra" data-f="qty" value="' + i.qty + '" aria-label="How many"></span><button type="button" class="vn-pp-x" data-rm="' + n + '" aria-label="Remove">✕</button></div>';
+        + '<span class="vn-pp-seg" role="group" aria-label="Make it or fill from stock"><button type="button" data-mk="0" class="' + (i.fromStock ? '' : 'on') + '" aria-pressed="' + !i.fromStock + '">Make it</button><button type="button" data-mk="1" class="' + (i.fromStock ? 'on' : '') + '" aria-pressed="' + !!i.fromStock + '">From stock</button></span>'
+        // Build 932: sizes, one box each; the quantity is their sum.
+        + (i.showSz ? '<span class="vn-pp-szs">' + sizesOf(s).map(z => '<label>' + esc(z) + '<input type="number" min="0" inputmode="numeric" data-f="sz" data-z="' + esc(z) + '" value="' + ((i.sizes || {})[z] || '') + '" placeholder="0"></label>').join('') + '</span>'
+          : '<button type="button" class="vn-link vn-pp-tog" data-sz="1">' + (szText(i.sizes) ? 'Sizes: ' + esc(szText(i.sizes)) : 'Add sizes') + '</button>') + '</span>'
+        + '<span class="vn-rt"><input type="number" min="1" inputmode="numeric" class="vn-pp-extra" data-f="qty" value="' + i.qty + '" aria-label="How many"' + (szText(i.sizes) ? ' readonly' : '') + '></span><button type="button" class="vn-pp-x" data-rm="' + n + '" aria-label="Remove">✕</button></div>';
     };
     return '<label class="vn-pp-lab">Who it’s for<input type="text" class="vn-pp-oneq" data-f="who" value="' + esc(PRIV.who) + '" placeholder="Name" autocomplete="off"></label>'
       + (PRIV.items.length ? '<div class="vn-list">' + PRIV.items.map(line).join('') + '</div>' : '')
       + '<input type="search" class="vn-pp-oneq vn-pp-stsearch" data-f="q" placeholder="' + (PRIV.items.length ? 'Add another product' : 'Find a product') + '" aria-label="Find a product" autocomplete="off" value="' + esc(PRIV.q) + '">'
-      + (hits.length || (raw && !exact) ? '<div class="vn-list">' + hits.map(x => '<button type="button" class="vn-row vn-pp-allrow vn-pp-hit" data-add="' + esc(x.id) + '">' + thumb(x) + '<span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc([x.season, x.colors, stockOf(x) ? stockOf(x) + ' in stock' : ''].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">Add</span></button>').join('')
+      + (hits.length || (raw && !exact) ? '<div class="vn-list">' + hits.map(x => '<button type="button" class="vn-row vn-pp-allrow vn-pp-hit" data-add="' + esc(x.id) + '">' + thumb(x) + '<span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc(pickSub(x)) + '</small></span><span class="vn-rt">Add</span></button>').join('')
         + (raw && !exact ? '<button type="button" class="vn-row vn-pp-allrow vn-pp-hit" data-new="1"><span class="vn-pp-th vn-pp-plus" aria-hidden="true">+</span><span class="vn-pp-sn"><b>Create “' + esc(raw) + '” as a product</b><small>Added to this order; fill in its details later in Product</small></span><span class="vn-rt">Create</span></button>' : '') + '</div>' : '')
       + '<label class="vn-pp-lab">Needed by<input type="date" class="vn-pp-oneq" data-f="when" value="' + esc(PRIV.when) + '"></label>'
       + '<label class="vn-pp-lab">Note<input type="text" class="vn-pp-oneq" data-f="note" value="' + esc(PRIV.note) + '" placeholder="Optional" autocomplete="off"></label>'
@@ -466,7 +521,7 @@
       if (items.some(i => !i.sid)) { try { window.showToast('A new product couldn’t be made. Nothing was saved.'); } catch(e){} return; }
       const now = new Date().toISOString(), id = 'ORD-' + Date.now().toString(36).toUpperCase();
       const seas = [...new Set(items.map(i => String(((ST().styles || []).find(x => x && x.id === i.sid) || {}).season || '').trim()))];
-      const rec = { account: who, kind: 'private', status: 'confirmed', items: items.map(i => Object.assign({ styleId: i.sid, name: i.name, color: i.color, qty: i.qty, ws: 0, sizes: {}, note: '' }, i.fromStock ? { fromStock: true } : {})),
+      const rec = { account: who, kind: 'private', status: 'confirmed', items: items.map(i => Object.assign({ styleId: i.sid, name: i.name, color: i.color, qty: i.qty, ws: 0, sizes: Object.fromEntries(Object.entries(i.sizes || {}).filter(e => e[1] > 0)), note: '' }, i.fromStock ? { fromStock: true } : {})),
         deliveryDate: PRIV.when || '', shipStart: PRIV.when || '', notes: PRIV.note.trim(), total: 0, currency: 'USD', units: items.reduce((a, i) => a + i.qty, 0),
         buyerSyncedAt: now, createdAt: now };
       if (seas.length === 1 && seas[0]) rec.season = seas[0];
@@ -488,6 +543,7 @@
       const a = ev.target.closest('[data-add]');
       if (a && box.contains(a)) { const s = (ST().styles || []).find(x => x && x.id === a.dataset.add); if (s) add(s); return; }
       if (ev.target.closest('[data-new]') && PRIV.q.trim()) { add(null, PRIV.q.trim().slice(0, 60)); return; }
+      const sz = ev.target.closest('[data-sz]'); if (sz && box.contains(sz)) { const row = sz.closest('[data-i]'), it = row && PRIV.items[parseInt(row.dataset.i, 10)]; if (it) { it.showSz = true; it.sizes = it.sizes || {}; redraw(); } return; }
       const m = ev.target.closest('[data-mk]'); if (m && box.contains(m)) { const row = m.closest('[data-i]'), it = row && PRIV.items[parseInt(row.dataset.i, 10)]; if (it) { it.fromStock = m.dataset.mk === '1'; redraw(); } return; }
       const r = ev.target.closest('[data-rm]'); if (r && box.contains(r)) { PRIV.items.splice(parseInt(r.dataset.rm, 10), 1); redraw(); }
     });
@@ -497,6 +553,12 @@
       if (f === 'who' || f === 'when' || f === 'note') { PRIV[f] = el.value || ''; return; }
       const row = el.closest('[data-i]'), it = row && PRIV.items[parseInt(row.dataset.i, 10)]; if (!it) return;
       if (f === 'qty') it.qty = Math.max(0, parseInt(el.value, 10) || 0);
+      if (f === 'sz') {
+        it.sizes = it.sizes || {}; it.sizes[el.dataset.z] = Math.max(0, parseInt(el.value, 10) || 0);
+        const n = Object.values(it.sizes).reduce((a, b) => a + b, 0);
+        const qi = $('[data-f="qty"]', row);
+        if (n > 0) { it.qty = n; if (qi) { qi.value = n; qi.readOnly = true; } } else if (qi) qi.readOnly = false;
+      }
       if (f === 'col') it.color = el.value || '';
     });
   }
@@ -582,7 +644,7 @@
      in that season (same colour); a run already placed is left alone and
      opened afterwards. Start production hands the list to the classic
      ppStartProduction, which writes the runs. */
-  const START = { season: null, qty: {}, q: '' };
+  const START = { season: null, qty: {}, q: '', sizes: {} };
   const seasonsWithNone = () => seasonsAll().concat(['']);
   function startRows(sea){
     const styles = (ST().styles || []).filter(x => x && x.status !== 'archived');
@@ -612,7 +674,8 @@
     const row = x => {
       const v = START.qty[x.id] != null ? START.qty[x.id] : (R.plan[x.id] || 0);
       const note = joinNote(x, sea, v);
-      return '<div class="vn-row vn-pp-strow" data-sid="' + esc(x.id) + '"><span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc([x.colors, R.plan[x.id] ? 'plan says ' + R.plan[x.id] : ''].filter(Boolean).join(' · ')) + '</small>'
+      const zs = START.sizes[x.id] && Object.values(START.sizes[x.id]).reduce((a, b) => a + (b || 0), 0) === v ? szText(START.sizes[x.id]) : '';
+      return '<div class="vn-row vn-pp-strow" data-sid="' + esc(x.id) + '"><span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc([x.fabric, x.colors, R.plan[x.id] ? 'plan says ' + R.plan[x.id] : '', zs ? 'sizes ' + zs : ''].filter(Boolean).join(' · ')) + '</small>'
         + (note ? '<small class="vn-pp-stnote">' + esc(note) + '</small>' : '') + '</span><span class="vn-rt"><input type="number" min="0" inputmode="numeric" class="vn-pp-extra vn-pp-stq" value="' + (v || '') + '" placeholder="0" aria-label="How many ' + esc(x.name || '') + '"></span></div>';
     };
     return '<p class="vn-pp-psub">' + esc(sea || 'No season') + ' · <button type="button" class="vn-link" data-a="st-sea">Change season</button></p>'
@@ -623,13 +686,14 @@
   function startSheet(o){
     o = o || {};
     START.season = o.season != null ? String(o.season).trim() : (allSea() ? null : (season() || null));
-    START.qty = {}; START.q = '';
+    START.qty = {}; START.q = ''; START.sizes = {};
+    if (o.sid && o.sizes) START.sizes[o.sid] = o.sizes;
     if (o.sid && o.qty > 0) START.qty[o.sid] = o.qty;
     else if (o.sid) { let n = 1; try { const r = START.season ? window.ppRows(START.season).find(x => x.s.id === o.sid) : null; if (r && r.toPlan > 0) n = r.toPlan; } catch(e){} START.qty[o.sid] = n; }
     // The plan's numbers count unless changed; a typed number wins.
     const lines = () => {
       const R = startRows(START.season || ''), ids = new Set(Object.keys(R.plan).concat(Object.keys(START.qty)));
-      return [...ids].map(k => ({ styleId: k, qty: START.qty[k] != null ? START.qty[k] : (R.plan[k] || 0) })).filter(l => l.qty > 0);
+      return [...ids].map(k => Object.assign({ styleId: k, qty: START.qty[k] != null ? START.qty[k] : (R.plan[k] || 0) }, START.sizes[k] ? { sizes: START.sizes[k] } : {})).filter(l => l.qty > 0);
     };
     const go = () => {
       if (START.season === null) { try { window.showToast('Pick a season first'); } catch(e){} return; }
@@ -680,7 +744,7 @@
         const r = ev.target.closest('[data-run]'); if (r && el.contains(r)) { call('rsOpen', r.dataset.run); return; }
         const pr = ev.target.closest('[data-prod]'); if (pr && el.contains(pr)) { prodSheet(pr.dataset.prod); return; }
         const od = ev.target.closest('[data-ord]'); if (od && el.contains(od)) { orderSheet(od.dataset.ord); return; }
-        const sr = ev.target.closest('[data-start]'); if (sr && el.contains(sr)) { startFor(sr.dataset.start, parseInt(sr.dataset.q, 10) || 1); return; }
+        const sr = ev.target.closest('[data-start]'); if (sr && el.contains(sr)) { startFor(sr.dataset.start, parseInt(sr.dataset.q, 10) || 1, XSZ[sr.dataset.start]); return; }
         const t = ev.target.closest('[data-a]'); if (t && el.contains(t)) act(t.dataset.a);
       });
     }
