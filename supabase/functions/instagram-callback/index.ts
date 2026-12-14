@@ -181,6 +181,10 @@ Deno.serve(async (req: Request) => {
       expires_at: new Date(Date.now() + ttl * 1000).toISOString(),
       connected_at: new Date().toISOString(),
       connected_by: String(st.created_by || ""),
+      // Build 922: what Instagram actually granted, so the daily keepalive
+      // knows whether it may take an insights snapshot. Instagram answers with
+      // a list or a comma string; both are kept as one comma string.
+      scopes: Array.isArray(j1.permissions) ? j1.permissions.join(",") : String(j1.permissions || ""),
       last_error: "",
       updated_at: new Date().toISOString(),
     });
