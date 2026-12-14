@@ -387,7 +387,7 @@
   function rollsRow(m){
     if (!m || !isCloth(m) || !fn('vnRollLog')) return '';
     const w = rollsWords(m);
-    return '<div class="vn-list"><button type="button" class="vn-row vn-src-shr" data-rolls="' + esc(m.id) + '"><span class="vn-src-nm"><b>Rolls</b><small>' + esc(w || 'Log a roll from its tag when one arrives') + '</small></span>'
+    return '<div class="vn-list"><button type="button" class="vn-row vn-src-shr" data-rolls="' + esc(m.id) + '"><span class="vn-src-nm"><b>Lots and rolls</b><small>' + esc(w || 'Log a roll from its tag when one arrives') + '</small></span>'
       + '<i class="vn-src-chev" aria-hidden="true"></i></button></div>';
   }
   function rollsSheet(id){
@@ -396,14 +396,29 @@
     const rs = (m.rolls || []).slice().sort((a, b) => ((parseFloat(b.left) > 0.05) - (parseFloat(a.left) > 0.05)) || String(b.at || '').localeCompare(String(a.at || '')));
     const date = d => { try { return veniaDate(d); } catch(e){ return d || ''; } };
     const row = x => '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(x.rollNo ? 'Roll ' + x.rollNo : (x.cut ? 'Cut length' : 'Roll, no number')) + '</b><small>'
-      + esc([date(x.at), x.lot ? 'lot ' + x.lot : '', x.quality || '', x.colour || '', x.poId ? 'on the ' + ((((window.STATE && STATE.pos) || []).find(p => p && p.id === x.poId) || {}).vendor || 'fabric') + ' order' : ''].filter(Boolean).join(' · ')) + '</small>'
+      + esc([date(x.at), x.lot ? 'mill lot ' + x.lot : '', x.quality || '', x.colour || ''].filter(Boolean).join(' · ')) + '</small>'
       + (x.photoUrl ? '<small><a href="' + esc(x.photoUrl) + '" target="_blank" rel="noopener">Tag photo</a></small>' : '') + '</span>'
       + '<span class="vn-rt"><b>' + esc(num(x.left) + ' of ' + num(x.qty) + ' ' + u) + '</b><small>left</small></span></div>';
     const w = rollsWords(m);
     let h = '<div class="vn-src-sub">' + esc(w || 'No rolls logged yet') + '</div>';
     if (!(fn('matRoll') && window.matRoll(m))) h += '<div class="vn-src-note">Add its roll length and price per roll (Edit material in "…") and orders come in whole rolls.</div>';
-    h += rs.length ? '<div class="vn-list">' + rs.slice(0, 40).map(row).join('') + '</div>' : '<div class="vn-src-note">When a roll arrives, take a photo of its tag. Enigma reads the roll number and length, and the roll is kept here with what is left on it after each cut.</div>';
-    VN.sheet((m.name || 'Fabric') + ': rolls', h, { action: { label: 'Log a roll', run: () => { VN.closeSheet(); call('vnRollLog', { matId: id }); } }, more: [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }] });
+    // Build 925: grouped by lot. Each order is a lot; rolls logged from
+    // their tags sit in it. Orders not in yet and rolls not in a lot show too.
+    const lots = m.lots || [];
+    const inLot = l => fn('fabLotRolls') ? window.fabLotRolls(m, l) : [];
+    const lotName = (l, i) => fn('fabLotLabel') ? window.fabLotLabel(m, l, i) : (l.lotNo || 'Lot ' + (i + 1));
+    const lotLine = l => fn('fabLotLine') ? window.fabLotLine(m, l) : '';
+    const waiting = fn('fabOrdersWithoutLot') ? window.fabOrdersWithoutLot(m) : [];
+    const loose = fn('fabRollsNoLot') ? window.fabRollsNoLot(m) : rs;
+    let g = '';
+    lots.forEach((l, i) => { if (!l) return; const lr = inLot(l).sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+      g += '<div class="vn-src-h">' + esc('Lot ' + lotName(l, i) + (l.active ? ' · used in tech packs' : '')) + '</div>'
+        + (lotLine(l) ? '<div class="vn-src-sub">' + esc(lotLine(l)) + '</div>' : '')
+        + (lr.length ? '<div class="vn-list">' + lr.map(row).join('') + '</div>' : ''); });
+    waiting.forEach(p => { g += '<div class="vn-src-h">On order</div><div class="vn-src-sub">' + esc((p.vendor || 'Mill') + ', ' + num(p.qty) + ' ' + u + (p.rolls ? ' (' + plural(p.rolls, 'roll', 'rolls') + ')' : '') + '. It becomes a lot when its first roll comes in.') + '</div>'; });
+    if (loose.length) g += '<div class="vn-src-h">Rolls not in a lot</div><div class="vn-src-sub">Put each one in a lot from Edit material.</div><div class="vn-list">' + loose.slice(0, 40).map(row).join('') + '</div>';
+    h += g || '<div class="vn-src-note">When a roll arrives, take a photo of its tag. Enigma reads the roll number and length, and the roll goes into its order’s lot with what is left on it after each cut.</div>';
+    VN.sheet(m.name || 'Lots and rolls', h, { action: { label: 'Log a roll', run: () => { VN.closeSheet(); call('vnRollLog', { matId: id }); } }, more: [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }] });
   }
   document.addEventListener('click', ev => {
     const b = ev.target && ev.target.closest && ev.target.closest('.vn-sheet-wrap [data-rolls]'); if (!b) return;
