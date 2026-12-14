@@ -35,10 +35,24 @@
     sheet: openSheet,
     closeSheet,
     classic(){ try { localStorage.setItem('venia_next', '0'); } catch(e){} location.href = '/?next=0'; },
+    /* Build 924: the selectors here matched nothing in the current Enigma
+       (its panel field is #sk-field, the bar's #sk-bar-field), and skOpen
+       no longer exists, so every "… with Enigma" item did nothing. It now
+       opens the panel with the words in the box, ready to send. */
     askEnigma(text){
-      const inp = $('#sk-bar input, #sk-bar textarea, .sk-bar input, .sk-bar textarea, #sk-input');
+      try {
+        if (typeof window.skToggle === 'function') {
+          window.skToggle(true);
+          const f = document.getElementById('sk-field');
+          if (f) {
+            if (text) { f.value = text; try { window.skAutoGrow && window.skAutoGrow(f); } catch(e){} }
+            setTimeout(() => { try { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } catch(e){} }, 60);
+            return true;
+          }
+        }
+      } catch(e){}
+      const inp = $('#sk-bar-field, #sk-bar input, #sk-bar textarea, #sk-input');
       if (inp) { if (text) { inp.value = text; inp.dispatchEvent(new Event('input', { bubbles:true })); } inp.focus(); return true; }
-      try { if (typeof window.skOpen === 'function') { window.skOpen(text || ''); return true; } } catch(e){}
       return false;
     }
   };
@@ -500,9 +514,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'concepts', 'tracker', 'socphotos', 'insights', 'receipts', 'enigma', 'sizes', 'runpage', 'connections', 'rolls', 'tabbar', 'gestures', 'undo', 'holds'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=929';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=931';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=929'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=931'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
