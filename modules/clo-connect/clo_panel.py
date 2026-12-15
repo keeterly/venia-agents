@@ -254,7 +254,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         state.clear()
         gui_api.SetWidgetText(reset, "Start over")
         step("start", "Test upload" if preview else "Publish a revision", "Connect to coreOS")
-        show(("Private test · No Product style will change." if preview else "Choose your style in coreOS.") +
+        show(("Private test · No Product style will change." if preview else "Choose a destination in coreOS. Private test is the default.") +
              "\n\nSave your project, then connect to review the files before sending.")
 
     def connect():
@@ -294,7 +294,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             key = item["capability"]
             lines.append(labels.get(key, key.title()) + " — " + item["status"])
         state["summary"] = "\n".join(lines)
-        step("review", "2 / 3   Review your package", "Send test upload" if preview else "Publish revision")
+        step("review", "2 / 3   Review your package", "Send test upload" if preview else "Send package")
         show(state["summary"])
 
     def review_url(target, receipt=None):

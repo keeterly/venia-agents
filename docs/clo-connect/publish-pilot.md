@@ -1,6 +1,6 @@
 # Publish from CLO to coreOS
 
-CLO Connect opens a dockable panel in CLO, with a tool window fallback. A designer signs in through the usual coreOS browser session, chooses an authorized workspace, reviews the archive in CLO and confirms publication. Deploy Previews use a private test destination with no Product style ID. Live publishing requires an explicit `clo-connect-live` entitlement and a Product style. Live revisions appear in CLO Connect and in **CLO revisions** within the Product style editor.
+CLO Connect opens a dockable panel in CLO, with a tool window fallback. A designer signs in through the usual coreOS browser session, chooses an authorized workspace, reviews the archive in CLO and confirms publication. Every connection starts with a private test destination with no Product style ID. Deploy Previews only offer tests. On the main site, an eligible workspace can explicitly select **Product style** under **Upload to** and choose a style. Switching workspaces resets this choice. Live publishing requires an explicit `clo-connect-live` entitlement and a Product style. Live revisions appear in CLO Connect and in **CLO revisions** within the Product style editor.
 
 ## Install once for a designer
 
@@ -35,7 +35,7 @@ select
 
 1. Open a saved test garment. In **Plugins → CLO Connect**, click **Connect to coreOS**. Match the confirmation code, select the workspace and click **Approve test upload**.
 2. Return to CLO and click **Prepare saved project**. Review the target, file types, schematic count and warnings. The panel checks for unsaved edits and copies the saved ZPRJ byte for byte. It checks the active project path and original file after collection.
-3. Choose **Send test upload** and confirm. A successful upload opens the revision in your browser. Use **Check upload** for a receipt or retry. An interrupted upload retries the same package.
+3. Check the destination and choose **Send package** (**Send test upload** on previews), then confirm. A successful upload opens the revision in your browser. Use **Check upload** for a receipt or retry. An interrupted upload retries the same package.
 4. To revisit an upload, select the upload row in CLO Connect. Drag to rotate, zoom, reset or select an image. Check the details, pattern assignments, measurement export and findings. Use **Download ZIP** for the original evidence.
 
 The review opens the private ZIP through the signed-in user's existing Storage access. It loads one archive at a time into browser memory, checks displayed file sizes and SHA-256 against the manifest, skips extracting native and CAD files and blocks external GLB resources. Existing project PNGs remain viewable. Older revisions need a fresh test export for new views. Missing fields and failed exports require manual review. Measurements retain CLO’s original labels and units.

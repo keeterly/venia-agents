@@ -2,7 +2,7 @@ import { renderReview } from './review.js?v=3';
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',
-  'style', 'style-fields', 'test-destination', 'approve', 'refresh', 'more', 'count', 'find-upload', 'scope', 'get-archive', 'library-help',
+  'destination-picker', 'destination', 'style', 'style-fields', 'test-destination', 'approve', 'refresh', 'more', 'count', 'find-upload', 'scope', 'get-archive', 'library-help',
   'revisions-heading', 'revisions', 'review', 'review-body', 'stamp', 'revision-title', 'close-review', 'mode'].map(id => [id, element(id)]));
 const params = new URLSearchParams(location.search);
 const embedded = params.get('embed');
@@ -35,7 +35,7 @@ function filterStyles() {
   const matches = styles.filter(style => style.label.toLowerCase().includes(query));
   options(ui.style, matches, matches.length ? 'Choose a style' : 'No matching styles');
   if (matches.some(row => row.id === selected)) ui.style.value = selected;
-  ui.approve.disabled = !ui.style.value;
+  ui.approve.disabled = useStyle() && !ui.style.value;
 }
 
 async function download(item, button) {
@@ -96,7 +96,6 @@ async function listUploads(workspace, request) {
       .eq('workspace_id', workspace);
     if (requestedStyle) query = query.eq('style_id', requestedStyle);
     else if (!moduleView && testOnly) query = query.is('style_id', null);
-    else if (!moduleView) query = query.not('style_id', 'is', null);
     const page = value(await query.order('created_at', { ascending: false }).order('id', { ascending: false })
       .range(result.length, result.length + pageSize - 1));
     if (request !== loading) return [];
@@ -125,7 +124,7 @@ function paintUploads() {
     date.textContent = [new Date(row.created_at).toLocaleString(), row.id.slice(0, 8),
       (row.bytes / 1048576).toFixed(1) + ' MB'].join(' · ');
     info.append(title);
-    if (moduleView && row.style_id != null && scope === 'all') {
+    if (!requestedStyle && row.style_id != null && scope === 'all') {
       const badge = document.createElement('span');
       badge.className = 'kind';
       badge.textContent = 'Product';
@@ -163,6 +162,33 @@ for (const button of ui.scope.children) button.onclick = () => {
   paintUploads();
 };
 
+// Mirror the OS subscription check for the picker. The approval and publish
+// RPCs independently enforce this permission, including after pairing.
+async function liveTargets(workspace) {
+  try {
+    const rows = value(await sb.from('venia_entitlements').select('status,until')
+      .eq('tenant_id', workspace).eq('module', 'clo-connect-live'));
+    const today = new Date().toISOString().slice(0, 10);
+    if (rows.some(row => ['on', 'trial'].includes(row.status) && (!row.until || row.until >= today))) {
+      return value(await sb.rpc('venia_clo_styles', { t: workspace }));
+    }
+  } catch { /* Missing permissions or an offline catalog leave only private tests. */ }
+  return [];
+}
+
+function useStyle() {
+  return !library && !testOnly && styles.length > 0 && ui.destination.value === 'style';
+}
+
+function showDestination() {
+  const live = useStyle();
+  ui['style-fields'].hidden = !live;
+  ui['test-destination'].hidden = library || live;
+  ui.approve.textContent = library ? 'Approve library access' : live ? 'Approve Product style' : 'Approve test upload';
+  ui.approve.disabled = live && !ui.style.value;
+}
+ui.destination.addEventListener('change', showDestination);
+
 async function loadWorkspace() {
   closeReview();
   const workspace = workspaces.find(item => item.id === ui.company.value);
@@ -179,7 +205,7 @@ async function loadWorkspace() {
   try {
     const [rows, targets] = await Promise.all([
       listUploads(workspace.id, request),
-      canPair && !testOnly && !library ? sb.rpc('venia_clo_styles', { t: workspace.id }) : Promise.resolve({ data: [] }),
+      canPair && !testOnly && !library ? liveTargets(workspace.id) : [],
     ]);
     if (request !== loading) return;
     uploads = rows;
@@ -190,10 +216,13 @@ async function loadWorkspace() {
       if (!row) throw new Error('Revision unavailable');
       review(row);
     }
-    styles = value(targets).map(row => ({ id: row.id, label: [row.code, row.name].filter(Boolean).join(' · ') }));
+    styles = targets.map(row => ({ id: row.id, label: [row.code, row.name].filter(Boolean).join(' · ') }));
     ui.search.value = '';
-    if (testOnly || library) ui.approve.disabled = !canPair;
-    else filterStyles();
+    ui.destination.value = 'test';
+    ui['destination-picker'].hidden = !styles.length;
+    ui.style.value = '';
+    filterStyles();
+    showDestination();
     ui.pair.hidden = !canPair;
     status(connected ? approvedMessage() :
       pairing && !canPair ? 'You need Product publishing access in this workspace.' : '');
@@ -205,7 +234,7 @@ async function loadWorkspace() {
 ui.company.addEventListener('change', loadWorkspace);
 ui.refresh.addEventListener('click', loadWorkspace);
 ui.search.addEventListener('input', filterStyles);
-ui.style.addEventListener('change', () => { ui.approve.disabled = !ui.style.value; });
+ui.style.addEventListener('change', () => { ui.approve.disabled = useStyle() && !ui.style.value; });
 function approvedMessage() {
   return library ? 'Library approved. Return to CLO and click Open library.' :
     'Approved. Return to CLO and click Prepare saved project.';
@@ -213,11 +242,13 @@ function approvedMessage() {
 
 ui.pair.addEventListener('submit', async event => {
   event.preventDefault();
-  if (connected || !pairing || ui.pair.hidden || ui.approve.disabled || (!library && !testOnly && !ui.style.value)) return;
+  const live = useStyle();
+  if (connected || !pairing || ui.pair.hidden || ui.approve.disabled || (live && !ui.style.value)) return;
   const workspace = ui.company.value;
   const style = ui.style.value;
   ui.approve.disabled = true;
   ui.company.disabled = true;
+  ui.destination.disabled = ui.search.disabled = ui.style.disabled = ui.refresh.disabled = true;
   try {
     if (library) {
       const session = value(await sb.auth.getSession()).session;
@@ -227,7 +258,7 @@ ui.pair.addEventListener('submit', async event => {
       });
       if (response.status === 503) throw new Error('Library sign-in is unavailable on this site. Use Add from Downloads in CLO.');
       if (!response.ok || !(await response.json()).approved) throw new Error('Could not approve library access. Start a new library connection in CLO.');
-    } else value(await (testOnly
+    } else value(await (!live
       ? sb.rpc('venia_clo_approve_test', { device, workspace })
       : sb.rpc('venia_clo_approve', { device, workspace, style })));
     connected = true;
@@ -235,29 +266,26 @@ ui.pair.addEventListener('submit', async event => {
     history.replaceState(null, '', location.pathname + '?workspace=' + encodeURIComponent(workspace));
     status(approvedMessage());
   } catch (error) {
-    status(testOnly && error.code === 'PGRST202'
+    status(!live && !library && error.code === 'PGRST202'
       ? 'Enable test uploads from the Windows setup ZIP, then refresh this page.'
       : error.message || 'Could not approve this connection.');
   } finally {
-    ui.approve.disabled = connected || (!library && !testOnly && !ui.style.value);
+    ui.approve.disabled = connected || (live && !ui.style.value);
+    ui.destination.disabled = ui.search.disabled = ui.style.disabled = ui.refresh.disabled = false;
     ui.company.disabled = false;
   }
 });
 
 async function start() {
-  ui['style-fields'].hidden = testOnly || library;
   if (pairing && library) {
     ui.pair.querySelector('h2').textContent = 'Let CLO read your library?';
     ui.pair.querySelector('p').textContent = 'Only approve if this code matches Browse styles in CLO. For up to 30 minutes this panel can search styles and download their CLO revisions. This does not authorize publishing.';
   }
-  ui['test-destination'].hidden = !testOnly || library;
   if (testOnly) {
     ui.mode.hidden = false;
     ui['revisions-heading'].textContent = 'Test uploads';
-    ui.approve.textContent = 'Approve test upload';
   }
   if (library) {
-    ui.approve.textContent = 'Approve library access';
     ui.mode.hidden = true;
   }
   if (embedded) document.body.classList.add('embedded');
