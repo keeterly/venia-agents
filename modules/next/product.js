@@ -305,7 +305,7 @@
       + (bar != null ? '<span class="vn-pl-bar' + (tone === 'good' ? ' good' : '') + '"><span style="width:' + bar + '%"></span></span>' : '') + '</button>';
     let h = '<div class="vn-pl-figs" role="group" aria-label="' + esc(d.season) + ' at a glance">'
       + fig('styles', 'Products', String(a.styles), p.total ? 'of ' + esc(p.total) + ' planned' : 'no target', p.total ? pct(a.styles, p.total) : null, p.total && a.styles >= p.total ? 'good' : '')
-      + fig('margin', 'Margin, landed', mAct == null ? '—' : Math.round(mAct) + '%' + (d.rough ? ' est.' : ''), d.rough ? 'rough costs' : mTgt ? esc(mTgt) + '% target' : 'no target', mTgt && mAct != null ? pct(mAct, mTgt) : null, d.rough ? '' : mTone)
+      + fig('margin', 'Margin, landed', mAct == null ? '—' : Math.round(mAct) + '%' + (d.rough ? ' est.' : ''), d.rough ? 'rough costs only' : mTgt ? esc(mTgt) + '% target' : 'no target', d.rough ? null : mTgt && mAct != null ? pct(mAct, mTgt) : null, d.rough ? 'est' : mTone)
       + (a.booked == null ? '' : fig('sellin', 'Sell-in', fmtK(a.booked), p.sellIn ? 'of ' + fmtK(p.sellIn) + ' goal' : 'no goal', p.sellIn ? pct(a.booked, p.sellIn) : null, p.sellIn && a.booked >= p.sellIn ? 'good' : ''))
       + '</div>';
     if (!d.plan) h += '<button type="button" class="vn-pl-note" data-go="targets"><span>No targets for ' + esc(d.season) + ' yet. Set the products per category, the margin and the sell-in goal to track the line against them.</span><em>Set targets</em></button>';
@@ -1096,11 +1096,26 @@
       rows.push('<div class="vn-row"><span class="vn-fit-main"><b>' + esc(r ? r[0] : 'Not decided') + '</b><small>' + esc([e.date ? fitDate(e.date) : '', e.note || ''].filter(Boolean).join(' · ')) + '</small></span></div>');
     });
     f.notes.slice().reverse().forEach(n => {
-      rows.push('<div class="vn-row"><span class="vn-fit-main"><b>' + esc(n.issue || n.note || '') + '</b><small>' + esc([n.status === 'Resolved' ? 'Done' : 'Open', n.size ? 'size ' + n.size : '', n.issue && n.note ? 'Pattern: ' + n.note : ''].filter(Boolean).join(' · ')) + '</small></span></div>');
+      const done = n.status === 'Resolved';
+      rows.push('<div class="vn-row vn-fit-note' + (done ? ' done' : '') + '">'
+        + (n.id ? '<button type="button" class="vn-fit-tick" data-note="' + esc(n.id) + '" aria-pressed="' + done + '" aria-label="' + (done ? 'Open it again' : 'Mark it done') + '"></button>' : '')
+        + '<span class="vn-fit-main"><b>' + esc(n.issue || n.note || '') + '</b><small>' + esc([done ? 'Done' : 'Open', n.size ? 'size ' + n.size : '', n.issue && n.note ? 'Pattern: ' + n.note : ''].filter(Boolean).join(' · ')) + '</small></span></div>');
     });
     if (f.photos) rows.push('<div class="vn-row"><span class="vn-fit-main"><b>' + f.photos + (f.photos === 1 ? ' photo' : ' photos') + '</b><small>Under Fit photos</small></span></div>');
-    VN.sheet(f.round || 'No round', '<div class="vn-list">' + (rows.join('') || '<div class="vn-row">Nothing logged yet.</div>') + '</div>',
+    const body = VN.sheet(f.round || 'No round', '<div class="vn-list">' + (rows.join('') || '<div class="vn-row">Nothing logged yet.</div>') + '</div>',
       { action: { label: 'Add to it', run: () => fitLog(s, f.round) } });
+    // Build 987: one tap marks a fit note done, the same tap opens it again.
+    if (body) body.addEventListener('click', ev => {
+      const t = ev.target.closest('[data-note]'); if (!t) return;
+      const st = styleById(s.id); const n = st && (st.fitNotes || []).find(x => x && x.id === t.dataset.note); if (!n) return;
+      n.status = n.status === 'Resolved' ? 'Open' : 'Resolved';
+      call('save');
+      const done = n.status === 'Resolved', row = t.closest('.vn-fit-note');
+      t.setAttribute('aria-pressed', String(done)); t.setAttribute('aria-label', done ? 'Open it again' : 'Mark it done');
+      if (row) { row.classList.toggle('done', done); const sm = $('small', row); if (sm) sm.textContent = sm.textContent.replace(/^(Done|Open)/, done ? 'Done' : 'Open'); }
+      const fx = $('#dpanel .vn-fit-x'); if (fx) fx.__sig = '';
+      setTimeout(() => { fitExtras(styleById(s.id)); }, 0);
+    });
   }
   function fitLog(s, round){
     const rounds = FIT_ROUNDS().concat(['Approved']);
@@ -1508,8 +1523,9 @@
     if (!m || !m.classList.contains('open') || !H.classList.contains('vn-on')) return;
     const t = document.getElementById('style-modal-title');
     if (t) { const w = { 'New Style': 'New product', 'Edit Style': 'Edit product' }[(t.textContent || '').trim()]; if (w) setTxt(t, w); }
-    setTxt($('.sm-quick-hint-title', m), 'Start in seconds');
-    setTxt($('.sm-quick-hint-sub', m), 'A name, season and category are enough. The price, materials, sizes, colours and files come after you save: open the product to add them.');
+    // Build 985: one line, no box: what's enough to save.
+    setTxt($('.sm-quick-hint-title', m), '');
+    setTxt($('.sm-quick-hint-sub', m), 'A name, season and category are enough. Add the rest on the product after you save.');
     const sec = $('#sm-tab-identity .form-section-title', m); if (sec && /^style identity$/i.test(sec.textContent.trim())) setTxt(sec, 'The basics');
     const lab = f => $('label.fl[for="' + f + '"]', m);
     if (lab('sm-name') && /^Style Name/.test(lab('sm-name').textContent)) setTxt(lab('sm-name'), 'Name *');
@@ -1517,6 +1533,9 @@
     $$('label.fl', m).forEach(l => { if (/^Line sheet flags$/.test(l.textContent.trim())) setTxt(l, 'Wholesale catalogue tags'); });
     const o = $('#sm-status option[value="sms"]', m); if (o && o.textContent !== 'Samples (SMS)') o.textContent = 'Samples (SMS)';
     const sv = $('button[onclick="saveStyle()"]', m); if (sv && /^Save Style$/.test(sv.textContent.trim())) setTxt(sv, 'Save product');
+    // Build 984: the four parts of the form as words, without ① ② ③ ④.
+    const TABW = { identity: 'Basics', construction: 'Construction', pattern: 'Pattern and labels', files: 'Files and notes' };
+    $$('.modal-tabs .modal-tab', m).forEach(b => { const k = (/smTab\('(\w+)'/.exec(b.getAttribute('onclick') || '') || [])[1]; if (k && TABW[k] && b.textContent.trim() !== TABW[k]) setTxt(b, TABW[k]); });
   }
   let formMo = null;
   function watchForm(){
