@@ -558,10 +558,45 @@
       const tg = m[2] || m[3]; const ti = est ? 'From a rough cost, not a cost sheet' : tg ? 'Target ' + tg + '%' : ''; if (el.title !== ti) el.title = ti; } });
     $$('#styles-head th', pg).forEach(th => { setNodeText(th, /^\s*Style ID(?=\s*(↕|$))/, 'Code', true); setNodeText(th, /^\s*Style(?=\s*(↕|$))/, 'Product', true); });
   }
+  /* Build 971: one Stage pill in place of nine stage chips. The classic pills
+     stay in the page, hidden; a pick from the menu clicks one, so the classic
+     filter does the work and keeps its counts. */
+  function stagePills(f){ return $$('.filt-scroll > .pill', f); }
+  function stagePill(f){
+    const pills = stagePills(f); if (!pills.length) return;
+    let b = $(':scope > .vn-st-stage', f);
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.className = 'vn-st-stage';
+      b.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; }
+        VN.menu(b, [{ head: 'Stage' }].concat(stagePills(f).map(p => {
+          const n = $('span', p), lbl = (p.firstChild && p.firstChild.nodeType === 3 ? p.firstChild.textContent : p.textContent).trim();
+          return { label: (/^all$/i.test(lbl) ? 'All stages' : lbl) + (n && n.textContent.trim() ? '  ' + n.textContent.trim() : ''), on: p.classList.contains('active'),
+            run: () => { p.click(); VN.schedule(); setTimeout(VN.schedule, 120); } };
+        })));
+        const m = $('.vn-menu'), r = b.getBoundingClientRect();
+        if (m) { m.style.right = 'auto'; m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - m.offsetWidth - 8)) + 'px'; }
+      });
+      f.appendChild(b);
+    }
+    const on = pills.find(p => p.classList.contains('active')) || pills[0];
+    const lbl = (on.firstChild && on.firstChild.nodeType === 3 ? on.firstChild.textContent : on.textContent).trim();
+    const t = /^all$/i.test(lbl) ? 'All stages' : lbl;
+    if (b.__t !== t) { b.__t = t; b.textContent = t; b.classList.toggle('on', !/^all$/i.test(lbl)); b.setAttribute('aria-label', 'Stage: ' + t); }
+  }
+  /* Build 971: a list row says its margin only when it comes from a cost
+     sheet; a rough cost gives every product the same figure, said once in Line. */
+  function rowMargins(){
+    $$('.mob-style-card .mob-margin.vn-est').forEach(el => { if (!el.classList.contains('vn-hide')) el.classList.add('vn-hide'); });
+    $$('.mob-style-card .mob-margin:not(.vn-est)').forEach(el => { if (el.classList.contains('vn-hide')) el.classList.remove('vn-hide'); });
+  }
   function paintStyles(){
     nextColumns();
     stylesWords();
+    rowMargins();
     const f = document.getElementById('styles-filters'); if (!f) return;
+    stagePill(f);
     let b = $(':scope > .vn-st-opt', f);
     if (!b) {
       b = document.createElement('button'); b.type = 'button'; b.className = 'vn-st-opt';
@@ -743,7 +778,7 @@
       let k = 'overview';
       if (/^lifecycle/.test(t)) k = 'none';                     // one stage line instead
       else if (/^costing/.test(t)) k = 'cost';
-      else if (/^sample rounds/.test(t)) k = 'fit';
+      else if (/^sample rounds/.test(t)) k = 'none';   // Build 972: the Fit tab's own list shows them
       else if (/^bom\b/.test(t) || /^pom\b/.test(t)) k = 'none'; // the full sheets are the tabs
       else if (/^colorways/.test(t)) k = 'materials';
       if (/^dev checklist/.test(t)) ch.dataset.vnCl = '1';
@@ -757,8 +792,22 @@
       if (/^production$/.test(t) && k !== 'none' && foldProduction(ch)) k = 'none';
       ch.dataset.vnIn = k;
     });
+    filesList(b);
     relabelPanel();
     if (notesOpen) relendNotes();
+  }
+  /* Build 973: a product's files, 3D (CLO) and its Dr4ft patterns, are two
+     rows of one list, not two sections each with its own button. */
+  function filesList(b){
+    const kids = [...b.children];
+    const d3 = kids.find(ch => $(':scope > .clo-style-assets', ch));
+    const pat = kids.find(ch => /^patterns/i.test(((($('.dp-sec-title', ch) || {}).textContent) || '').trim()));
+    [d3, pat].forEach(ch => { if (ch) ch.classList.remove('vn-files-a', 'vn-files-b', 'vn-files-1'); });
+    if (d3 && pat) {
+      if (d3.nextElementSibling !== pat) b.insertBefore(d3, pat);
+      d3.classList.add('vn-files-a'); pat.classList.add('vn-files-b');
+    } else if (d3 || pat) (d3 || pat).classList.add('vn-files-1');
+    if (pat) { const t = $('.dp-sec-title', pat); if (t && /\(Dr4ft\)/.test(t.textContent)) t.innerHTML = 'Patterns <small>Dr4ft</small>'; }
   }
   /* Build 801: rows with nothing in them stay out of the way until filled
      (Edit, in "…", fills them); Fabric and Fabrications read as one row.
@@ -848,6 +897,9 @@
     const adv = $('#dp-advance-btn', p); if (adv && adv.title !== 'Move this product to the next stage') adv.title = 'Move this product to the next stage';
     const bk = $('#dp-back-btn', p); if (bk && bk.title !== 'Move this product back one stage') bk.title = 'Move this product back one stage';
     setNodeText($('#dp-meta .dp-hero-add', p), /^[^A-Za-z]*Add style photo\s*$/, '+ Add a photo');
+    // Build 973: the brief reads as a plain line, not a quote in italics.
+    setNodeText($('#dp-meta .dp-meta-desc', p), /^\s*"([\s\S]*)"\s*$/, '$1');
+    setNodeText($('#dp-meta .dp-meta-desc', p), /^\s*＋ description\s*$/, '+ Add a description');
     $$('#dp-body > * > .dp-sec-title', p).forEach(t => {
       const el = t.children.length ? t.firstElementChild : t;
       const w = SEC_T[(el.textContent || '').trim()]; if (w) setTxt(el, w);
@@ -978,60 +1030,121 @@
   /* Fit: sample rounds and fit notes (the panel's own section, above) and the
      measurement sheet the panel's "POM" button opens (dpViewPom). */
   function showPom(s, pane, head){
-    if (head) head.innerHTML = '<div class="vn-fit-x"></div><div class="vn-dp-h">Measurements</div>';
+    if (head && !$('.vn-fit-x', head)) head.innerHTML = '<div class="vn-fit-x"></div>';
     fitExtras(s);
     lend('pom', pane);
     selectFor('pom-style-select', s.id);
     call('pomSelectStyle', s.id);
   }
-  /* Build 764: one place for fit. Under the sample rounds and their fit notes
-     (the panel's own section, above): file a fit note for this style, then
-     its fit photos (moved here from Flats), then the measurements. Every
-     button calls the classic handler (fnAddFor, tpUploadFitPhoto,
-     tpRemoveFitPhoto) on the person's tap. */
+  /* Build 972: Fit is one list of fittings with one "+ Log a fitting".
+     A fitting is a round (Proto, SMS1 …): its results (sampleLog), its fit
+     notes (fitNotes) and its photos. Logging one fills the classic forms'
+     handlers, dpAddSampleRound and fnAddFor, on the person's tap. Fit photos
+     and Measurements are two rows that open in place. */
   const FIT_ROUNDS = () => { let a = null; try { a = SAMPLE_STAGES; } catch(e){} return (Array.isArray(a) ? a : ['Proto','SMS1','SMS2','PP','TOP','Approved']).filter(r => r !== 'Approved'); };
-  function fitExtrasHtml(s){
-    const rounds = FIT_ROUNDS(), cur = rounds.indexOf(s.sample) >= 0 ? s.sample : '';
-    const ph = s.fitPhotos || [];
-    return '<div class="vn-dp-h">File a fit note</div>'
-      + '<div class="vn-fit-form">'
-      + '<select data-f="round" aria-label="Round"><option value="">Round</option>' + rounds.map(r => '<option value="' + esc(r) + '"' + (r === cur ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select>'
-      + '<input data-f="size" placeholder="Size" aria-label="Size" value="' + esc(s.baseSize || '') + '">'
-      + '<input data-f="issue" class="vn-fit-wide" placeholder="What is off, e.g. waist tight, sleeve 2 cm long" aria-label="Fit issue">'
-      + '<input data-f="note" class="vn-fit-wide" placeholder="Pattern note (optional)" aria-label="Pattern note">'
-      + '<button type="button" class="vn-tp-b" data-fit="file">File note</button></div>'
-      // Build 765: the spec sheet's own photo slot (add several, drop, paste,
-      // camera, reorder, caption, mark up, remove with undo), when loaded.
-      + (typeof window.tpImgGalleryHTML === 'function'
-        ? '<div class="vn-dp-h vn-fit-ph-h"><span>Fit photos' + (ph.length ? ' <small>' + ph.length + '</small>' : '') + '</span></div><div class="vn-fit-gal">' + window.tpImgGalleryHTML(s, 'fit', { noHead: true }) + '</div>'
-        : '<div class="vn-dp-h vn-fit-ph-h"><span>Fit photos' + (ph.length ? ' <small>' + ph.length + '</small>' : '') + '</span><button type="button" class="vn-tp-b" data-fit="up">Upload photo</button></div>'
-      + (ph.length ? '<div class="vn-fit-ph">' + ph.map((p, i) => '<figure><a href="' + esc(p.url) + '" target="_blank" rel="noopener"><img src="' + esc(p.url) + '" alt="' + esc(p.label || 'Fit photo') + '" loading="lazy"></a>'
-          + '<figcaption>' + esc(p.round || p.label || '') + '</figcaption><button type="button" data-fit="del" data-i="' + i + '" aria-label="Remove this photo">Remove</button></figure>').join('') + '</div>'
-        : '<div class="vn-fit-none">No fit photos yet. Add sample shots from each fitting.</div>'));
+  const FIT_RES = { approved: ['Approved', 'pos'], 'approved-corrections': ['Approved with fixes', 'att'], revise: ['Revise', 'att'], rejected: ['Rejected', 'neg'], pass: ['Approved', 'pos'], fail: ['Rejected', 'neg'] };
+  const fitOpen = { ph: false, pom: false };
+  function fittings(s){
+    const order = FIT_ROUNDS().concat(['Approved']);
+    const by = Object.create(null);
+    const get = r => by[r] || (by[r] = { round: r, log: [], notes: [], photos: 0 });
+    (s.sampleLog || []).forEach(e => { if (e) get(e.round || '').log.push(e); });
+    (s.fitNotes || []).forEach(n => { if (n) get(n.round || '').notes.push(n); });
+    (s.fitPhotos || []).forEach(f => { if (f && f.round && by[f.round]) by[f.round].photos++; });
+    return Object.keys(by).map(k => by[k]).sort((x, y) => {
+      const i = order.indexOf(x.round), j = order.indexOf(y.round);
+      return (i < 0 ? 99 : i) - (j < 0 ? 99 : j);
+    });
   }
+  function fitDate(d){ const t = new Date(String(d).slice(0, 10) + 'T12:00:00'); return isNaN(t) ? String(d) : t.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
+  function fitLast(f){ return f.log.length ? f.log[f.log.length - 1] : null; }
+  function fitSub(f){
+    const last = fitLast(f), open = f.notes.filter(n => n.status !== 'Resolved').length;
+    const bits = [];
+    const d = (last && last.date) || (f.notes.length ? f.notes[f.notes.length - 1].at : '');
+    if (d) bits.push(fitDate(d));
+    if (open) bits.push(open + (open === 1 ? ' fit note open' : ' fit notes open'));
+    else if (f.notes.length) bits.push(f.notes.length === 1 ? '1 fit note, done' : f.notes.length + ' fit notes, done');
+    if (f.photos) bits.push(f.photos + (f.photos === 1 ? ' photo' : ' photos'));
+    if (!bits.length && last && last.note) bits.push(last.note);
+    return bits.join(' · ');
+  }
+  function fitExtrasHtml(s){
+    const fs = fittings(s), ph = (s.fitPhotos || []).length;
+    let pts = 0; try { const pm = (ST().pom || {})[s.id] || s.pom || []; pts = Array.isArray(pm) ? pm.length : (pm && pm.points ? pm.points.length : 0); } catch(e){}
+    const chev = '<span class="vn-fit-chev" aria-hidden="true"></span>';
+    return '<div class="vn-fit-head"><div class="vn-dp-h">Fittings</div><button type="button" class="vn-pri vn-fit-add" data-fit="log">+ Log a fitting</button></div>'
+      + (fs.length
+        ? '<div class="vn-fit-list">' + fs.map((f, i) => {
+            const last = fitLast(f), r = last && FIT_RES[String(last.result || '').toLowerCase()];
+            return '<button type="button" class="vn-fit-row" data-fit="open" data-i="' + i + '"><span class="vn-fit-main"><b>' + esc(f.round || 'No round') + '</b>'
+              + '<small>' + esc(fitSub(f)) + '</small></span>'
+              + (r ? '<span class="vn-fit-res vn-' + r[1] + '">' + esc(r[0]) + '</span>' : (last ? '<span class="vn-fit-res">Not decided</span>' : ''))
+              + chev + '</button>';
+          }).join('') + '</div>'
+        : '<div class="vn-fit-none">No fittings yet. Log one each time a sample is tried on.</div>')
+      + '<div class="vn-fit-list vn-fit-more">'
+      + '<button type="button" class="vn-fit-row vn-fit-dis" data-fit="ph" aria-expanded="' + fitOpen.ph + '"><span class="vn-fit-main"><b>Fit photos</b><small>' + (ph ? ph + (ph === 1 ? ' photo' : ' photos') : 'Shots from each fitting') + '</small></span>' + chev + '</button>'
+      + (fitOpen.ph && typeof window.tpImgGalleryHTML === 'function' ? '<div class="vn-fit-gal">' + window.tpImgGalleryHTML(s, 'fit', { noHead: true }) + '</div>' : '')
+      + '<button type="button" class="vn-fit-row vn-fit-dis" data-fit="pom" aria-expanded="' + fitOpen.pom + '"><span class="vn-fit-main"><b>Measurements</b><small>' + (pts ? pts + ' points' : 'Points of measure and grading') + '</small></span>' + chev + '</button>'
+      + '</div>';
+  }
+  function fitSheet(s, f){
+    const rows = [];
+    f.log.slice().reverse().forEach(e => {
+      const r = FIT_RES[String(e.result || '').toLowerCase()];
+      rows.push('<div class="vn-row"><span class="vn-fit-main"><b>' + esc(r ? r[0] : 'Not decided') + '</b><small>' + esc([e.date ? fitDate(e.date) : '', e.note || ''].filter(Boolean).join(' · ')) + '</small></span></div>');
+    });
+    f.notes.slice().reverse().forEach(n => {
+      rows.push('<div class="vn-row"><span class="vn-fit-main"><b>' + esc(n.issue || n.note || '') + '</b><small>' + esc([n.status === 'Resolved' ? 'Done' : 'Open', n.size ? 'size ' + n.size : '', n.issue && n.note ? 'Pattern: ' + n.note : ''].filter(Boolean).join(' · ')) + '</small></span></div>');
+    });
+    if (f.photos) rows.push('<div class="vn-row"><span class="vn-fit-main"><b>' + f.photos + (f.photos === 1 ? ' photo' : ' photos') + '</b><small>Under Fit photos</small></span></div>');
+    VN.sheet(f.round || 'No round', '<div class="vn-list">' + (rows.join('') || '<div class="vn-row">Nothing logged yet.</div>') + '</div>',
+      { action: { label: 'Add to it', run: () => fitLog(s, f.round) } });
+  }
+  function fitLog(s, round){
+    const rounds = FIT_ROUNDS().concat(['Approved']);
+    const cur = round != null && round !== '' ? round : (rounds.indexOf(s.sample) >= 0 ? s.sample : rounds[0]);
+    const body = '<div class="vn-fit-form vn-fit-log">'
+      + '<label><span>Round</span><select data-f="round">' + rounds.map(r => '<option value="' + esc(r) + '"' + (r === cur ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select></label>'
+      + '<label><span>Result</span><select data-f="result"><option value="">Not decided yet</option><option value="approved">Approved</option><option value="revise">Revise</option><option value="rejected">Rejected</option></select></label>'
+      + '<label class="vn-fit-wide"><span>What is off</span><textarea data-f="issue" rows="2" placeholder="e.g. waist tight, sleeve 2 cm long"></textarea></label>'
+      + '<label><span>Size tried</span><input data-f="size" value="' + esc(s.baseSize || '') + '"></label>'
+      + '<label><span>Pattern note</span><input data-f="note" placeholder="Optional"></label>'
+      + '</div>';
+    const sid = s.id;
+    const b = VN.sheet('Log a fitting', body, { action: { label: 'Log it', run: () => {
+      const v = k => { const el = $('[data-f="' + k + '"]', b); return el ? String(el.value || '').trim() : ''; };
+      const rd = v('round'), res = v('result'), issue = v('issue'), note = v('note'), size = v('size');
+      if (!res && !issue && !note) { call('showToast', 'Pick a result or say what is off', 'warning'); return; }
+      if (issue || note) { if (!call('fnAddFor', sid, rd, size, issue, note)) return; }
+      if (res) {
+        const r = $('#dp-sr-round'), x = $('#dp-sr-result'), n = $('#dp-sr-note');
+        if (r && x) { r.value = rd; x.value = res; if (n) n.value = ''; call('dpAddSampleRound', sid); }
+      }
+      VN.closeSheet();
+      const fx = $('#dpanel .vn-fit-x'); if (fx) fx.__sig = '';
+      setTimeout(() => { fitExtras(styleById(sid)); VN.schedule(); }, 60);
+    } } });
+  }
+  function paintPomOpen(){ const p = P(); if (p) p.classList.toggle('vn-fit-pom', !!fitOpen.pom); }
   function fitExtras(s){
     const p = P(); if (!p || !s) return;
     const x = $('.vn-dp-pane .vn-fit-x', p); if (!x) return;
-    const sig = s.id + '|' + JSON.stringify((s.fitPhotos || []).map(f => [f.url, f.round, f.label, f.ar, f.annotations])) + '|' + (s.sample || '') + '|' + (s.baseSize || '');
+    paintPomOpen();
+    const sig = s.id + '|' + fitOpen.ph + fitOpen.pom + '|' + JSON.stringify([s.sampleLog || [], s.fitNotes || [], (s.fitPhotos || []).map(f => [f.url, f.round, f.label, f.ar, f.annotations])]) + '|' + (s.sample || '') + '|' + (s.baseSize || '');
     if (x.__sig === sig) return;
-    // Keep what is being typed in the note form across a redraw.
-    const keep = {}; $$('[data-f]', x).forEach(el => { keep[el.dataset.f] = el.value; });
-    const same = x.__sid === s.id;
     x.__sig = sig; x.__sid = s.id;
     x.innerHTML = fitExtrasHtml(s);
-    if (same) $$('[data-f]', x).forEach(el => { if (keep[el.dataset.f] != null) el.value = keep[el.dataset.f]; });
     if (!x.__wired) {
       x.__wired = true;
       x.addEventListener('click', ev => {
         const b = ev.target.closest('[data-fit]'); if (!b) return;
-        const sid = x.__sid; if (!sid) return;
-        if (b.dataset.fit === 'up') { call('tpUploadFitPhoto', sid); return; }
-        if (b.dataset.fit === 'del') { call('tpRemoveFitPhoto', sid, +b.dataset.i); x.__sig = ''; setTimeout(() => fitExtras(styleById(sid)), 60); return; }
-        if (b.dataset.fit === 'file') {
-          const v = k => { const el = $('[data-f="' + k + '"]', x); return el ? el.value : ''; };
-          const ok = call('fnAddFor', sid, v('round'), v('size'), v('issue'), v('note'));
-          if (ok) ['issue', 'note'].forEach(k => { const el = $('[data-f="' + k + '"]', x); if (el) el.value = ''; });
-        }
+        const st = styleById(x.__sid); if (!st) return;
+        const k = b.dataset.fit;
+        if (k === 'log') { fitLog(st); return; }
+        if (k === 'open') { const f = fittings(st)[+b.dataset.i]; if (f) fitSheet(st, f); return; }
+        if (k === 'ph' || k === 'pom') { fitOpen[k] = !fitOpen[k]; x.__sig = ''; fitExtras(st); return; }
       });
     }
   }
@@ -1105,13 +1218,13 @@
     }
     if (at('development') && !(+s.cogs > 0)) return { text: 'Add the cost to make', sub: 'What one costs you to make, so the margin is real.', act: 'cost', label: 'Open cost' };
     const cl = checklist(s), nx = cl.find(c => !c.done);
-    if (nx) { const t = tabFor(nx.text); return { text: nx.text, sub: 'Next on the ' + (STAGE_L[st] || st).toLowerCase() + ' checklist. Tick it when it is done.', act: t || 'checklist', label: t === 'techpack' ? 'Open spec sheet' : t === 'materials' ? 'Open materials' : t === 'fit' ? 'Open fit' : t === 'cost' ? 'Open cost' : 'See checklist' }; }
+    if (nx) { const t = tabFor(nx.text); return { text: nx.text, sub: 'Tick it on the checklist when it is done.', fromList: true, act: t || 'checklist', label: t === 'techpack' ? 'Open spec sheet' : t === 'materials' ? 'Open materials' : t === 'fit' ? 'Open fit' : t === 'cost' ? 'Open cost' : 'See checklist' }; }
     if (i >= 0 && i < STAGES.length - 1) return { text: 'Move it to ' + STAGE_L[STAGES[i + 1]], sub: 'Everything for ' + (STAGE_L[st] || st).toLowerCase() + ' is done.', act: 'advance', label: 'Move to ' + STAGE_L[STAGES[i + 1]] };
     return { text: st === 'sale' ? 'On sale' : 'Ready to sell', sub: 'Nothing left to do on this product.' };
   }
-  function nextHtml(s){
+  function nextHtml(s, where){
     const n = nextStep(s);
-    return '<div class="vn-p-next"><div class="vn-p-next-t"><span>Next step</span><b>' + esc(n.text) + '</b>' + (n.sub ? '<small>' + esc(n.sub) + '</small>' : '') + '</div>'
+    return '<div class="vn-p-next"><div class="vn-p-next-t"><span>Next step' + (where ? ' · ' + where : '') + '</span><b>' + esc(n.text) + '</b>' + (n.sub ? '<small>' + esc(n.sub) + '</small>' : '') + '</div>'
       + (n.act ? '<button type="button" class="vn-p-next-b" data-go="' + esc(n.act) + '">' + esc(n.label) + '</button>' : '') + '</div>';
   }
   function summaryHtml(s){
@@ -1126,8 +1239,13 @@
     try { const th = window.styleThread(s) || []; const open = th.filter(e => !e.resolved).length;
       notes = !th.length ? 'None yet' : open ? open + ' open' : 'All done'; } catch(e){ notes = ''; }
     if (s.shareToken) notes += (notes ? ' · ' : '') + 'factory thread on';
-    return nextHtml(s) + '<div class="vn-dp-sum">'
-      + '<button type="button" class="vn-dp-stage" data-go="checklist" title="' + esc(s.status === 'sms' ? 'SMS: salesman samples' : '') + '"><span>Checklist</span><em>' + stage + '</em>' + (cl.length ? '<small class="vn-dp-cl">' + done + ' of ' + cl.length + ' done</small>' : '') + '<i>›</i></button>'
+    // Build 973: said once. The next step names the stage and the checklist
+    // count; when the next step is a checklist item, its button opens the
+    // checklist and the Checklist row would only repeat it.
+    const nx = nextStep(s);
+    const where = (STAGE_L[s.status] || s.status || '') + (i >= 0 ? ', stage ' + (i + 1) + ' of ' + STAGES.length : '') + (cl.length ? ' · ' + done + ' of ' + cl.length + ' done' : '');
+    return nextHtml(s, where) + '<div class="vn-dp-sum">'
+      + (nx.fromList ? '' : '<button type="button" class="vn-dp-stage" data-go="checklist" title="' + esc(s.status === 'sms' ? 'SMS: salesman samples' : '') + '"><span>Checklist</span><em>' + stage + '</em>' + (cl.length ? '<small class="vn-dp-cl">' + done + ' of ' + cl.length + ' done</small>' : '') + '<i>›</i></button>')
       + '<button type="button" class="vn-dp-notes" data-go="notes"><span>Notes</span><em>' + esc(notes || 'Notes and factory messages') + '</em><i>›</i></button>'
       + '<button type="button" class="vn-dp-margin" data-go="cost"><span>Margin, landed</span><em><b class="' + mCls + '">' + (mg.m == null ? 'Not costed' : mg.m + '%' + (mg.est ? ' est.' : '')) + '</b>'
       + (mg.est ? ' <small>no cost sheet yet</small>' : mg.tm ? ' <small>' + esc(mg.tm) + '% target</small>' : '') + '</em><i>›</i></button>'
@@ -1242,6 +1360,13 @@
       });
       more.insertBefore(frag, more.firstChild);
     }
+    // Build 974: plain words in the menu. The classic items start with a
+    // glyph (▦ ⧉ ◫ ⌸ …); it goes, and "style" reads "product" as elsewhere.
+    if (more) $$(':scope > button', more).forEach(b => {
+      setNodeText(b, /^[\s\u2190-\u2BFF\u25A0-\u25FF\u2600-\u27BF\uFE0F\u{1F300}-\u{1FAFF}]+/u, '', true);
+      setNodeText(b, /\bstyle\b/, 'product', true);
+      $$(':scope > span, :scope > i', b).forEach(x => { if (!/[A-Za-z0-9]/.test(x.textContent || '')) x.style.display = 'none'; });
+    });
   }
   function wireSummary(el){
     if (!el) return;
