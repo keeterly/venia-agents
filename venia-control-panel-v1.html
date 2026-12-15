@@ -25667,7 +25667,7 @@ function rsStageInfo(d, s){
     !(units > 0) || !d.inStockBy ? { text: !(units > 0) ? 'No quantity' : 'No in-stock date', tone: 'warn' } : { text: units + ' · ' + veniaDate(d.inStockBy), tone: 'ok' },
     late.length ? { text: late.length + ' late', tone: 'bad' } : run.next ? { text: 'Next: ' + run.next.label, tone: run.status === 'risk' ? 'warn' : 'ok' } : { text: run.status ? 'All done' : 'Not dated yet', tone: run.status ? 'ok' : 'mute' },
     smp.length ? { text: smpDone + ' of ' + smp.length + ' approved', tone: smpDone === smp.length ? 'ok' : 'mute' } : { text: 'None needed', tone: 'mute' },
-    linked.length || (d.bills||[]).length ? { text: linked.length + ' order' + (linked.length===1?'':'s') + ((d.bills||[]).length ? ' · ' + d.bills.length + ' bill' + (d.bills.length>1?'s':'') : ''), tone: 'ok' } : { text: 'Nothing ordered yet', tone: 'mute' },
+    linked.length ? { text: linked.length + ' order' + (linked.length===1?'':'s'), tone: 'ok' } : { text: 'Nothing ordered yet', tone: 'mute' },
     recv ? { text: recv + ' of ' + units + ' received', tone: recv >= units ? 'ok' : 'warn' } : { text: 'Not started', tone: 'mute' },
   ];
 }
@@ -26076,11 +26076,8 @@ function rsRender(id){
     };
     const num = (id, val, w, ph) => `<input id="${id}" type="number" min="0" step="any" inputmode="decimal" style="${fld};width:${w}px;padding:4px;min-height:32px" value="${slEsc(val==null?'':val)}" placeholder="${ph||''}" onchange="rsRefresh()">`;
     const rows = (d.work||[]).map(w => {
-      const bill = (d.bills||[]).find(b => b.workId === w.id && !b.paidAt) || (d.bills||[]).filter(b => b.workId === w.id).slice(-1)[0];
       const owed = rsWorkOwed(w);
-      const billCell = bill && bill.paidAt ? `<span style="font-size:10px;color:var(--green)">Paid ${slEsc(String(bill.paidAt).slice(0,10))}</span>`
-        : bill ? `<div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start"><span style="font-size:10px;color:var(--amber);white-space:nowrap">Draft ${slMoneyC('USD', bill.amount)}</span><span style="display:flex;gap:8px"><button type="button" style="background:none;border:0;padding:0;min-height:0;font-size:11px;letter-spacing:0;text-transform:none;text-decoration:underline;color:var(--ink);cursor:pointer;white-space:nowrap" onclick="rsDraftBill('${w.id}')" title="Update the draft to what's owed now">Update</button><button type="button" style="background:none;border:0;padding:0;min-height:0;font-size:11px;letter-spacing:0;text-transform:none;text-decoration:underline;color:var(--ink);cursor:pointer;white-space:nowrap" onclick="rsBillPaid('${bill.id}')">Mark paid</button></span></div>`
-        : owed ? `<button type="button" style="background:none;border:0;padding:0;min-height:0;font-size:11px;letter-spacing:0;text-transform:none;text-decoration:underline;color:var(--ink);cursor:pointer;white-space:nowrap" onclick="rsDraftBill('${w.id}')">Draft bill</button>` : '';
+      const billCell = '';   // Build 981: no bills in Production; Money matches the payment
       return `<tr>
         <td data-label="Step" style="font-size:12px;white-space:nowrap">${RS_WORK_STEPS[w.step]}</td>
         <td data-label="Supplier"><select id="rs-wv-${w.id}" style="${fld};min-width:120px;max-width:170px;padding:4px;min-height:32px" onchange="rsRefresh()">${vendOpts(w.step, w.vendorId)}</select>${w.vendorId ? '' : `<input id="rs-wvn-${w.id}" type="text" style="${fld};min-width:120px;max-width:170px;padding:4px;min-height:30px;margin-top:4px" placeholder="or add a new one" aria-label="New ${slEsc(RS_WORK_STEPS[w.step])} supplier" onchange="rsRefresh()">`}</td>
@@ -26094,15 +26091,14 @@ function rsRender(id){
         <td data-label="Owed"><div style="display:flex;gap:6px;align-items:flex-start;justify-content:space-between"><div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start"><span style="font-family:'DM Mono',monospace;font-size:12px;white-space:nowrap">${owed ? slMoneyC('USD', owed) : '—'}</span>${billCell}</div><button type="button" style="background:none;border:0;padding:0 2px;min-height:0;font-size:13px;color:var(--muted);cursor:pointer" aria-label="Remove work order" title="Remove work order" onclick="rsDelWork('${w.id}')">✕</button></div></td>
       </tr>`;
     }).join('');
-    const openBills = (d.bills||[]).filter(b => !b.paidAt);
     workBlock = `<div id="rs-work" tabindex="-1">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
         <div style="${lbl};margin:0">Work orders · pieces out, back, rejects at QC, paid per piece that passes</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="rsAddWork('sew')">+ Sewing contractor</button><button class="btn btn-ghost btn-sm" onclick="rsAddWork('dye')">+ Dye house</button><button class="btn btn-ghost btn-sm" onclick="rsAddWork('finish')">+ Finisher</button>${(d.work||[]).some(w => w.step === 'marker') ? '' : `<button class="btn btn-ghost btn-sm" onclick="rsAddWork('marker')">+ Marker maker</button>`}</div>
       </div>
-      <style>@media (min-width:700px){.rs-work th,.rs-work td{padding:8px 6px!important}.rs-work th:first-child,.rs-work td:first-child{padding-left:12px!important}}</style><div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl rs-work"><thead><tr><th>Step</th><th>Supplier</th><th>Out</th><th>Back</th><th>Rejects</th><th>Rate</th><th>Owed · bill</th></tr></thead>
+      <style>@media (min-width:700px){.rs-work th,.rs-work td{padding:8px 6px!important}.rs-work th:first-child,.rs-work td:first-child{padding-left:12px!important}}</style><div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl rs-work"><thead><tr><th>Step</th><th>Supplier</th><th>Out</th><th>Back</th><th>Rejects</th><th>Rate</th><th>Owed</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="7" style="color:var(--muted);font-size:11px">No work orders yet.</td></tr>'}</tbody></table></div>
-      <div style="font-size:10px;color:var(--muted);margin-top:6px">${openBills.length ? openBills.length + ' draft bill' + (openBills.length>1?'s':'') + ' (' + slMoneyC('USD', openBills.reduce((a,b) => a + (b.amount||0), 0)) + ') ' + (openBills.length>1?'show':'shows') + ' in Money as money going out. ' : ''}Bills are drafts until you mark them paid; nothing is paid from here. Not in the list? Type a new cutter or contractor under the picker and it joins Sourcing.</div>
+      <div style="font-size:10px;color:var(--muted);margin-top:6px">Owed is worked out from the pieces that pass and the rate. Pay as you usually do; Money links the payment to this run when it comes through the bank. Not in the list? Type a new cutter or contractor under the picker and it joins Sourcing.</div>
     </div>`;
   }
   // ── Build 702: the run is a page ─────────────────────────────────────
@@ -26120,6 +26116,9 @@ function rsRender(id){
   ) : []);
   if (prev) prev.remove();
   const st = rsStageInfo(d, s);
+  const pick = (...xs) => xs.find(x => x && x.tone === 'bad') || xs.find(x => x && x.tone === 'warn') || xs[0];
+  // Build 981: five rail lines from the nine stage lines.
+  const st5 = [pick(st[0], st[6]), st[1], pick(st[2], st[4], st[3]), st[5], st[8]];
   const tone = (t) => t === 'ok' ? 'var(--green)' : t === 'warn' ? 'var(--amber)' : t === 'bad' ? 'var(--red)' : 'var(--muted)';
   const run = rsRunState(d);
   const pill = run.status === 'late' ? ['Late', 'var(--red)'] : run.status === 'risk' ? ['At risk', 'var(--amber)'] : run.status === 'ontrack' ? ['On track', 'var(--green)'] : ['Not dated yet', 'var(--muted)'];
@@ -26170,10 +26169,16 @@ function rsRender(id){
   const gap = target && d.cost ? Math.round(((d.cost||0) - target.v) * 100) / 100 : null;
   // A run started before Build 727 took the landed cost, freight and duty in.
   const landedIn = mk.freightDuty > 0 && d.cost > 0 && Math.abs((d.cost||0) - mk.landed) < 0.01 && rsMaker(d) !== 'cmt';
-  const stage4 = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">
-        <div><div style="${lbl}">This run · unit cost</div><input id="rs-cost" type="number" min="0" step="0.01" style="${fld}" value="${d.cost||''}" onchange="rsRefresh()"><div style="font-size:10px;color:var(--muted);margin-top:3px">Total ${slMoneyC('USD', (units||0)*(d.cost||0))}</div>${landedIn ? `<div style="font-size:10px;color:var(--amber);margin-top:3px;line-height:1.5">Includes $${mk.freightDuty.toFixed(2)} freight and duty, which aren't paid to the factory. <button class="btn btn-ghost btn-sm" style="padding:2px 6px;margin-left:4px" onclick="rsUseMakerCost()">Use $${mk.v.toFixed(2)}</button></div>` : ''}${rsMaker(d) === 'cmt' ? (() => { const c = rsCmtUnitCost(d); return `<div style="font-size:10px;color:var(--muted);margin-top:3px">BOM $${c.mat.toFixed(2)} + work $${c.labour.toFixed(2)} = <b style="color:var(--ink)">$${c.total.toFixed(2)}</b> <button class="btn btn-ghost btn-sm" style="padding:2px 6px;margin-left:4px" onclick="rsUseCmtCost()">Use</button></div>`; })() : ''}</div>
-        <div><div style="${lbl}">Style target</div><div style="${fld};display:flex;align-items:center;font-family:'DM Mono',monospace">${target ? '$' + target.v.toFixed(2) : '—'}</div><div style="font-size:10px;color:var(--muted);margin-top:3px">${target ? 'From the ' + target.from + (target.fd > 0 ? ', before $' + target.fd.toFixed(2) + ' freight and duty' : '') : 'No cost sheet yet'} · <button type="button" onclick="rsOpenCostSheet()" style="background:none;border:0;padding:0;min-height:0;font:inherit;color:var(--ink);text-decoration:underline;cursor:pointer;letter-spacing:0;text-transform:none">Open cost sheet</button></div></div>
-        <div><div style="${lbl}">Difference</div><div style="${fld};display:flex;align-items:center;font-family:'DM Mono',monospace;color:${gap == null ? 'var(--muted)' : gap > 0 ? 'var(--amber)' : 'var(--green)'}">${gap == null ? '—' : (gap > 0 ? '+$' : gap < 0 ? '−$' : '$') + Math.abs(gap).toFixed(2) + ' a unit'}</div><div style="font-size:10px;color:var(--muted);margin-top:3px">${gap == null ? 'Shows once both are set' : gap > 0 ? 'Over the target, so the margin is thinner' : 'At or under the target'}</div></div>
+  // Build 981: cost is one estimate. What was actually paid comes from
+  // Money, from bank payments you link to this run (Build 983).
+  const linkBtn = 'background:none;border:0;padding:0;min-height:0;font:inherit;color:var(--ink);text-decoration:underline;cursor:pointer;letter-spacing:0;text-transform:none';
+  const spent = (typeof window.finRunSpent === 'function' && d.id) ? window.finRunSpent(d.id) : null;
+  const stage4 = `<div style="max-width:460px">
+        <div style="${lbl}">Estimated cost a unit</div><input id="rs-cost" type="number" min="0" step="0.01" style="${fld}" value="${d.cost||''}" onchange="rsRefresh()">
+        <div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.6">About ${slMoneyC('USD', (units||0)*(d.cost||0))} for ${units||0} unit${units===1?'':'s'}. ${target ? 'Target $' + target.v.toFixed(2) + ' from the ' + target.from + (gap > 0 ? ', <span style="color:var(--amber)">$' + gap.toFixed(2) + ' over</span>' : gap != null && gap < 0 ? ', under it' : '') : 'No cost sheet yet'} · <button type="button" onclick="rsOpenCostSheet()" style="${linkBtn}">Cost sheet</button></div>
+        ${rsMaker(d) === 'cmt' ? (() => { const c = rsCmtUnitCost(d); return `<div style="font-size:10px;color:var(--muted);margin-top:3px">Materials $${c.mat.toFixed(2)} + making $${c.labour.toFixed(2)} = <b style="color:var(--ink)">$${c.total.toFixed(2)}</b> <button type="button" onclick="rsUseCmtCost()" style="${linkBtn}">Use it</button></div>`; })() : ''}
+        ${landedIn ? `<div style="font-size:10px;color:var(--amber);margin-top:3px;line-height:1.5">Includes $${mk.freightDuty.toFixed(2)} freight and duty, which aren't paid to the factory. <button type="button" onclick="rsUseMakerCost()" style="${linkBtn}">Use $${mk.v.toFixed(2)}</button></div>` : ''}
+        <div style="font-size:10px;color:var(--muted);margin-top:6px;line-height:1.5">${spent && spent.n ? 'Paid so far: <b style="color:var(--ink)">' + slMoneyC('USD', spent.total) + '</b>, from ' + spent.n + ' bank payment' + (spent.n === 1 ? '' : 's') + ' linked in Money.' : 'Money counts what you actually pay. Link a payment to this run there when it comes through the bank.'}</div>
       </div>`;
   const stage5 = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px">
         ${qtyBlock}
@@ -26198,13 +26203,10 @@ function rsRender(id){
       ${log.length ? `<div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl"><thead><tr><th>Round</th><th>Date</th><th>Result</th><th>Note</th></tr></thead><tbody>${log.map(e => `<tr><td data-label="Round">${slEsc(e.round||'')}</td><td data-label="Date" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(e.date||'')}</td><td data-label="Result">${slEsc(e.result||'—')}</td><td data-label="Note" style="color:var(--muted)">${slEsc(e.note||'')}</td></tr>`).join('')}</tbody></table></div>` : `<div style="font-size:11px;color:var(--muted)">No samples logged for this style yet.</div>`}
       <div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" onclick="rsOpenSamples()">Log a sample</button> <span style="font-size:10px;color:var(--muted);margin-left:6px">An approved round in the sample log ticks its milestone here.</span></div>`;
   const allLinked = poList().filter(p => (d.fabricPoIds||[]).includes(p.id));
-  const bills = d.bills || [];
-  const stage8 = `<div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl"><thead><tr><th>Order</th><th>For</th><th>Supplier</th><th>Amount</th><th>Status</th></tr></thead><tbody>
-        <tr><td data-label="Order" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(d.id || 'not saved yet')}</td><td data-label="For">${slEsc(rsTitle(d))} · ${units} units</td><td data-label="Supplier">${slEsc(rsMaker(d) === 'cmt' ? 'VENIA (LA)' : (d.vendor || '—'))}</td><td data-label="Amount" style="font-family:'DM Mono',monospace">${slMoneyC('USD', (units||0)*(d.cost||0))}</td><td data-label="Status">${slEsc(PO_STATUSES[d.status||'draft'] || d.status || 'Draft')}</td></tr>
-        ${allLinked.map(p => `<tr><td data-label="Order" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(p.id)}</td><td data-label="For">${p.type === 'trim' ? 'Trim · ' + slEsc(p.itemName||'') : 'Fabric'} · ${p.qty||0} ${slEsc(p.unit||'')}</td><td data-label="Supplier">${slEsc(p.vendor||'—')}</td><td data-label="Amount" style="font-family:'DM Mono',monospace">${slMoneyC('USD', p.total||0)}</td><td data-label="Status">${slEsc(PO_STATUSES[p.status] || p.status || '')}</td></tr>`).join('')}
-        ${bills.map(b => `<tr><td data-label="Order" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(b.id)}</td><td data-label="For">Bill · ${slEsc(b.desc||'')}</td><td data-label="Supplier">${slEsc(b.vendor||'')}</td><td data-label="Amount" style="font-family:'DM Mono',monospace">${slMoneyC('USD', b.amount||0)}</td><td data-label="Status" style="color:${b.paidAt ? 'var(--green)' : 'var(--amber)'}">${b.paidAt ? 'Paid' : 'Draft bill'}</td></tr>`).join('')}
-      </tbody></table></div>
-      <div style="font-size:10px;color:var(--muted);margin-top:6px">Fabric and trim orders are placed from Production. ${rsMaker(d) === 'cmt' ? 'Bills come from Work orders in stage 3.' : 'Deposit and balance are under Payments and receiving.'} Nothing is paid from here.</div>`;
+  // Build 981: the fabric and trim orders sit with the materials they're for.
+  const stage8 = allLinked.length ? `<div style="${lbl};margin-top:16px">Fabric and trim orders</div><div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl"><thead><tr><th>Order</th><th>For</th><th>Supplier</th><th>Estimate</th><th>Status</th></tr></thead><tbody>
+        ${allLinked.map(p => `<tr><td data-label="Order" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(p.id)}</td><td data-label="For">${p.type === 'trim' ? 'Trim · ' + slEsc(p.itemName||'') : 'Fabric'} · ${p.qty||0} ${slEsc(p.unit||'')}</td><td data-label="Supplier">${slEsc(p.vendor||'—')}</td><td data-label="Estimate" style="font-family:'DM Mono',monospace">${slMoneyC('USD', p.total||0)}</td><td data-label="Status">${slEsc(PO_STATUSES[p.status] || p.status || '')}</td></tr>`).join('')}
+      </tbody></table></div>` : '';
   const recv = ((d.items||[])[0] || {}).receivedQty || 0;
   const landKeys = rsSteps(d).filter(k => ['exf','arrived','pickup','instock'].includes(k));
   const stage9 = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${landKeys.map(k => { const dn = rsMsDone(d, k); const m = (d.ms||{})[k] || {}; return `<span style="font-size:11px;padding:4px 8px;border:1px solid ${dn ? 'var(--green)' : 'var(--border)'};color:${dn ? 'var(--green)' : 'var(--ink)'}">${slEsc(rsStepLabel(d, k))}${dn ? ' ✓' : m.date ? ' · ' + slEsc(veniaDate(m.date)) : ''}</span>`; }).join('')}</div>
@@ -26212,7 +26214,7 @@ function rsRender(id){
       ${(() => { const sp = poList().find(p => p.id === d.id); if (!sp || !recv) return ''; const pushed = poShopPushed(sp), pend = poShopPending(sp);
         return `<div style="font-size:12px;margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${pushed ? `<b>${pushed}</b> added to Shopify stock` : 'Not in Shopify stock yet.'}${pend && pushed ? ` · ${pend} still to add` : ''}</span>${pend ? `<button type="button" class="btn btn-ghost btn-sm" onclick="poShopStock('${slEsc(d.id)}')">Add ${pend} to Shopify stock</button>` : ''}</div>`; })()}
       <div><div style="${lbl}">Notes</div><textarea id="rs-notes" rows="2" style="${fld};font-family:inherit;resize:vertical" placeholder="Packing, labels, shipping terms…">${slEsc(d.notes||'')}</textarea></div>
-      ${d.id ? `<div style="margin-top:8px"><button class="btn btn-ghost btn-sm" onclick="rsPayments()" title="Deposit, balance and receiving">Payments and receiving</button></div>` : ''}`;
+      `;
   const nextBlock = (() => {
     const g = rsGuide(d), first = g[0], rest = g.slice(1);
     const fresh = rsPath(d) !== 'first' && !rsHasEarlierRun(d)
@@ -26252,8 +26254,9 @@ function rsRender(id){
       })() : ''}
     </div>`;
   })();
-  const titles = ['Style and tech pack','BOM and materials','Sourcing and suppliers','Cost','Quantity and dates','Time and action calendar','Samples and approvals','Orders and money','Ship and receive'];
-  const rail = titles.map((t, i) => { const x = st[i] || {}; return `<button type="button" class="rs-stage" data-go="${i+1}" onclick="rsStage(${i+1})"><span class="rs-sn">${i+1}</span><span style="min-width:0"><span class="rs-stt">${t}</span><span class="rs-sts" style="color:${tone(x.tone)}">${slEsc(x.text||'')}</span></span></button>`; }).join('');
+  // Build 981: five sections, in the order a run is made.
+  const titles = ['Product','Materials','Making','Calendar','Receive'];
+  const rail = titles.map((t, i) => { const x = st5[i] || {}; return `<button type="button" class="rs-stage" data-go="${i+1}" onclick="rsStage(${i+1})"><span class="rs-sn">${i+1}</span><span style="min-width:0"><span class="rs-stt">${t}</span><span class="rs-sts" style="color:${tone(x.tone)}">${slEsc(x.text||'')}</span></span></button>`; }).join('');
   const ov = document.createElement('div');
   ov.className = 'overlay rs-page-ov'; ov.id = 'rs-modal'; ov.dataset.run = d.id || 'new';
   ov.innerHTML = `<style>
@@ -26305,15 +26308,11 @@ function rsRender(id){
         ${rsFactoryMovedHtml(d)}
         ${rsFutureDoneHtml(d)}
         ${nextBlock}
-        ${sec(1, 'Style and tech pack', stage1, 'From the style')}
-        ${sec(2, 'BOM and materials', stage2, d.bomShared ? 'The style\'s BOM. A change here changes the style when you save' : 'This run\'s own BOM. The style\'s BOM is separate')}
-        ${sec(3, 'Sourcing and suppliers', stage3, 'Suppliers live in Sourcing')}
-        ${sec(4, 'Cost', stage4, 'Target from the cost sheet')}
-        ${sec(5, 'Quantity and dates', stage5, '')}
-        ${sec(6, 'Time and action calendar', stage6, 'Feeds Timeline and Today')}
-        ${sec(7, 'Samples and approvals', stage7, 'From the sample log')}
-        ${sec(8, 'Orders and money', stage8, 'From Production and Money')}
-        ${sec(9, 'Ship and receive', stage9, '')}
+        ${sec(1, 'Product', stage1 + '<div style="margin-top:16px">' + stage7 + '</div>', 'Tech pack and samples')}
+        ${sec(2, 'Materials', stage2 + stage8, d.bomShared ? 'The style\'s BOM. A change here changes the style when you save' : 'This run\'s own BOM. The style\'s BOM is separate')}
+        ${sec(3, 'Making', stage3 + '<div style="margin-top:14px">' + stage5 + '</div><div style="margin-top:14px">' + stage4 + '</div>', 'Who makes it, how many, by when')}
+        ${sec(4, 'Calendar', stage6, 'Feeds Timeline and Today')}
+        ${sec(5, 'Receive', stage9, '')}
       </div>
     </div>
   </div>`;
