@@ -24637,7 +24637,11 @@ window.rsSetPath = function(p){
 window.rsFillDates = function(all){
   rsReadForm();
   const d = RS_DRAFT; if (!d) return;
-  if (!d.inStockBy){ showToast('Set the in-stock date first'); return; }
+  if (!d.inStockBy){
+    showToast('Set the in-stock date first');
+    rsGo('rs-instock');
+    return;
+  }
   rsDateSteps(d, all);
   rsRender(d.id || null);
 };
@@ -25419,22 +25423,26 @@ function rsGanttHTML(d,steps,editor){
     return {row,k,end,from,base:(d.msBase||{})[k]||''};
   });
   const dates=rows.flatMap(r=>[r.from,r.end,r.base]).filter(rsCalendarIso).sort();
+  const hasTimeline = dates.length > 0;
   const first=rsBack(dates[0]||today,3), last=rsBack(dates.at(-1)||today,-3), span=Math.max(1,rsDaysBetween(first,last));
   const pct=iso=>100*rsDaysBetween(first,iso)/span;
   const months=[], day=new Date(first+'T12:00:00');day.setDate(1);
   while(rsIso(day)<=last && months.length<240){const v=rsIso(day);if(v>=first)months.push(v);day.setMonth(day.getMonth()+1);}
   const todayLine=today>=first && today<=last ? '<i class="rs-g-today" style="left:'+pct(today)+'%" title="Today"></i>' : '';
   const table=rows.map(({row,k,end,from,base})=>{
+    const fields = '<div class="rs-g-row"><div class="rs-g-fields">'+editor(row)+'</div>';
+    if (!end && !rsCalendarIso(base)) return fields+'</div>';
     const done=rsMsDone(d,k), label=slEsc(rsStepLabel(d,k));
-    return '<div class="rs-g-row"><div class="rs-g-fields">'+editor(row)+'</div><div class="rs-g-cell">'+
+    return fields+'<div class="rs-g-cell">'+
       '<div class="rs-g-track" data-k="'+k+'" data-from="'+from+'" data-end="'+end+'" data-first="'+first+'" data-span="'+span+'">'+todayLine+
       (rsCalendarIso(base)&&base!==end?'<i class="rs-g-plan" style="left:'+pct(base)+'%" title="First plan: '+slEsc(base)+'"></i>':'')+
-      (end?'<span class="rs-g-bar'+(done?' done':'')+'" style="left:'+pct(from)+'%;width:'+(pct(end)-pct(from))+'%;background:'+(done?'var(--green)':end<today?'var(--red)':'var(--ink)')+'" '+(done?'':'onpointerdown="rsGanttPointer(event)"')+' title="'+from+' to '+end+'">'+(done?'':'<i data-edge="left"></i><i data-edge="right"></i>')+'</span>':'<span class="rs-g-range">Set a finish date</span>')+
+      (end?'<span class="rs-g-bar'+(done?' done':'')+'" style="left:'+pct(from)+'%;width:'+(pct(end)-pct(from))+'%;background:'+(done?'var(--green)':end<today?'var(--red)':'var(--ink)')+'" '+(done?'':'onpointerdown="rsGanttPointer(event)"')+' title="'+from+' to '+end+'">'+(done?'':'<i data-edge="left"></i><i data-edge="right"></i>')+'</span>':'')+
       '</div><small class="rs-g-range">'+(end?from+' to '+end:'')+'</small>'+
       (end?'<label class="rs-g-start">Starts <input type="date" value="'+from+'" max="'+end+'" aria-label="Start date for '+label+'" '+(done?'disabled':'')+' onchange="rsGanttStartDate(\''+k+'\',this.value || this.defaultValue)"></label>':'')+'</div></div>';
   }).join('');
-  return '<style>.rs-gantt{border:1px solid var(--border);overflow-x:auto}.rs-gantt .rs-g-in{min-width:650px}.rs-gantt .rs-g-row{display:grid;grid-template-columns:minmax(300px,1fr) minmax(285px,1.15fr);align-items:center;border-bottom:1px solid var(--border)}.rs-gantt .rs-g-row:last-child{border-bottom:0}.rs-g-fields,.rs-g-cell{padding:5px 10px;min-width:0}.rs-g-fields .rs-step{border-top:0!important}.rs-g-track{height:30px;position:relative;overflow:hidden;background:var(--bg-off)}.rs-g-today,.rs-g-plan{position:absolute;top:0;bottom:0;border-left:1px solid var(--red);pointer-events:none;z-index:3}.rs-g-plan{border-left:2px dashed var(--muted)}.rs-g-bar{position:absolute;top:5px;height:20px;min-width:25px;display:flex;justify-content:space-between;border-radius:3px;cursor:grab;touch-action:none;z-index:2}.rs-g-bar.done{cursor:default}.rs-g-bar:active{cursor:grabbing}.rs-g-bar i{width:9px;flex:0 0 9px;cursor:ew-resize;background:#fff5}.rs-g-range,.rs-g-start{font-size:11px;color:var(--muted);margin:4px 8px 0 0}.rs-g-start input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--border);padding:4px;min-height:28px}.rs-g-ticks{position:relative;height:20px}.rs-g-ticks span{position:absolute;font-size:10px;white-space:nowrap}@media(max-width:680px){.rs-gantt .rs-g-in{min-width:0}.rs-gantt .rs-g-row{grid-template-columns:minmax(0,1fr)}.rs-gantt .rs-g-header{display:none}.rs-g-cell{padding-top:0;padding-bottom:8px}}</style>'+
-    '<div class="rs-gantt"><div class="rs-g-in"><div class="rs-g-row rs-g-header" style="background:var(--bg-off)"><div class="rs-g-fields">Milestone details</div><div class="rs-g-cell"><div class="rs-g-ticks">'+months.map(v=>'<span style="left:'+pct(v)+'%">'+new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short'})+'</span>').join('')+'</div></div></div>'+
+  return '<style>.rs-gantt{border:1px solid var(--border);overflow-x:auto}.rs-gantt .rs-g-in{min-width:650px}.rs-gantt .rs-g-row{display:grid;grid-template-columns:minmax(300px,1fr) minmax(285px,1.15fr);align-items:center;border-bottom:1px solid var(--border)}.rs-gantt .rs-g-row:last-child{border-bottom:0}.rs-gantt.is-undated .rs-g-in{min-width:0}.rs-gantt.is-undated .rs-g-row{grid-template-columns:minmax(0,1fr)}.rs-g-fields,.rs-g-cell{padding:5px 10px;min-width:0}.rs-g-fields .rs-step{border-top:0!important}.rs-g-track{height:30px;position:relative;overflow:hidden;background:var(--bg-off)}.rs-g-today,.rs-g-plan{position:absolute;top:0;bottom:0;border-left:1px solid var(--red);pointer-events:none;z-index:3}.rs-g-plan{border-left:2px dashed var(--muted)}.rs-g-bar{position:absolute;top:5px;height:20px;min-width:25px;display:flex;justify-content:space-between;border-radius:3px;cursor:grab;touch-action:none;z-index:2}.rs-g-bar.done{cursor:default}.rs-g-bar:active{cursor:grabbing}.rs-g-bar i{width:9px;flex:0 0 9px;cursor:ew-resize;background:#fff5}.rs-g-range,.rs-g-start{font-size:11px;color:var(--muted);margin:4px 8px 0 0}.rs-g-start input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--border);padding:4px;min-height:28px}.rs-g-ticks{position:relative;height:20px}.rs-g-ticks span{position:absolute;font-size:10px;white-space:nowrap}@media(max-width:680px){.rs-gantt .rs-g-in{min-width:0}.rs-gantt .rs-g-row{grid-template-columns:minmax(0,1fr)}.rs-gantt .rs-g-header{display:none}.rs-g-cell{padding-top:0;padding-bottom:8px}}</style>'+
+    '<div class="rs-gantt'+(hasTimeline?'':' is-undated')+'"><div class="rs-g-in">'+
+    (hasTimeline?'<div class="rs-g-row rs-g-header" style="background:var(--bg-off)"><div class="rs-g-fields">Milestone details</div><div class="rs-g-cell"><div class="rs-g-ticks">'+months.map(v=>'<span style="left:'+pct(v)+'%">'+new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short'})+'</span>').join('')+'</div></div></div>':'')+
     (table||'<p style="padding:10px">No milestones on this run yet. Add one below.</p>')+'</div></div>';
 }
 window.rsStage = function(n){
@@ -25703,17 +25711,17 @@ function rsRender(id){
         ${qtyBlock}
         <div><div style="${lbl}">Colour</div><input id="rs-colour" type="text" style="${fld}" value="${slEsc(d.colour||'')}" placeholder="e.g. Black"></div>
         <div><div style="${lbl}">Delivery date</div><input id="rs-deliver" type="date" style="${fld}" value="${slEsc(d.deliverBy||'')}" onchange="rsRefresh()" title="When the buyer expects it. Leave blank for stock">${d.plan ? '<div style="font-size:10px;color:var(--muted);margin-top:3px">From the first order it serves</div>' : ''}</div>
-        <div><div style="${lbl}">In stock by</div><input id="rs-instock" type="date" style="${fld}" value="${slEsc(d.inStockBy||'')}" onchange="rsRefresh()">${d.deliverBy && d.inStockBy ? `<div style="font-size:10px;color:${d.inStockBy > d.deliverBy ? 'var(--red)' : 'var(--muted)'};margin-top:3px">${d.inStockBy > d.deliverBy ? 'After the delivery date' : rsDaysBetween(d.inStockBy, d.deliverBy) + ' days before delivery'}</div>` : ''}</div>
+        <div><label for="rs-instock" style="display:block;${lbl}">In stock by</label><input id="rs-instock" type="date" style="${fld}" value="${slEsc(d.inStockBy||'')}" onchange="rsRefresh()">${d.deliverBy && d.inStockBy ? `<div style="font-size:10px;color:${d.inStockBy > d.deliverBy ? 'var(--red)' : 'var(--muted)'};margin-top:3px">${d.inStockBy > d.deliverBy ? 'After the delivery date' : rsDaysBetween(d.inStockBy, d.deliverBy) + ' days before delivery'}</div>` : ''}</div>
         <div><div style="${lbl}">Production lead · days</div><input id="rs-lead" type="number" min="1" style="${fld}" value="${slEsc(d.leadDays||RS_DEFAULT_LEAD)}">${leadNote}</div>
         <div id="rs-status-box"><div style="${lbl}">Status</div><div style="${fld};display:flex;align-items:center;gap:8px;color:${PO_STATUS_COLORS[rsStatusFor(d)]||'var(--ink)'};font-weight:600">${slEsc(PO_STATUSES[rsStatusFor(d)]||'Draft')}${d.placedAt && rsStatusFor(d) !== 'cancelled' ? `<span style="font-weight:400;color:var(--muted);font-size:11px">since ${slEsc(veniaDate(d.placedAt))}</span>` : ''}</div>
           <div style="font-size:10px;color:var(--muted);margin-top:3px;line-height:1.5">${rsStatusFor(d) === 'cancelled' ? 'Cancelled. <button type="button" onclick="rsCancel(false)" style="' + rsLinkCss + '">Reopen</button>'
             : 'Follows the run: placing it, the cut, ex-factory and receiving move it on.' + (d.id && rsCanUnplace(d) ? ' <button type="button" onclick="rsUnplace()" style="' + rsLinkCss + '">Back to draft</button>' : '') + (d.id && !rsRecv(d) ? ' <button type="button" onclick="rsCancel(true)" style="' + rsLinkCss + '">Cancel the run</button>' : '')}</div></div>
       </div>`;
-  const stage6 = `${rsGanttHTML(d,activeSteps,stepRow)}
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 6px">
-        <div style="${lbl};margin:0">Milestones · worked back from the in-stock date</div>
-        <div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="rsFillDates(false)">Fill blank dates</button><button class="btn btn-ghost btn-sm" onclick="rsFillDates(true)" title="Re-date every milestone that isn't done">Re-date all</button></div>
+  const stage6 = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <div style="font-size:11px;color:var(--muted)">${d.inStockBy ? 'Milestones work back from ' + slEsc(veniaDate(d.inStockBy)) + '.' : 'Set In stock by to fill the calendar, or enter milestone finish dates individually.'}</div>
+        <div style="display:flex;gap:6px"><button type="button" class="btn btn-ghost btn-sm" onclick="rsFillDates(false)">Fill blank dates</button><button type="button" class="btn btn-ghost btn-sm" onclick="rsFillDates(true)" title="Re-date every milestone that isn't done">Re-date all</button></div>
       </div>
+      ${rsGanttHTML(d,activeSteps,stepRow)}
       <datalist id="rs-owner-list">${rsOwnerNames(d).map(n => `<option value="${slEsc(n)}">`).join('')}</datalist><details style="margin:10px 0"><summary>Add or restore milestones</summary><form onsubmit="rsGanttAdd(event)" style="display:flex;gap:8px;margin:8px 0"><input name="name" type="text" maxlength="100" required placeholder="New milestone name" aria-label="New milestone name" style="${fld}"><button type="submit" class="btn btn-ghost btn-sm">Add</button></form>${hiddenSteps.length ? hiddenSteps.map(stepRow).join('') : '<p>No hidden milestones</p>'}</details>
       <div style="font-size:10px;color:var(--muted);margin-top:6px">Drag a bar to move it, or drag either end to resize it. Type dates to be exact. Untick a milestone to exclude it from this run; restore it below. The dashed mark is the first plan, and red marks today. Save the run to keep your changes. ${rsMaker(d) === 'cmt' ? `Dates work back from the in-stock date: about a week to finish, QC and pick up, two weeks when it's dyed, and the fabric's own lead (or ${RS_FABRIC_LEAD} days).` : `Dates use the lead above, the fabric's own lead (or ${RS_FABRIC_LEAD} days) and ${rsTransit(d)} days in transit${rsIsDomestic(d) ? ' (domestic)' : ''}.`}</div>`;
   const log = (s.sampleLog || []).slice().sort((a, b) => String(b.date||'').localeCompare(String(a.date||''))).slice(0, 6);

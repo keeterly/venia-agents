@@ -29,4 +29,17 @@ assert.equal((html.match(/id="control-proto"/g)||[]).length,1);
 assert.match(html,/First plan: 2027-03-09/);
 assert.match(html,/Start date for Final QC/);
 assert.match(html,/data-edge="left".*data-edge="right"/);
+const blank = fn.rsGanttHTML({ ms: {} }, [['proto']], () => '<input id="finish">');
+assert.match(blank, /id="finish"/);
+assert.match(blank, /class="rs-gantt is-undated"/);
+assert.doesNotMatch(blank, /class="rs-g-(?:track|today|header)\b/);
+const partlyDated = fn.rsGanttHTML(
+  { ms: { proto: { date: '2027-03-14' }, fit: {} } },
+  [['proto'], ['fit']],
+  ([key]) => '<input id="finish-' + key + '">'
+);
+assert.match(partlyDated, /class="rs-g-track" data-k="proto"/);
+assert.match(partlyDated, /id="finish-fit"/);
+assert.doesNotMatch(partlyDated, /class="rs-g-track" data-k="fit"/);
 console.log('PASS run calendar: move, both resize edges, DST, exact dates, baseline and shared milestone rows');
+console.log('PASS undated milestones retain their editors without empty timeline tracks');
