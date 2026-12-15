@@ -11,10 +11,11 @@ def build(output, origin, supabase_url=SUPABASE_URL):
     diagnostic = repository / "diagnostics/clo-connect"
     guard = '\nif __name__ == "__main__":\n'
     paths = [diagnostic / "clo_diagnostic.py", diagnostic / "run_clo_desktop.py",
-             Path(__file__).with_name("clo_panel.py")]
+             Path(__file__).with_name("library.py"), Path(__file__).with_name("clo_panel.py")]
     sources = [path.read_text(encoding="utf-8").rsplit(guard, 1)[0] for path in paths]
     sources[1] = sources[1].replace("from clo_diagnostic import inspect_file, run_diagnostic, write_json\n", "")
-    sources[2] = sources[2].replace("from run_clo_desktop import compare_dxf_exports, run_desktop\n", "")
+    sources[3] = sources[3].replace("from run_clo_desktop import compare_dxf_exports, run_desktop\n", "")
+    sources[3] = sources[3].replace("from library import pull_download\n", "")
     launch = "open_panel(%r, %r)" % (site_origin(origin), site_origin(supabase_url))
     script = "\n\n".join(sources) + "\n\n" + launch + "\n"
     compile(script, str(output), "exec")

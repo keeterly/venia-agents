@@ -1,6 +1,7 @@
 """Native CLO Connect publishing panel. Build the single-file launcher for CLO."""
 
 import http.client
+import importlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import webbrowser
 from zipfile import ZipFile
 
+from library import pull_download
 from run_clo_desktop import compare_dxf_exports, run_desktop
 
 SITE = "https://creator.veniacollection.com"
@@ -113,11 +115,23 @@ def prepare_package(directory, collect=run_desktop):
             captured[name] = entry
         elif entry["status"] != "not_run":
             findings.append({"capability": name, "status": entry["status"]})
-    settings = report["desktop_probe"]["schematic"]
-    if settings.get("restored") is False:
-        raise RuntimeError("Check Schematic Render in CLO. Its original setting could not be restored.")
-    if "schematic" in captured and len(captured["schematic"]["files"]) < settings["requested_views"]:
-        findings.append({"capability": "schematic", "status": "incomplete"})
+    for key in ("schematic", "schematic_garment"):
+        settings = report["desktop_probe"][key]
+        if settings.get("avatars_restored") is False:
+            raise RuntimeError("Check your avatars in CLO. Their original visibility could not be restored.")
+        if settings.get("restored") is False:
+            raise RuntimeError("Check Schematic Render in CLO. Its original setting could not be restored.")
+        if key in captured and len(captured[key]["files"]) < settings["requested_views"]:
+            findings.append({"capability": key, "status": "incomplete"})
+    if (report["desktop_probe"]["schematic_garment"].get("visible_before")
+            and "schematic" in captured and "schematic_garment" in captured):
+        # Some renderers can ignore viewport visibility. Never identify a
+        # byte-for-byte repeat of the avatar views as a clean garment set.
+        def image_hashes(key):
+            return sorted(f["sha256"] for f in captured[key]["files"])
+        if image_hashes("schematic") == image_hashes("schematic_garment"):
+            del captured["schematic_garment"]
+            findings.append({"capability": "schematic_garment", "status": "identical to original views"})
     if "project" not in captured:
         raise RuntimeError("CLO could not export the native ZPRJ. Save a test copy and try again.")
     if report["desktop_probe"]["source_unchanged_on_disk"] is not True:
@@ -128,7 +142,7 @@ def prepare_package(directory, collect=run_desktop):
         "schema": 1,
         "source_application": "CLO",
         "source_build": report["host_build"],
-        "export_settings": {key: report["desktop_probe"][key] for key in ("native_project", "dxf", "schematic")},
+        "export_settings": {key: report["desktop_probe"][key] for key in ("native_project", "dxf", "schematic", "schematic_garment")},
         "files": [],
         "findings": findings,
         "limitations": [
@@ -168,20 +182,27 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     window = (dock("CLO Connect", "right", "coreos_clo_connect") if dock else 0)
     if not window:
         window = gui_api.CreateToolWindow(TITLE, 410, 430)
-    header = gui_api.AddLabel(window, "")
-    details = gui_api.AddTextArea(window, "", True)
+    publish_group = gui_api.AddGroup(window, "Publish")
+    header = gui_api.AddLabel(publish_group, "")
+    meter = gui_api.AddProgressBar(publish_group, 0)
+    details = gui_api.AddLabel(publish_group, "")
     results = Queue()
     state = {}
 
     def show(message):
-        gui_api.SetWidgetValue(details, message)
+        import textwrap
+        lines = [textwrap.fill(line, 34) for line in message.replace("<", "‹").splitlines()]
+        gui_api.SetWidgetText(details, "\n".join(lines))
 
     def step(name, title, action):
         state["step"] = name
         gui_api.SetWidgetText(header, title)
-        gui_api.SetWidgetText(primary, action)
+        gui_api.SetWidgetValue(meter, {"start": "0", "pair": "25", "review": "60", "upload": "85", "done": "100"}[name])
+        # The native API exposes button text, not a pixel height property.
+        gui_api.SetWidgetText(primary, "\n" + action + "\n")
         gui_api.SetWidgetVisible(reset, name not in ("start", "upload"))
-        gui_api.SetWidgetEnabled(tools, name != "upload")
+        gui_api.SetWidgetVisible(tools, name in ("start", "done"))
+        gui_api.SetWidgetVisible(secondary, name != "upload")
 
     def start():
         if "folder" in state:
@@ -190,16 +211,14 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         gui_api.SetWidgetText(reset, "Start over")
         step("start", "Test upload" if preview else "Publish a revision", "Connect to coreOS")
         show(("Private test · No Product style will change." if preview else "Choose your style in coreOS.") +
-             "\n\nSave your garment in CLO first.\n\nIncludes the project, 3D model, snapshots, "
-             "patterns and garment details. You’ll review the package before sending.")
+             "\n\nSave your project, then connect to review the files before sending.")
 
     def connect():
         state["secret"] = secrets.token_hex(32)
         device = sha256(state["secret"].encode("ascii")).hexdigest()
-        step("pair", "1 / 3   Approve in your browser", "Check connection & prepare")
+        step("pair", "1 / 3   Approve in your browser", "Prepare saved project")
         state["code"] = device[:8].upper()
-        show("Match this code in coreOS\n\n" + state["code"] + "\n\n" + site +
-             "\n\nAfter approval, return here to prepare the saved project.")
+        show("Match this code in coreOS\n\n" + state["code"] + "\n\nReturn here after approval.")
         webbrowser.open(browser + "#" + device)
 
     def prepare():
@@ -219,12 +238,14 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         files = manifest["files"]
         formats = sorted({Path(f["path"]).suffix[1:].upper() for f in files})
         views = sum(f["capability"] == "schematic" for f in files)
+        garment_views = sum(f["capability"] == "schematic_garment" for f in files)
         lines = [target["workspaceName"] + "  /  " + target["style"],
                  "CLO " + manifest["source_build"] + "  ·  %.1f MiB" % (archive.stat().st_size / 1048576),
-                 "", "  ·  ".join(formats), "%d schematic views" % views]
+                 "", "  ·  ".join(formats), "%d schematic views" % views, "%d garment-only views" % garment_views]
         if "DXF" in formats:
             lines.append("Check DXF grades and curves before use.")
         labels = {"pom": "Measurements", "glb": "3D model", "schematic": "Schematic views"}
+        labels.update(schematic_garment="Garment-only views", digital_fabric="Fabric files")
         for item in manifest["findings"]:
             key = item["capability"]
             lines.append(labels.get(key, key.title()) + " — " + item["status"])
@@ -299,12 +320,24 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         finally:
             gui_api.SetWidgetEnabled(primary, True)
 
-    primary = gui_api.AddButton(window, "", advance)
-    reset = gui_api.AddButton(window, "Start over", start)
+    def pull():
+        try:
+            result = pull_download(gui_api, importlib.import_module)
+            if result:
+                show(result + "\n\nReview the project before saving.")
+        except Exception as error:
+            show("Import stopped. " + str(error))
+
+    primary = gui_api.AddButton(publish_group, "Connect to coreOS", advance)
+    reset = gui_api.AddButton(publish_group, "Start over", start)
     gui_api.AddSeparator(window)
-    tools = gui_api.AddRow(window)
-    gui_api.AddButton(tools, "Revisions", revisions)
-    gui_api.AddButton(tools, "Compare DXF exports", compare)
+    tools = gui_api.AddGroup(window, "Library")
+    gui_api.AddLabel(tools, "Get a revision from coreOS, then\nchoose what to add here.")
+    gui_api.AddButton(tools, "\nBrowse coreOS library\n", lambda: webbrowser.open(browser + "?library=1"))
+    gui_api.AddButton(tools, "\nAdd from Downloads\n", pull)
+    secondary = gui_api.AddRow(window)
+    gui_api.AddButton(secondary, "Revisions", revisions)
+    gui_api.AddButton(secondary, "Compare DXF exports", compare)
     start()
     gui_api.ShowWindow(window)
 

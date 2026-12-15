@@ -28,11 +28,24 @@ class ArchiveTests(unittest.TestCase):
                 archive.writestr("manifest.json", json.dumps(dict(schema=1, source_application="CLO", files=files)))
             result = subprocess.run(["node", "--input-type=module", "-e", """
                 import {readFileSync} from 'node:fs';
-                import {readArchive} from './modules/clo-connect/archive.js';
-                const {images, model, warnings, extracts} = await readArchive(new Blob([readFileSync(process.argv[1])]));
-                console.log(JSON.stringify({views: images.map(i => i.schematic), glb: !!model, warnings, extracts}));
+                import {readArchive, readAsset} from './modules/clo-connect/archive.js';
+                const zip = new Blob([readFileSync(process.argv[1])]);
+                const {images, model, warnings, extracts, manifest} = await readArchive(zip);
+                const project = manifest.files.find(f => f.path.endsWith('.zprj'));
+                const native = project && await readAsset(zip, project).then(b => b.text(), () => null);
+                console.log(JSON.stringify({views: images.map(i => i.schematic), garment: images.map(i => i.garment), native, glb: !!model, warnings, extracts}));
             """, str(path)], cwd=ROOT, text=True, capture_output=True, check=True)
             return json.loads(result.stdout)
+
+    def test_garment_views_and_native_download(self):
+        project = "exports/project/fixture.zprj"
+        entries = [("project", project, b"original"),
+                   ("schematic", "exports/schematic/view.png", b"full"),
+                   ("schematic_garment", "exports/schematic_garment/view.png", b"hidden")]
+        data = self.read(entries)
+        self.assertEqual(data["garment"], [False, True])
+        self.assertEqual(data["native"], "original")
+        self.assertIsNone(self.read(entries, corrupt=project)["native"])
 
     def test_existing_colorway_and_model(self):
         data = self.read([

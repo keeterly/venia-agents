@@ -29,6 +29,7 @@ EXPORTS = {
     "digital_fabric": {".zfab", ".jfab"},
     "thumbnail": {".png"},
     "schematic": {".png", ".jpg", ".jpeg"},
+    "schematic_garment": {".png", ".jpg", ".jpeg"},
     "pom": {".csv"},
     # Some hosts may change the active project when exporting a native copy.
     "project": {".zprj"},

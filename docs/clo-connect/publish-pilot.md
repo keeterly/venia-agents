@@ -34,7 +34,7 @@ select
 ## Publish a test revision
 
 1. Open a saved test garment. In **Plugins → CLO Connect**, click **Connect to coreOS**. Match the confirmation code, select the workspace and click **Approve test upload**.
-2. Return to CLO and click **Check connection & prepare**. Review the target, file types, schematic count and warnings. The panel checks for unsaved edits and copies the saved ZPRJ byte for byte. It checks the active project path and original file after collection.
+2. Return to CLO and click **Prepare saved project**. Review the target, file types, schematic count and warnings. The panel checks for unsaved edits and copies the saved ZPRJ byte for byte. It checks the active project path and original file after collection.
 3. Choose **Send test upload** and confirm. A successful upload opens the revision in your browser. Use **Check upload** for a receipt or retry. An interrupted upload retries the same package.
 4. To revisit an upload, choose **View revision** in CLO Connect. Drag to rotate, zoom, reset or select an image. Check the details, pattern assignments, measurement export and findings. Use **Download ZIP** for the original evidence.
 
@@ -42,8 +42,22 @@ The review opens the private ZIP through the signed-in user's existing Storage a
 
 ### Check the desktop capture
 
-- Run a comparison with Schematic Render initially off and then on. The plug-in requests four 1600 × 1600 turntable images with Schematic Render enabled, plus a current-view thumbnail. Confirm the images show the garment, seam lines and intended avatar visibility. Check the render setting, camera, active project and saved state afterwards. The plug-in blocks upload if it cannot confirm restoration after changing Schematic Render.
+- Run a comparison with Schematic Render initially off and then on. The plug-in requests a current-view thumbnail and two four-image schematic sets at 1600 × 1600, first with the original avatar visibility and then with all avatars hidden. Confirm the images show the garment, seam lines and intended avatar visibility. Check the render setting, camera, active project and saved state afterwards. The plug-in blocks upload if it cannot confirm restoration after changing Schematic Render or avatar visibility. If an avatar was visible and the two sets have identical hashes, the panel reports the duplicate and only sends the original set.
 - Check the active colorway, widths, piece areas and fabric assignments against CLO. Test a garment with points of measure and compare the exported CSV with the 2D and 3D readings. Size names alone cannot verify grading. No BOM or production record is updated.
+
+## Review in coreOS
+
+In the Make group, choose **CLO Connect**. The module uses the signed-in workspace and its Product permissions. Search by style or revision ID, or switch between **All**, **Product styles** and **Tests**. The archive is read only when you select a revision. In **Product**, expand **CLO Connect · View 3D and files** on the style or in **Files & Notes**. Only existing style-linked revisions with the same workspace and style ID appear there. Test uploads have no style ID. Preview publishing remains test-only even when reviewing a linked revision.
+
+Click **Garment only** or **Original view** to switch between available schematic sets. The thumbnail and source ZPRJ can still include the avatar. Download individual images, the project, 3D model, patterns or available fabrics from the viewer. Download the complete ZIP to retain rule files, companions and checksums.
+
+## Add a library asset in CLO
+
+1. In **Plugins → CLO Connect**, choose **Browse coreOS library**. Pick a trusted revision and click **Get for CLO**. Keep the ZIP intact in Downloads.
+2. In a disposable CLO project, choose **Add from Downloads**, select the ZIP and then an asset. If the download folder is redirected, choose the path option and paste the ZIP path.
+3. Confirm to add one item. Garments append without the source avatar or scene. Patterns append as DXF with the matching RUL if present. A ZFAB or JFAB is added to the Fabric list. The plug-in does not save the project or reassign materials. Verify the result before saving.
+
+This first library workflow uses authorized revision downloads. Files already downloaded stay on the device. Checksums detect changes relative to the manifest and do not authenticate an unknown download. Current-colorway ZFAB export is attempted for new uploads. Earlier revisions can only provide the assets they actually contain. Separate master block and trim libraries, automatic synchronization and durable asset lineage remain future work.
 
 ## Acceptance checks
 

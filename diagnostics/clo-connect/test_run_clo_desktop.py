@@ -19,8 +19,12 @@ class DesktopTests(unittest.TestCase):
         self.dirty = False
         self.schematic = False
         self.dxf_bounds = []
+        self.avatars = [True, False, True]
+        self.views = {}
         self.modules = {
             "utility_api": SimpleNamespace(
+                IsShowAvatar=lambda i: self.avatars[i],
+                SetShowHideAvatar=lambda shown, i: self.avatars.__setitem__(i, shown),
                 GetProjectFilePath=lambda: self.current,
                 CheckZPRJForUnsavedChanges=lambda: self.dirty,
                 GetSchematicRender=lambda: self.schematic,
@@ -39,11 +43,13 @@ class DesktopTests(unittest.TestCase):
                 GetGradingSizeNameList=lambda: ["S", "M", "L"],
             ),
             "fabric_api": SimpleNamespace(
+                ExportZFab=lambda path, color, index: self.write(path, b"material"),
                 GetFabricWidth=lambda color, i: 1450,
                 GetFabricCount=lambda current_colorway: int(current_colorway),
                 GetFabricName=lambda index: "Shell",
             ),
             "export_api": SimpleNamespace(
+                GetAvatarCount=lambda: len(self.avatars),
                 GetColorwayNameList=lambda: ["Ivory", "Black"],
                 GetCurrentColorwayIndex=lambda: 1,
                 ExportTurntableImages=self.turntable,
@@ -66,9 +72,11 @@ class DesktopTests(unittest.TestCase):
 
     def turntable(self, path, count, width, height, start):
         self.assertTrue(self.schematic)
+        self.views[Path(path).parent.name] = self.avatars.copy()
         self.assertEqual((count, width, height, start), (4, 1600, 1600, 0))
-        return [self.modules["export_api"].ExportThumbnail3D(
-            str(Path(path).with_name(f"view{i}.png"))) for i in range(count)]
+        marker = b"visible" if any(self.avatars) else b"hidden"
+        return [self.write(str(Path(path).with_name(f"view{i}.png")),
+                           b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + marker) for i in range(count)]
 
     def export_dxf(self, path, options):
         self.assertEqual(options.m_ExportDXFFormatType, 1)
@@ -95,12 +103,15 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(report["host_build"], "2026.2.202")
         self.assertTrue(report["desktop_probe"]["source_unchanged_on_disk"])
         self.assertTrue(report["desktop_probe"]["active_project_matches_source"])
-        self.assertEqual(report["status_counts"]["captured"], 12)
+        self.assertEqual(report["status_counts"]["captured"], 14)
         self.assertEqual(len(list((folder / "exports/schematic").glob("*.png"))), 4)
         self.assertFalse(self.schematic)
         self.assertTrue(report["desktop_probe"]["schematic"]["restored"])
         self.assertEqual(json.loads((folder / "extracted/colorways.json").read_text())["current"], 1)
         self.assertEqual(json.loads((folder / "extracted/fabrics.json").read_text())["fabrics"][0]["width_mm"], 1450)
+        self.assertEqual(self.views["schematic"], [True, False, True])
+        self.assertEqual(self.views["schematic_garment"], [False, False, False])
+        self.assertEqual(self.avatars, [True, False, True])
         self.assertEqual(self.dxf_bounds, [2])
         self.assertEqual(report["desktop_probe"]["native_project"], "saved_file_copy")
         self.assertEqual((folder / "exports/project/fixture.zprj").read_bytes(), self.source.read_bytes())
@@ -119,6 +130,27 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(report["desktop_probe"]["schematic"]["restored"])
         self.assertEqual(statuses["schematic"], "failed")
         self.assertEqual(statuses["thumbnail"], "captured")
+
+    def test_avatar_state_restored_on_render_failure(self):
+        original = self.avatars.copy()
+        def fail(path, *args):
+            if "schematic_garment" in path:
+                raise RuntimeError("capture aborted")
+            return self.turntable(path, *args)
+        self.modules["export_api"].ExportTurntableImages = fail
+        _, report, statuses = self.run_probe()
+        self.assertEqual(statuses["schematic"], "captured")
+        self.assertEqual(statuses["schematic_garment"], "failed")
+        self.assertTrue(report["desktop_probe"]["schematic_garment"]["avatars_restored"])
+        self.assertEqual(self.avatars, original)
+        self.assertFalse(self.schematic)
+
+    def test_missing_visibility_api_does_not_mislabel_images(self):
+        del self.modules["utility_api"].IsShowAvatar
+        _, _, statuses = self.run_probe()
+        self.assertEqual(statuses["schematic_garment"], "failed")
+        self.assertEqual(statuses["schematic"], "captured")
+        self.assertNotIn("schematic_garment", self.views)
 
     def test_leaves_already_enabled_schematic_on(self):
         self.schematic = True

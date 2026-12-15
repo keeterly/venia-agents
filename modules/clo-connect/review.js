@@ -1,4 +1,4 @@
-import { readArchive } from './archive.js';
+import { readArchive, readAsset } from './archive.js';
 
 const el = (tag, text) => {
   const node = document.createElement(tag);
@@ -25,7 +25,7 @@ export async function renderReview(body, blob, signal) {
   fact('Source', 'CLO ' + manifest.source_build);
   fact('Sizes', names(sizes));
   fact('Colorways', names(colors.map((name, i) => name + (i === colorways.current ? ' (active)' : ''))));
-  fact('Fabrics', names(materials.map(f => (f.name || 'Unnamed') + (f.width_mm ? ' · ' + f.width_mm + ' mm' : ''))));
+  fact('Fabrics', names(materials.map(f => (f.name || 'Unnamed') + (f.width_mm ? ' · ' + Number(f.width_mm).toFixed(1) + ' mm' : ''))));
   fact('Trim styles', Array.isArray(trimStyles)
     ? trimStyles.map((t, i) => typeof t === 'string' ? t : t.name || t.styleName || 'Trim ' + (i + 1)).join(', ') || 'None'
     : trimStyles ? 'See trims.json' : unavailable);
@@ -58,10 +58,42 @@ export async function renderReview(body, blob, signal) {
     find('.warnings').hidden = false;
     find('.warnings').append(el('p', message));
   };
+  const assets = find('.assets');
+  for (const file of manifest.files) {
+    const match = file.path.match(/\.(zprj|dxf|glb|zfab|jfab)$/i);
+    if (!match) continue;
+    const format = match[1].toUpperCase();
+    const fabric = file.path.match(/fabric-(\d+)\./);
+    const name = fabric ? materials.find(m => m.index === Number(fabric[1]))?.name : '';
+    const label = { ZPRJ: 'Project', DXF: 'Patterns', GLB: '3D model' }[format] || name || 'Fabric';
+    const button = el('button', label + ' · ' + format);
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const data = await readAsset(blob, file);
+        if (signal.aborted) return;
+        const link = document.createElement('a');
+        link.download = 'clo-' + file.path.split('/').pop().replace(/[^a-z0-9_.-]/gi, '_');
+        link.href = URL.createObjectURL(data);
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      } catch {
+        if (!signal.aborted) warn('Could not verify the ' + format + ' download.');
+      } finally {
+        button.disabled = false;
+      }
+    };
+    if (format === 'DXF' && formats.includes('RUL')) {
+      button.title = 'Download the ZIP to include the grading rule file';
+    }
+    assets.append(button);
+  }
+  if (formats.includes('RUL')) warn('Download the full ZIP for the DXF and its grading rule file.');
   for (const warning of warnings) warn(warning);
   for (const item of list(manifest.findings)) {
+    const label = { pom: 'Measurements', digital_fabric: 'Fabric files', schematic_garment: 'Garment-only views' };
     warn(item.status === 'source_path_changed' ? 'CLO changed the active project during this export.' :
-      (item.capability === 'pom' ? 'Measurements' : item.capability) + ' · ' + item.status);
+      (label[item.capability] || item.capability) + ' · ' + item.status);
   }
   if (manifest.export_settings?.schematic?.requested_views && !images.some(i => i.schematic)) {
     warn('Check Schematic Render support in this build of CLO.');
@@ -73,12 +105,23 @@ export async function renderReview(body, blob, signal) {
 
   const canvas = find('canvas'), snapshot = find('.snapshot'), reset = find('.reset-view');
   const strip = find('.strip'), hint = find('.visual-hint'), placeholder = find('.placeholder');
+  const sets = find('.view-sets'), save = find('.save-view');
+  const hasGarment = images.some(image => image.garment);
+  sets.hidden = !hasGarment || !images.some(image => image.schematic && !image.garment);
+  for (const option of sets.children) option.onclick = () => {
+    for (const other of sets.children) other.setAttribute('aria-pressed', String(other === option));
+    for (const thumb of strip.querySelectorAll('[data-set]')) thumb.hidden = thumb.dataset.set !== option.dataset.set;
+    strip.querySelector('[data-set]:not([hidden])')?.click();
+  };
   function select(button, url) {
     for (const b of strip.children) b.setAttribute('aria-pressed', String(b === button));
     placeholder.hidden = true;
     canvas.hidden = reset.hidden = Boolean(url);
     snapshot.hidden = !url;
+    save.hidden = !url;
     if (url) {
+      save.href = url;
+      save.download = button.dataset.filename;
       snapshot.alt = button.title;
       snapshot.src = url;
     }
@@ -89,19 +132,25 @@ export async function renderReview(body, blob, signal) {
   orbit.disabled = true;
   orbit.onclick = () => select(orbit);
   if (model) strip.append(orbit);
-  let first, number = 0;
+  let first, number = 0, garmentNumber = 0;
   for (const image of images) {
     const url = URL.createObjectURL(image.blob);
     signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
     const button = document.createElement('button');
-    button.title = image.schematic ? 'Schematic ' + (++number) : 'CLO snapshot';
+    button.title = image.garment ? 'Garment only · ' + (++garmentNumber) :
+      image.schematic ? 'Schematic ' + (++number) : 'CLO snapshot';
+    if (image.schematic) {
+      button.dataset.set = image.garment ? 'garment' : 'original';
+      button.hidden = hasGarment && !image.garment;
+    }
+    button.dataset.filename = (image.garment ? 'garment-' : '') + image.name;
     const thumb = new Image();
     thumb.alt = button.title;
     thumb.src = url;
     button.append(thumb);
     button.onclick = () => select(button, url);
     strip.append(button);
-    first ||= button;
+    if (!button.hidden) first ||= button;
   }
   if (!model) return first?.click();
   placeholder.textContent = 'Loading 3D garment…';

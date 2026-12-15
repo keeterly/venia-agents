@@ -277,7 +277,7 @@
   /* ── the desktop top bar: at laptop widths the four Make modules fold into
      one "Make" menu (CSS shows it below 1320px). Each item clicks the app's
      own top-bar button, so routing is exactly the classic one. ────────── */
-  const MAKE = ['social', 'boards', 'patterncad', 'brainstorm'];
+  const MAKE = ['social', 'boards', 'cloconnect', 'patterncad', 'brainstorm'];
   function paintMake(){
     const nav = document.getElementById('cp-spaces'); if (!nav) return;
     const first = $('.cp-space[data-space="social"]', nav) || $('.cp-space[data-space="boards"]', nav);
@@ -306,7 +306,7 @@
   // rest; read that from the same switches the app uses).
   function makeButtons(){
     const nav = document.getElementById('cp-spaces'); if (!nav) return [];
-    const scr = { social: 'mk', boards: 'boards', patterncad: 'patterncad' };
+    const scr = { social: 'mk', boards: 'boards', cloconnect: 'cloconnect', patterncad: 'patterncad' };
     return MAKE.map(sp => $('.cp-space[data-space="' + sp + '"]', nav)).filter(x => {
       if (!x) return false;
       const sp = x.dataset.space;
@@ -324,7 +324,7 @@
      when one is off, the next module takes its place. A module with no tab
      yet gets one drawn from VENIA_MODS. Classic design untouched. */
   // Build 887: Brand first in the usual phone tabs (a person's own pick is kept).
-  const TAB_PREF = ['brand', 'sales', 'product', 'goods', 'press', 'money', 'sourcing', 'social', 'boards', 'brainstorm', 'dr4ft'];
+  const TAB_PREF = ['brand', 'sales', 'product', 'goods', 'press', 'money', 'sourcing', 'social', 'boards', 'brainstorm', 'cloconnect', 'dr4ft'];
   const TAB_ICON = {
     sourcing: '<circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.6"/><path d="M12 4.6v4.8"/>',
     social: '<rect x="4.6" y="4.6" width="6" height="6" rx="1"/><rect x="13.4" y="4.6" width="6" height="6" rx="1"/><rect x="4.6" y="13.4" width="6" height="6" rx="1"/><rect x="13.4" y="13.4" width="6" height="6" rx="1"/>',
@@ -333,7 +333,7 @@
     patterncad: '<path d="M5 19 15.6 8.4"/><path d="M15.6 4l4.4 4.4-2.2 2.2-4.4-4.4Z"/><path d="M5 19l1-3.4 2.4 2.4Z"/>',
     goods: '<path d="M4.6 8.2 12 4.4l7.4 3.8v7.6L12 19.6l-7.4-3.8Z"/><path d="M4.6 8.2 12 12l7.4-3.8"/><path d="M12 12v7.6"/>'
   };
-  const SCREEN_SPACE = { cp: 'today', plm: 'product', sl: 'sales', pr: 'press', cmd: 'money', src: 'sourcing', mk: 'social', br: 'brand', boards: 'boards', patterncad: 'patterncad', brainstorm: 'brainstorm', gd: 'goods' };
+  const SCREEN_SPACE = { cp: 'today', plm: 'product', sl: 'sales', pr: 'press', cmd: 'money', src: 'sourcing', mk: 'social', br: 'brand', boards: 'boards', cloconnect: 'cloconnect', patterncad: 'patterncad', brainstorm: 'brainstorm', gd: 'goods' };
   // Build 862: every module that may sit in the bar, in the usual order.
   function tabEligible(){
     const on = (id) => { try { return typeof window.veniaModOn !== 'function' || window.veniaModOn(id); } catch(e){ return true; } };

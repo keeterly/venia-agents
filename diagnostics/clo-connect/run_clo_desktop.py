@@ -183,15 +183,27 @@ def run_desktop(output_dir, load_module=importlib.import_module):
         result = load_module("export_api").ExportPOM(True, str(directory / "measurements.csv"))
         checked_output(directory, result, ".csv")
 
-    schematic = {"requested_views": 4, "status": "unavailable"}
+    def export_fabrics(directory):
+        require_source_project()
+        fabric = load_module("fabric_api")
+        colorway = load_module("export_api").GetCurrentColorwayIndex()
+        count = fabric.GetFabricCount(True)
+        for index in range(count):
+            result = fabric.ExportZFab(str(directory / ("fabric-%d.zfab" % index)), colorway, index)
+            checked_output(directory, result, ".zfab")
+        if len(list(directory.glob("*.zfab"))) != count:
+            raise ValueError("Fabric file count differs from the current colorway.")
 
-    def export_schematic(directory):
+    schematic = {"requested_views": 4, "status": "unavailable"}
+    garment_only = {"requested_views": 4, "status": "unavailable", "avatar": "hidden"}
+
+    def export_schematic(directory, settings=schematic):
         require_source_project()
         api = load_module("export_api")
         previous = utility.GetSchematicRender()
         if not isinstance(previous, bool):
             raise RuntimeError("Cannot read the original Schematic Render setting.")
-        schematic["status"] = "failed"
+        settings["status"] = "failed"
         try:
             if not previous:
                 utility.SetSchematicRender(True)
@@ -207,14 +219,53 @@ def run_desktop(output_dir, load_module=importlib.import_module):
                 checked_output(directory, image, suffix)
             if utility.GetSchematicRender() is not True:
                 raise RuntimeError("Schematic Render changed during capture.")
-            schematic["status"] = "captured"
+            settings["status"] = "captured"
         finally:
             # run_diagnostic records optional failures. Restoration failure must
             # also block the package, even when the image export itself failed.
-            schematic["restored"] = False
+            settings["restored"] = False
             if not previous or utility.GetSchematicRender() is not previous:
                 utility.SetSchematicRender(previous)
-            schematic["restored"] = utility.GetSchematicRender() is previous
+            settings["restored"] = utility.GetSchematicRender() is previous
+
+    def export_garment_only(directory):
+        require_source_project()
+        api = load_module("export_api")
+        count = api.GetAvatarCount()
+        if type(count) is not int or count < 0:
+            raise RuntimeError("Unknown avatar count")
+        visible = [utility.IsShowAvatar(i) for i in range(count)]
+        if any(type(value) is not bool for value in visible):
+            raise RuntimeError("Unknown avatar visibility")
+        garment_only["visible_before"] = sum(visible)
+        if schematic.get("restored") is False:
+            raise RuntimeError("Check the original render setting first")
+
+        def check_hidden():
+            if api.GetAvatarCount() != count or any(utility.IsShowAvatar(i) is not False for i in range(count)):
+                raise RuntimeError("Could not confirm that all avatars were hidden")
+
+        try:
+            for index, shown in enumerate(visible):
+                if shown:
+                    utility.SetShowHideAvatar(False, index)
+            check_hidden()
+            export_schematic(directory, garment_only)
+            check_hidden()
+        finally:
+            # Try every avatar even if an earlier restore fails. Never hide a
+            # failure inside an optional export that can still be published.
+            garment_only["avatars_restored"] = False
+            if active_project_is_source() and api.GetAvatarCount() == count:
+                restored = True
+                for index, shown in enumerate(visible):
+                    try:
+                        if utility.IsShowAvatar(index) is not shown:
+                            utility.SetShowHideAvatar(shown, index)
+                        restored &= utility.IsShowAvatar(index) is shown
+                    except Exception:
+                        restored = False
+                garment_only["avatars_restored"] = restored
 
     readers = {
         "colorways": (API_INDEX + " · GetColorwayNameList, GetCurrentColorwayIndex", lambda: {
@@ -234,6 +285,8 @@ def run_desktop(output_dir, load_module=importlib.import_module):
         }),
     }
     exporters = {
+        "digital_fabric": (API_INDEX + " · ExportZFab", export_fabrics),
+        "schematic_garment": (API_INDEX + " · GetAvatarCount, IsShowAvatar, SetShowHideAvatar, ExportTurntableImages", export_garment_only),
         "project": (API_INDEX + " · GetProjectFilePath and CheckZPRJForUnsavedChanges", export_project),
         "dxf": (API_INDEX + " · ExportDXF; " + OPTIONS + " · ExportDxfOption", export_dxf),
         "glb": (API_INDEX + " · ExportGLB; " + OPTIONS + " · ImportExportOption", export_glb),
@@ -252,6 +305,7 @@ def run_desktop(output_dir, load_module=importlib.import_module):
         "source_before": before,
         "native_project": "saved_file_copy",
         "schematic": schematic,
+        "schematic_garment": garment_only,
         "dxf": {"format": "ASTM", "units": "mm", "bounding_box": "per_pattern"},
     }
     try:

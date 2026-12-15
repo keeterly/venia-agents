@@ -150,7 +150,7 @@ def inspect_artifacts(root, entries, findings):
                 role = "companion"
             elif capability in NATIVE_EXPORTS:
                 role = "native_original"
-            elif capability in ("thumbnail", "schematic"):
+            elif capability in ("thumbnail", "schematic", "schematic_garment"):
                 role = "preview"
             else:
                 role = "derived"

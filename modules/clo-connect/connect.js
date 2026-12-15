@@ -2,10 +2,15 @@ import { renderReview } from './review.js';
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',
-  'style', 'style-fields', 'test-destination', 'approve', 'refresh', 'filtered', 'all-revisions',
+  'style', 'style-fields', 'test-destination', 'approve', 'refresh', 'more', 'count', 'find-upload', 'scope', 'get-archive', 'library-help',
   'revisions-heading', 'revisions', 'review', 'review-body', 'stamp', 'revision-title', 'close-review', 'mode'].map(id => [id, element(id)]));
+const params = new URLSearchParams(location.search);
+const embedded = params.get('embed');
+const moduleView = embedded === 'module';
+const library = params.get('library') === '1';
+let uploads = [], scope = 'all', visibleCount = 30;
 const device = location.hash.slice(1);
-const pairing = /^[a-f0-9]{64}$/.test(device);
+const pairing = !embedded && !params.has('style') && /^[a-f0-9]{64}$/.test(device);
 const testOnly = /^deploy-preview-\d+--[^.]+\.netlify\.app$/i.test(location.hostname);
 const bucket = 'venia-clo-connect';
 const requestedWorkspace = new URLSearchParams(location.search).get('workspace');
@@ -53,6 +58,7 @@ function closeReview() {
   activeReview?.abort();
   activeReview = null;
   ui.review.hidden = true;
+  ui['get-archive'].onclick = null;
   ui['review-body'].replaceChildren();
 }
 
@@ -62,6 +68,7 @@ async function review(item) {
   const { signal } = activeReview;
   const body = ui['review-body'];
   ui.review.hidden = false;
+  ui['get-archive'].onclick = () => download(item, ui['get-archive']);
   ui.stamp.textContent = new Date(item.created_at).toLocaleString() + ' · ' + item.id.slice(0, 8);
   ui['revision-title'].textContent = item.style_name;
   body.textContent = 'Opening private revision…';
@@ -80,65 +87,111 @@ async function review(item) {
 }
 
 ui['close-review'].addEventListener('click', closeReview);
+async function listUploads(workspace, request) {
+  const result = [];
+  const pageSize = 200;
+  for (;;) {
+    let query = sb.from('venia_clo_revisions').select('id,style_id,style_name,object_path,bytes,created_at')
+      .eq('workspace_id', workspace);
+    if (requestedStyle) query = query.eq('style_id', requestedStyle);
+    else if (!moduleView && testOnly) query = query.is('style_id', null);
+    else if (!moduleView) query = query.not('style_id', 'is', null);
+    const page = value(await query.order('created_at', { ascending: false }).order('id', { ascending: false })
+      .range(result.length, result.length + pageSize - 1));
+    if (request !== loading) return [];
+    result.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return result;
+}
+
+function paintUploads() {
+  const term = ui['find-upload'].value.trim().toLowerCase();
+  const matches = uploads.filter(row =>
+    (scope === 'all' || (scope === 'test') === (row.style_id == null)) &&
+    [row.style_name, row.style_id, row.id].some(field => field?.toLowerCase().includes(term)));
+  ui.count.textContent = matches.length + (matches.length === 1 ? ' revision' : ' revisions');
+  ui.more.hidden = matches.length <= visibleCount;
+  ui.revisions.replaceChildren();
+  for (const row of matches.slice(0, visibleCount)) {
+    const item = document.createElement('li');
+    const label = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = row.style_name;
+    const date = document.createElement('small');
+    date.textContent = [new Date(row.created_at).toLocaleString(), row.id.slice(0, 8),
+      (row.bytes / 1048576).toFixed(1) + ' MB'].join(' · ');
+    label.append(title);
+    if (moduleView) {
+      const badge = document.createElement('span');
+      badge.className = 'kind';
+      badge.textContent = row.style_id == null ? 'Test' : 'Product';
+      label.append(badge);
+    }
+    label.append(date);
+    const button = document.createElement('button');
+    button.textContent = library ? 'Get for CLO' : 'Download ZIP';
+    button.addEventListener('click', () => download(row, button));
+    const view = document.createElement('button');
+    view.textContent = 'View revision';
+    view.className = 'primary';
+    view.addEventListener('click', () => review(row));
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    actions.append(view, button);
+    item.append(label, actions);
+    ui.revisions.append(item);
+  }
+  if (!matches.length) {
+    const empty = document.createElement('li');
+    empty.textContent = uploads.length ? 'No matching uploads.' : requestedStyle ?
+      'No revisions linked to this style. Test uploads stay in CLO Connect.' : 'No uploads yet.';
+    ui.revisions.append(empty);
+  }
+}
+
+ui.more.onclick = () => { visibleCount += 30; paintUploads(); };
+ui['find-upload'].oninput = () => { visibleCount = 30; paintUploads(); };
+for (const button of ui.scope.children) button.onclick = () => {
+  closeReview();
+  for (const option of ui.scope.children) option.setAttribute('aria-pressed', String(option === button));
+  scope = button.dataset.scope;
+  visibleCount = 30;
+  paintUploads();
+};
+
 async function loadWorkspace() {
   closeReview();
   const workspace = workspaces.find(item => item.id === ui.company.value);
   const request = ++loading;
   ui.pair.hidden = true;
+  uploads = [];
+  visibleCount = 30;
+  ui.count.textContent = '';
+  ui.more.hidden = true;
   ui.revisions.replaceChildren();
   if (!workspace) return;
   status('Loading workspace…');
   const canPair = pairing && !connected && workspace.can_publish;
-  const filter = !testOnly && workspace.id === requestedWorkspace && requestedStyle;
-  ui.filtered.hidden = !filter;
-  ui['all-revisions'].href = '?workspace=' + encodeURIComponent(workspace.id);
   try {
-    let query = sb.from('venia_clo_revisions').select('id,style_id,style_name,object_path,bytes,created_at')
-      .eq('workspace_id', workspace.id);
-    query = testOnly ? query.is('style_id', null) : query.not('style_id', 'is', null);
-    if (filter) query = query.eq('style_id', requestedStyle);
-    const [revisions, targets] = await Promise.all([
-      query.order('created_at', { ascending: false }).limit(50),
+    const [rows, targets] = await Promise.all([
+      listUploads(workspace.id, request),
       canPair && !testOnly ? sb.rpc('venia_clo_styles', { t: workspace.id }) : Promise.resolve({ data: [] }),
     ]);
     if (request !== loading) return;
-    const rows = value(revisions);
-    for (const row of rows) {
-      const item = document.createElement('li');
-      const label = document.createElement('div');
-      label.textContent = row.style_name;
-      const date = document.createElement('small');
-      date.textContent = new Date(row.created_at).toLocaleString() + ' · ' + row.id.slice(0, 8);
-      label.append(date);
-      const button = document.createElement('button');
-      button.textContent = 'Download ZIP';
-      button.addEventListener('click', () => download(row, button));
-      const view = document.createElement('button');
-      view.textContent = 'View revision';
-      view.className = 'primary';
-      view.addEventListener('click', () => review(row));
-      const actions = document.createElement('div');
-      actions.className = 'actions';
-      actions.append(view, button);
-      item.append(label, actions);
-      ui.revisions.append(item);
-    }
+    uploads = rows;
+    paintUploads();
     if (requestedRevision && workspace.id === requestedWorkspace) {
       const row = rows.find(item => item.id === requestedRevision);
       requestedRevision = null;
       if (row) review(row);
-    }
-    if (!rows.length) {
-      const empty = document.createElement('li');
-      empty.textContent = testOnly ? 'No test uploads yet.' : 'No CLO revisions yet.';
-      ui.revisions.append(empty);
     }
     styles = value(targets).map(row => ({ id: row.id, label: [row.code, row.name].filter(Boolean).join(' · ') }));
     ui.search.value = '';
     if (testOnly) ui.approve.disabled = !canPair;
     else filterStyles();
     ui.pair.hidden = !canPair;
-    status(connected ? 'Approved. Return to CLO and click Check connection & prepare.' :
+    status(connected ? 'Approved. Return to CLO and click Prepare saved project.' :
       pairing && !canPair ? 'You need Product publishing access in this workspace.' : '');
   } catch {
     if (request === loading) status('Could not load this workspace. Refresh to retry.');
@@ -163,7 +216,7 @@ ui.pair.addEventListener('submit', async event => {
     connected = true;
     ui.pair.hidden = true;
     history.replaceState(null, '', location.pathname + '?workspace=' + encodeURIComponent(workspace));
-    status('Approved. Return to CLO and click Check connection & prepare.');
+    status('Approved. Return to CLO and click Prepare saved project.');
   } catch (error) {
     status(testOnly && error.code === 'PGRST202'
       ? 'Enable test uploads from the Windows setup ZIP, then refresh this page.'
@@ -182,6 +235,14 @@ async function start() {
     ui['revisions-heading'].textContent = 'Test uploads';
     ui.approve.textContent = 'Approve test upload';
   }
+  if (embedded) document.body.classList.add('embedded');
+  if (requestedStyle) document.body.classList.add('style-view');
+  ui.scope.hidden = !moduleView || !!requestedStyle;
+  ui['library-help'].hidden = !library && !moduleView;
+  if (moduleView) ui.mode.textContent = 'Test publishing only';
+  if (requestedStyle) ui.mode.hidden = true;
+  if (moduleView || requestedStyle || library) ui['revisions-heading'].textContent =
+    requestedStyle ? 'Style revisions' : library ? 'CLO library' : 'Uploads';
   const url = localStorage.getItem('venia-sb-url');
   const key = localStorage.getItem('venia-sb-key');
   if (!window.supabase || !url || !key) {
@@ -213,6 +274,12 @@ async function start() {
     return;
   }
   const chosen = workspaces.find(w => w.id === requestedWorkspace);
+  if (((embedded || params.has('style')) && !chosen) ||
+      ((embedded === 'style' || params.has('style')) && !requestedStyle)) {
+    status('This workspace or style is unavailable.');
+    return;
+  }
+  ui.company.disabled = Boolean(embedded || requestedStyle);
   const first = chosen || (pairing && workspaces.find(w => w.can_publish)) || workspaces[0];
   options(ui.company, workspaces.map(w => ({ id: w.id, label: w.name })), 'Choose a workspace');
   ui.company.value = first.id;
