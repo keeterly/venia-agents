@@ -28,7 +28,7 @@ CHECK_PROJECT = """select case when to_regclass('public.venia_clo_revisions') is
 """
 
 
-def build_download(output, site):
+def build_download(output, site, admin=False):
     migration = (REPO / "supabase/migrations" / MIGRATION).read_text(encoding="utf-8")
     if not migration.endswith("commit;\n"):
         raise ValueError("Expected the CLO migration to end with a transaction commit.")
@@ -42,6 +42,13 @@ def build_download(output, site):
     with ZipFile(plugin, "w", compression=ZIP_DEFLATED) as archive:
         archive.write(panel, panel.name)
         archive.write(MODULE / "install-plugin.txt", "Start here.txt")
+    # Build 958: the administrator ZIP holds database setup scripts. It is built
+    # only on request (--admin) and never published with the site.
+    stale = output.with_name("clo-connect-windows.zip")
+    if not admin:
+        if stale.exists():
+            stale.unlink()
+        return
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
         archive.writestr("Setup CLO Connect.cmd", installer.replace("\n", "\r\n"))
         archive.writestr("Enable CLO test uploads.cmd", updater.replace("\n", "\r\n"))
@@ -57,5 +64,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=MODULE / "downloads/clo-connect-windows.zip")
     parser.add_argument("--site", default=os.environ.get("DEPLOY_PRIME_URL") or SITE)
+    parser.add_argument("--admin", action="store_true", help="Also build the administrator setup ZIP (not for publishing).")
     args = parser.parse_args()
-    build_download(args.output, args.site)
+    build_download(args.output, args.site, args.admin)

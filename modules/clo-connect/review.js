@@ -102,8 +102,8 @@ export async function renderReview(body, blob, signal, item, workspace) {
   }
   if (sizes.length === 1) warn('Only one size recorded. Multi-size grading is unverified.');
   if (patterns?.outline_endpoints_mm?.status === 'failed') warn('Pattern outlines were unavailable.');
-  if (!images.some(i => i.schematic)) warn('No schematic views in this revision.');
-  if (!model) warn('No verified 3D model in this revision.');
+  if (!images.some(i => i.schematic)) warn('No schematic views in this version.');
+  if (!model) warn('No checked 3D model in this version.');
 
   const canvas = find('canvas'), snapshot = find('.snapshot'), reset = find('.reset-view');
   const strip = find('.strip'), hint = find('.visual-hint'), placeholder = find('.placeholder');
