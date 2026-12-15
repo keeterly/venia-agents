@@ -25,6 +25,8 @@ class PluginTests(unittest.TestCase):
         self.addCleanup(self.host.doCleanups)
         folder = self.host.folder
         build_download(folder / "admin.zip", PREVIEW)
+        # Build 958: the database setup ZIP is never built for the site.
+        self.assertFalse((folder / "admin.zip").exists())
         with ZipFile(folder / "clo-connect-plugin.zip") as package:
             self.assertEqual(set(package.namelist()), {"Start here.txt", "coreos_clo_connect.py"})
             code = package.read("coreos_clo_connect.py")
@@ -58,9 +60,12 @@ class PluginTests(unittest.TestCase):
     def test_find_style_and_pull_without_changing_publish_target(self):
         def button(label):
             return next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == label)
-        browse = button("Browse styles")
+        browse = button("Browse products")
         browse()
-        self.assertIn("?library=1#", self.browser.open.call_args.args[0])
+        # Build 956: browsing starts the same connection as sending.
+        opened = self.browser.open.call_args.args[0]
+        self.assertIn("/modules/clo-connect/#", opened)
+        self.assertNotIn("library=1", opened)
         self.gui.GetWidgetValue.return_value = ""
         self.gui.AddTextInput.call_args.args[-1]("karst")
         self.gui.GetWidgetSelectedIndex.return_value = 0
@@ -82,6 +87,23 @@ class PluginTests(unittest.TestCase):
         self.browser.open.assert_called_once()
         self.env["device_request"].assert_not_called()
         self.env["publish_package"].assert_not_called()
+
+    def test_one_connection_sends_and_browses(self):
+        def button(label):
+            return next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == label)
+        self.advance()
+        self.assertEqual(self.browser.open.call_count, 1)
+        self.env["library_request"] = Mock(return_value=self.style_catalog())
+        browse = button("Browse products")
+        browse()
+        browse()
+        self.addCleanup(lambda: self.gui.SetWindowCloseCallback.call_args and self.gui.SetWindowCloseCallback.call_args.args[1]())
+        # No second browser approval, and both use the one secret.
+        self.assertEqual(self.browser.open.call_count, 1)
+        self.advance()
+        library_secret = self.env["library_request"].call_args_list[0].args[1]
+        device_secret = self.env["device_request"].call_args_list[0].args[1]
+        self.assertEqual(library_secret, device_secret)
 
     def gallery(self, photo=None):
         handles = count(100)

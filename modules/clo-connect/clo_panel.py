@@ -125,16 +125,16 @@ STATE_MESSAGES = {
     "waiting": "Approve in your browser, then try again.",
     "expired": "This connection expired. Click Connect to start again.",
     "revoked": "Publishing access changed. Check workspace access and connect again.",
-    "missing_style": "The Product style is no longer available. Connect again and choose a style.",
-    "incomplete": "The upload is incomplete. Click Publish to retry this package.",
-    "different_archive": "This connection is linked to another package. Click Connect to start again.",
+    "missing_style": "That product is no longer in coreOS. Connect again and choose another.",
+    "incomplete": "Sending didn't finish. Click Try again to send the same garment.",
+    "different_archive": "This connection belongs to another garment. Click Start over and connect again.",
 }
 
 
 def require_published(result):
     state = result.get("state")
     if state != "published":
-        raise RuntimeError(STATE_MESSAGES.get(state, "coreOS could not publish this package. Try again."))
+        raise RuntimeError(STATE_MESSAGES.get(state, "coreOS couldn't take this version. Try again."))
     return result["id"]
 
 
@@ -226,7 +226,8 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     window = (dock("CLO Connect", "right", "coreos_clo_connect") if dock else 0)
     if not window:
         window = gui_api.CreateToolWindow(TITLE, 410, 560)
-    publish_group = gui_api.AddGroup(window, "Publish")
+    # Build 955: one word for one thing. CLO sends a "version" to coreOS.
+    publish_group = gui_api.AddGroup(window, "Send to coreOS")
     header = gui_api.AddLabel(publish_group, "")
     meter = gui_api.AddProgressBar(publish_group, 0)
     details = gui_api.AddLabel(publish_group, "")
@@ -253,16 +254,20 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             state["folder"].cleanup()
         state.clear()
         gui_api.SetWidgetText(reset, "Start over")
-        step("start", "Test upload" if preview else "Publish a revision", "Connect to coreOS")
-        show(("Private test · No Product style will change." if preview else "Choose a destination in coreOS. Private test is the default.") +
-             "\n\nSave your project, then connect to review the files before sending.")
+        step("start", "Test upload" if preview else "Send a version", "Connect to coreOS")
+        show(("Private test. No product will change." if preview else
+              "In coreOS you pick the product, or Not linked yet.") +
+             "\n\nSave your project, then connect. You check the files before anything is sent.")
 
     def connect():
+        # Build 956: one approval covers sending and browsing your products.
         state["secret"] = secrets.token_hex(32)
         device = sha256(state["secret"].encode("ascii")).hexdigest()
-        step("pair", "1 / 3   Approve in your browser", "Prepare saved project")
+        step("pair", "1 / 3   Approve in your browser", "Check my garment")
         state["code"] = device[:8].upper()
-        show("Match this code in coreOS\n\n" + state["code"] + "\n\nReturn here after approval.")
+        if not session.get("secret"):
+            session["secret"] = state["secret"]
+        show("Match this code in coreOS\n\n" + state["code"] + "\n\nReturn here after approving.")
         webbrowser.open(browser + "#" + device)
 
     def prepare():
@@ -279,11 +284,12 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             folder.cleanup()
             raise
         state.update(folder=folder, archive=archive, destination=target)
+        place = "Not linked yet" if target["style"] == "Test upload" else target["style"]
         files = manifest["files"]
         formats = sorted({Path(f["path"]).suffix[1:].upper() for f in files})
         views = sum(f["capability"] == "schematic" for f in files)
         garment_views = sum(f["capability"] == "schematic_garment" for f in files)
-        lines = [target["workspaceName"] + "  /  " + target["style"],
+        lines = [target["workspaceName"] + "  /  " + place,
                  "CLO " + manifest["source_build"] + "  ·  %.1f MiB" % (archive.stat().st_size / 1048576),
                  "", "  ·  ".join(formats), "%d schematic views" % views, "%d garment-only views" % garment_views]
         if "DXF" in formats:
@@ -294,17 +300,24 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             key = item["capability"]
             lines.append(labels.get(key, key.title()) + " — " + item["status"])
         state["summary"] = "\n".join(lines)
-        step("review", "2 / 3   Review your package", "Send test upload" if preview else "Send package")
+        state["place"] = place
+        step("review", "2 / 3   Check before sending", "Send test upload" if preview else "Send")
         show(state["summary"])
 
     def review_url(target, receipt=None):
-        url = browser + "?workspace=" + quote(target["workspace"], safe="")
-        return url + ("&revision=" + quote(receipt, safe="") if receipt else "")
+        # Build 957: open the version in coreOS itself (Product > 3D). Test
+        # previews keep the standalone page, which only lists test versions.
+        if preview:
+            url = browser + "?workspace=" + quote(target["workspace"], safe="")
+            return url + ("&revision=" + quote(receipt, safe="") if receipt else "")
+        if not receipt:
+            return site + "/?cloOpen=1"
+        return site + "/?cloWorkspace=" + quote(target["workspace"], safe="") + "&cloRevision=" + quote(receipt, safe="")
 
     def publish():
         target = state["destination"]
-        if not gui_api.AskConfirm(TITLE, "Send this package to %s in %s?" %
-                                  (target["style"], target["workspaceName"]), "Send", "Cancel"):
+        if not gui_api.AskConfirm(TITLE, "Send this version to %s in %s?" %
+                                  (state["place"], target["workspaceName"]), "Send", "Cancel"):
             return
         secret, folder = state["secret"], state["folder"]
         filename = state["archive"].name
@@ -320,28 +333,29 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             webbrowser.open(review_url(target, receipt))
 
         step("upload", "3 / 3   Sending to coreOS", "Check upload")
-        show("Your revision will open in the browser when ready. You can keep working in CLO.")
+        show("It opens in your browser when it arrives. You can keep working in CLO.")
         Thread(target=upload, daemon=True).start()
 
     def progress():
         try:
             success, message = results.get_nowait()
         except Empty:
-            show("Still uploading. Your revision will open in coreOS when ready.")
+            show("Still sending. It opens in coreOS when it arrives.")
             return
         if success:
             state["receipt"] = message
             state.pop("folder").cleanup()
-            step("done", "Sent to coreOS", "View revision")
-            gui_api.SetWidgetText(reset, "New upload")
-            show("Revision " + message[:8] + "\n\n" + state["summary"])
+            step("done", "Sent to coreOS", "View in coreOS")
+            gui_api.SetWidgetText(reset, "Send another")
+            show("Version " + message[:8] + "\n\n" + state["summary"])
         else:
-            step("review", "Upload interrupted", "Retry upload")
+            step("review", "Sending stopped", "Try again")
             show(message + "\n\n" + state["summary"])
 
     def revisions():
         target = state.get("destination")
-        webbrowser.open(review_url(target, state.get("receipt")) if target else browser)
+        webbrowser.open(review_url(target, state.get("receipt")) if target else
+                        (browser if preview else site + "/?cloOpen=1"))
 
     def compare():
         try:
@@ -376,7 +390,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     # secret only in this panel and perform all network work off the UI thread.
     session = {}
 
-    def library_status(message, action="Browse styles"):
+    def library_status(message, action="Browse products"):
         import textwrap
         gui_api.SetWidgetText(library_note, textwrap.fill(message, 34))
         gui_api.SetWidgetText(search_button, action)
@@ -386,13 +400,13 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         # Detached workers own their own results queue. A later window cannot
         # consume an earlier download even if the previous request is in flight.
         session.pop("pending", None)
-        library_status("Browse by name, code or colour.")
+        library_status("Search by name, code or colour.")
 
     def lookup(action, **fields):
         pending = session["pending"] = Queue()
         secret = session["secret"]
         if action == "catalog":
-            library_status("Loading styles. Check again in a moment.", "Show results")
+            library_status("Loading products. Check again in a moment.", "Show results")
         else:
             session["gallery"].downloading(True)
             session["gallery"].status("Downloading files. Use Check download in a moment.")
@@ -441,7 +455,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                 return fetch_photo(url, supabase_url)
 
             session["gallery"] = StyleBrowser(gui_api, result, initial, thumbnail, request_files, close_gallery)
-            library_status("Style library open in CLO.", "Show library")
+            library_status("Your products are open in CLO.", "Show products")
         elif action == "download":
             folder, path = result
             with folder:
@@ -452,7 +466,8 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             if gallery:
                 gui_api.CloseWindow(gallery.window)
             session.clear()
-            library_status("Check approval or reconnect.", "Reconnect library")
+            session["dead"] = state.get("secret")
+            library_status("The connection ended. Connect again to browse.", "Connect")
         elif gallery:
             gallery.status("Download failed. Try again or use Add from Downloads.")
         else:
@@ -478,10 +493,17 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                     gallery.search_changed(term)
                 gui_api.ShowWindow(gallery.window)
             elif not session.get("secret"):
-                session["secret"] = secrets.token_hex(32)
-                device = sha256(session["secret"].encode("ascii")).hexdigest()
-                library_status("Approve " + device[:8].upper() + " in coreOS, then open the library.", "Open library")
-                webbrowser.open(browser + "?library=1#" + device)
+                # Build 956: browsing uses the same connection as sending. Reuse
+                # one that is waiting or approved; otherwise start one.
+                if state.get("step") == "upload":
+                    library_status("Wait until sending finishes, then browse.")
+                    return
+                live = state.get("secret") and state.get("step") in ("pair", "review") and state.get("secret") != session.get("dead")
+                if not live:
+                    start()
+                    connect()
+                session["secret"] = state["secret"]
+                library_status("Approve " + state["code"] + " in coreOS, then choose Open products.", "Open products")
             elif session.get("pending"):
                 finish_lookup()
             else:
@@ -492,17 +514,17 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     primary = gui_api.AddButton(publish_group, "Connect to coreOS", advance)
     reset = gui_api.AddButton(publish_group, "Start over", start)
     gui_api.AddSeparator(window)
-    tools = gui_api.AddGroup(window, "Library")
-    library_note = gui_api.AddLabel(tools, "Search by style name or code.")
+    tools = gui_api.AddGroup(window, "Your products")
+    library_note = gui_api.AddLabel(tools, "Search by name or code.")
 
     def update_term(value):
         session["term"] = value
 
-    query = gui_api.AddTextInput(tools, "", "Style name or code", update_term)
-    search_button = gui_api.AddButton(tools, "Browse styles", browse)
+    query = gui_api.AddTextInput(tools, "", "Name or code", update_term)
+    search_button = gui_api.AddButton(tools, "Browse products", browse)
     gui_api.AddButton(tools, "Add from Downloads", pull)
     secondary = gui_api.AddGroup(window, "Tools")
-    gui_api.AddButton(secondary, "View uploads in coreOS", revisions)
+    gui_api.AddButton(secondary, "See versions in coreOS", revisions)
     gui_api.AddButton(secondary, "Compare DXF exports", compare)
     start()
     gui_api.ShowWindow(window)

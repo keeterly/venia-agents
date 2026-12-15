@@ -1,4 +1,4 @@
-import { renderReview } from './review.js?v=3';
+import { renderReview } from './review.js?v=958';
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',
@@ -6,10 +6,11 @@ const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair
   'revisions-heading', 'revisions', 'review', 'review-body', 'stamp', 'revision-title', 'close-review', 'mode'].map(id => [id, element(id)]));
 const params = new URLSearchParams(location.search);
 const embedded = params.get('embed');
-const moduleView = embedded === 'module';
+// Build 954: 'page' is Product's 3D page; 'module' stays for older links.
+const moduleView = embedded === 'module' || embedded === 'page';
 const inShell = moduleView && window.parent !== window && window.frameElement?.dataset.cloFrame === '1';
 const library = params.get('library') === '1';
-let uploads = [], scope = 'all', visibleCount = 30;
+let uploads = [], scope = 'all', visibleCount = 30, libOnly = library;
 const device = location.hash.slice(1);
 const pairing = !embedded && !params.has('style') && /^[a-f0-9]{64}$/.test(device);
 const testOnly = /^deploy-preview-\d+--[^.]+\.netlify\.app$/i.test(location.hostname);
@@ -71,8 +72,8 @@ async function review(item) {
   ui.review.hidden = false;
   ui['get-archive'].onclick = () => download(item, ui['get-archive']);
   ui.stamp.textContent = new Date(item.created_at).toLocaleString() + ' · ' + item.id.slice(0, 8);
-  ui['revision-title'].textContent = item.style_name;
-  body.textContent = 'Opening private revision…';
+  ui['revision-title'].textContent = nameOf(item);
+  body.textContent = 'Opening this version…';
   ui.review.focus({ preventScroll: true });
   ui.review.scrollIntoView({ block: 'start' });
   try {
@@ -82,7 +83,7 @@ async function review(item) {
     await renderReview(body, blob, signal, item, ui.company.value);
   } catch {
     if (!signal.aborted) {
-      body.textContent = 'This revision could not be previewed. Refresh or download the ZIP to inspect it.';
+      body.textContent = 'This version could not be shown. Refresh, or download it to look at the files.';
     }
   }
 }
@@ -105,12 +106,16 @@ async function listUploads(workspace, request) {
   return result;
 }
 
+// Build 955: one word for one thing. Each send from CLO is a "version";
+// one with no product is "Not linked yet".
+function nameOf(row) { return row.style_id == null ? 'Not linked yet' : row.style_name; }
+
 function paintUploads() {
   const term = ui['find-upload'].value.trim().toLowerCase();
   const matches = uploads.filter(row =>
     (scope === 'all' || (scope === 'test') === (row.style_id == null)) &&
-    [row.style_name, row.style_id, row.id].some(field => field?.toLowerCase().includes(term)));
-  ui.count.textContent = matches.length + (matches.length === 1 ? ' revision' : ' revisions');
+    [nameOf(row), row.style_id, row.id].some(field => field?.toLowerCase().includes(term)));
+  ui.count.textContent = matches.length + (matches.length === 1 ? ' version' : ' versions');
   ui.more.hidden = matches.length <= visibleCount;
   ui.revisions.replaceChildren();
   for (const row of matches.slice(0, visibleCount)) {
@@ -119,18 +124,11 @@ function paintUploads() {
     label.className = 'vn-row';
     const info = document.createElement('span');
     const title = document.createElement('strong');
-    title.textContent = row.style_name;
+    title.textContent = nameOf(row);
     const date = document.createElement('small');
     date.textContent = [new Date(row.created_at).toLocaleString(), row.id.slice(0, 8),
       (row.bytes / 1048576).toFixed(1) + ' MB'].join(' · ');
-    info.append(title);
-    if (!requestedStyle && row.style_id != null && scope === 'all') {
-      const badge = document.createElement('span');
-      badge.className = 'kind';
-      badge.textContent = 'Product';
-      info.append(badge);
-    }
-    info.append(date);
+    info.append(title, date);
     const chevron = document.createElement('span');
     chevron.className = 'vn-chev';
     chevron.textContent = '›';
@@ -138,7 +136,7 @@ function paintUploads() {
     label.append(info, chevron);
     label.addEventListener('click', () => review(row));
     const button = document.createElement('button');
-    button.textContent = library ? 'Get for CLO' : 'Download ZIP';
+    button.textContent = library ? 'Get for CLO' : 'Download';
     button.addEventListener('click', () => download(row, button));
     button.className = 'vn-btn';
     item.append(label, button);
@@ -146,8 +144,8 @@ function paintUploads() {
   }
   if (!matches.length) {
     const empty = document.createElement('li');
-    empty.textContent = uploads.length ? 'No matching uploads.' : requestedStyle ?
-      'No revisions linked to this style. Test uploads stay in CLO Connect.' : 'No uploads yet.';
+    empty.textContent = uploads.length ? 'No matching versions.' : requestedStyle ?
+      'No 3D versions for this product yet.' : 'Nothing sent from CLO yet. Get the plug-in to start.';
     ui.revisions.append(empty);
   }
 }
@@ -177,14 +175,14 @@ async function liveTargets(workspace) {
 }
 
 function useStyle() {
-  return !library && !testOnly && styles.length > 0 && ui.destination.value === 'style';
+  return !libOnly && !testOnly && styles.length > 0 && ui.destination.value === 'style';
 }
 
 function showDestination() {
   const live = useStyle();
   ui['style-fields'].hidden = !live;
-  ui['test-destination'].hidden = library || live;
-  ui.approve.textContent = library ? 'Approve library access' : live ? 'Approve Product style' : 'Approve test upload';
+  ui['test-destination'].hidden = libOnly || live;
+  ui.approve.textContent = 'Approve';
   ui.approve.disabled = live && !ui.style.value;
 }
 ui.destination.addEventListener('change', showDestination);
@@ -201,11 +199,15 @@ async function loadWorkspace() {
   ui.revisions.replaceChildren();
   if (!workspace) return;
   status('Loading workspace…');
-  const canPair = pairing && !connected && (library || workspace.can_publish);
+  // Build 956: one approval lets CLO both send and browse. Someone who can
+  // only view Product approves browsing alone.
+  libOnly = library || !workspace.can_publish;
+  const canPair = pairing && !connected;
+  explainPair();
   try {
     const [rows, targets] = await Promise.all([
       listUploads(workspace.id, request),
-      canPair && !testOnly && !library ? liveTargets(workspace.id) : [],
+      canPair && !testOnly && !libOnly ? liveTargets(workspace.id) : [],
     ]);
     if (request !== loading) return;
     uploads = rows;
@@ -224,8 +226,7 @@ async function loadWorkspace() {
     filterStyles();
     showDestination();
     ui.pair.hidden = !canPair;
-    status(connected ? approvedMessage() :
-      pairing && !canPair ? 'You need Product publishing access in this workspace.' : '');
+    status(connected ? approvedMessage() : '');
   } catch {
     if (request === loading) status('Could not load this workspace or revision. Refresh to retry.');
   }
@@ -236,8 +237,24 @@ ui.refresh.addEventListener('click', loadWorkspace);
 ui.search.addEventListener('input', filterStyles);
 ui.style.addEventListener('change', () => { ui.approve.disabled = useStyle() && !ui.style.value; });
 function approvedMessage() {
-  return library ? 'Library approved. Return to CLO and click Open library.' :
-    'Approved. Return to CLO and click Prepare saved project.';
+  return libOnly ? 'Approved. Return to CLO and choose Open library.' :
+    'Approved. Return to CLO. For 30 minutes it can send this garment and browse your products.';
+}
+function explainPair() {
+  if (!pairing) return;
+  ui.pair.querySelector('h2').textContent = libOnly ? 'Let CLO see your products?' : 'Connect CLO';
+  ui.pair.querySelector('p').textContent = libOnly
+    ? 'Check this code matches CLO. For 30 minutes CLO can search your products and download their 3D versions. It can\u2019t send anything.'
+    : 'Check this code matches CLO. For 30 minutes CLO can send one garment here and browse your products.';
+}
+async function approveLibrary(workspace) {
+  const session = value(await sb.auth.getSession()).session;
+  const response = await fetch('/.netlify/functions/clo-library', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'approve', workspace, device }),
+  });
+  if (response.status === 503) throw new Error('Browsing products from CLO is unavailable on this site. Use Add from Downloads in CLO.');
+  if (!response.ok || !(await response.json()).approved) throw new Error('Could not approve. Start again from CLO.');
 }
 
 ui.pair.addEventListener('submit', async event => {
@@ -250,23 +267,20 @@ ui.pair.addEventListener('submit', async event => {
   ui.company.disabled = true;
   ui.destination.disabled = ui.search.disabled = ui.style.disabled = ui.refresh.disabled = true;
   try {
-    if (library) {
-      const session = value(await sb.auth.getSession()).session;
-      const response = await fetch('/.netlify/functions/clo-library', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'approve', workspace, device }),
-      });
-      if (response.status === 503) throw new Error('Library sign-in is unavailable on this site. Use Add from Downloads in CLO.');
-      if (!response.ok || !(await response.json()).approved) throw new Error('Could not approve library access. Start a new library connection in CLO.');
-    } else value(await (!live
-      ? sb.rpc('venia_clo_approve_test', { device, workspace })
-      : sb.rpc('venia_clo_approve', { device, workspace, style })));
+    if (libOnly) await approveLibrary(workspace);
+    else {
+      value(await (!live
+        ? sb.rpc('venia_clo_approve_test', { device, workspace })
+        : sb.rpc('venia_clo_approve', { device, workspace, style })));
+      // Browsing rides on the same code. Sending still works if it fails.
+      try { await approveLibrary(workspace); } catch { /* Add from Downloads stays available. */ }
+    }
     connected = true;
     ui.pair.hidden = true;
     history.replaceState(null, '', location.pathname + '?workspace=' + encodeURIComponent(workspace));
     status(approvedMessage());
   } catch (error) {
-    status(!live && !library && error.code === 'PGRST202'
+    status(!live && !libOnly && error.code === 'PGRST202'
       ? 'Enable test uploads from the Windows setup ZIP, then refresh this page.'
       : error.message || 'Could not approve this connection.');
   } finally {
@@ -277,10 +291,6 @@ ui.pair.addEventListener('submit', async event => {
 });
 
 async function start() {
-  if (pairing && library) {
-    ui.pair.querySelector('h2').textContent = 'Let CLO read your library?';
-    ui.pair.querySelector('p').textContent = 'Only approve if this code matches Browse styles in CLO. For up to 30 minutes this panel can search styles and download their CLO revisions. This does not authorize publishing.';
-  }
   if (testOnly) {
     ui.mode.hidden = false;
     ui['revisions-heading'].textContent = 'Test uploads';
@@ -289,26 +299,15 @@ async function start() {
     ui.mode.hidden = true;
   }
   if (embedded) document.body.classList.add('embedded');
+  if (embedded === 'page') document.body.classList.add('page-view');
   if (requestedStyle) document.body.classList.add('style-view');
-  ui.scope.hidden = inShell || !moduleView || !!requestedStyle;
-  if (inShell) {
-    document.body.classList.add('in-shell');
-    window.setCloScope = key => {
-      const tab = [...ui.scope.children].find(b => b.dataset.scope === key);
-      if (tab) { tab.click(); window.scrollTo(0, 0); }
-    };
-    window.showCloSetup = () => {
-      const help = document.querySelector('.install');
-      help.open = true;
-      help.scrollIntoView();
-    };
-    window.setCloScope(parent.document.querySelector('#cp-screen-cloconnect .ag-nav-item.active')?.dataset.tab);
-  }
+  // Build 954: the 3D page keeps its own filters (All, On a product, Not linked yet).
+  ui.scope.hidden = !moduleView || !!requestedStyle;
+  if (inShell) document.body.classList.add('in-shell');
   ui['library-help'].hidden = !library;
-  if (moduleView) ui.mode.textContent = 'Test publishing only';
-  if (requestedStyle) ui.mode.hidden = true;
+  if (moduleView || requestedStyle) ui.mode.hidden = true;
   if (moduleView || requestedStyle || library) ui['revisions-heading'].textContent =
-    requestedStyle ? 'Style revisions' : library ? 'CLO library' : 'Uploads';
+    requestedStyle ? '3D versions' : library ? 'Your products' : 'Versions from CLO';
   const url = localStorage.getItem('venia-sb-url');
   const key = localStorage.getItem('venia-sb-key');
   if (!window.supabase || !url || !key) {
