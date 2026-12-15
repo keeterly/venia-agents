@@ -611,7 +611,8 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const M = model(), UP = comingUp(M);
     const upSig = UP.map(o => o.date + o.title + o.sub).join('|') + ymdOf(new Date());
     const sig = [window.__todayItems, claude(), txt('cpl-season'), txt('cpl-stat-orders'), txt('cpl-stat-quotes'), txt('cpl-stat-leads'),
-      (document.getElementById('hm-mods') || {}).__html, laterOpen, JSON.stringify(groupOpen), JSON.stringify(su), hiddenMods().join(','), upSig];
+      (document.getElementById('hm-mods') || {}).__html, laterOpen, JSON.stringify(groupOpen), JSON.stringify(su), hiddenMods().join(','), upSig,
+      (() => { try { const w = VN.weekPlan && VN.weekPlan.today(); return w ? w.key + w.sub : ''; } catch(e){ return ''; } })()];
     if (!force && lastSig && root.firstChild && sig.every((v, n) => v === lastSig[n])) return;
     lastSig = sig;
     rowsById = Object.create(null);
@@ -633,6 +634,11 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     let list = '';
     if (cN) list += '<div class="vn-list vn-td-list" style="margin-top:14px"><button type="button" class="vn-row vn-td-row" data-claude="1"><span class="vn-td-ic vn-claude" aria-hidden="true">✦</span>'
       + '<span class="vn-td-b"><span class="vn-td-t">From Claude</span><span class="vn-td-m">' + cN + ' proposed change' + (cN === 1 ? '' : 's') + ', nothing applied until you say yes</span></span>'
+      + '<span class="vn-td-chev" aria-hidden="true">›</span></button></div>';
+    // Build 943: this week's posts (weekplan.js), one row while there is something to do.
+    let wp = null; try { wp = VN.weekPlan ? VN.weekPlan.today() : null; } catch(e){ wp = null; }
+    if (wp) list += '<div class="vn-list vn-td-list" style="margin-top:14px"><button type="button" class="vn-row vn-td-row" data-wp="1"><span class="vn-td-ic vn-claude" aria-hidden="true">✦</span>'
+      + '<span class="vn-td-b"><span class="vn-td-t">' + esc(wp.title) + '</span><span class="vn-td-m">' + esc(wp.sub) + '</span></span>'
       + '<span class="vn-td-chev" aria-hidden="true">›</span></button></div>';
     if (needs.length) list += '<div class="vn-td-sec">Needs you</div><div class="vn-list vn-td-list">' + needs.map(r => put(r, true)).join('') + '</div>';
     if (setupOn) list += (count || M.later.length ? '<div class="vn-td-sec">Set up your workspace<span>' + su.steps.length + (su.steps.length === 1 ? ' step' : ' steps') + '</span></div>' : '') + setupHtml(su);
@@ -866,6 +872,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const t = ev.target.closest('button'); if (!t || !root.contains(t)) return;
     if (t.classList.contains('vn-dots')) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } openMenu(t); return; }
     if (t.dataset.add) { addSheet(); return; }
+    if (t.dataset.wp) { try { const w = VN.weekPlan && VN.weekPlan.today(); if (w) w.run(); } catch(e){} return; }
     if (t.dataset.claude) { const p = document.getElementById('vci-pill'); if (p) p.click(); else if (window.veniaClaudeInbox) window.veniaClaudeInbox.open(); return; }
     if (t.dataset.setup) { runSetup(t.dataset.setup); return; }
     if (t.dataset.later) { laterOpen = !laterOpen; render(true); return; }

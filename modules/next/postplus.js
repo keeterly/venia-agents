@@ -97,6 +97,8 @@
       + '<datalist id="vn-pp-partners">' + pl.map(s => '<option value="@' + esc(s) + '">').join('') + '</datalist>';
     if (isReel(p) || p.trialReel) h += '<label class="vn-sp-csw vn-pp-sw"><span><b>Trial reel</b><small>Shown to people who don’t follow you first</small></span>'
       + '<input type="checkbox" role="switch" data-pp="trial"' + (p.trialReel ? ' checked' : '') + '><i aria-hidden="true"></i></label>';
+    // Build 944: a posted post gathers what its partners need.
+    if (pub && (p.assetIds || []).some(a => asset(a))) h += '<button type="button" class="vn-row vn-pp-alt" data-pp="kit"><span>Share kit<small>' + ((p.partners || []).length ? 'Photos, link, credits and a message for ' + p.partners.map(x => '@' + x).join(', ') : 'Photos, link and credits to send to anyone who was part of it') + '</small></span><span class="vn-chev" aria-hidden="true">›</span></button>';
     if (!pub && imgs.length) h += '<button type="button" class="vn-row vn-pp-alt" data-pp="alt"><span>Alt text<small>' + (nAlt ? nAlt + ' of ' + imgs.length + ' written' : 'Describes each photo for people who use a screen reader') + '</small></span><span class="vn-chev" aria-hidden="true">›</span></button>';
     return h;
   }
@@ -120,7 +122,10 @@
       }
     });
     box.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches('input[type="text"]')) { ev.preventDefault(); ev.target.blur(); } });
-    box.addEventListener('click', ev => { if (ev.target.closest('[data-pp="alt"]')) altSheet(box.dataset.id); });
+    box.addEventListener('click', ev => {
+      if (ev.target.closest('[data-pp="alt"]')) altSheet(box.dataset.id);
+      if (ev.target.closest('[data-pp="kit"]')) { const api = window.__vnSocPhotosApi; if (api && api.readyToPost) api.readyToPost(box.dataset.id); }
+    });
   }
   function paint(m){
     const body = $('.modal-body', m); if (!body) return;
@@ -299,6 +304,51 @@
       + al.map(x => '<div class="vn-sp-rpmr"><div class="vn-sp-cth"><img src="' + esc(pic(x.a)) + '" alt="" referrerpolicy="no-referrer"><span class="vn-sp-n">' + (x.k + 1) + '</span></div><p>' + esc(x.t) + '</p>' + copy(x.t) + '</div>').join(''));
     if (!rows.length) return null;
     return { html: '<div class="vn-sp-rpc vn-sp-rpm"><div class="vn-sp-rpch"><b>Set in Instagram</b></div>' + rows.join('') + '</div>', texts };
+  };
+
+  /* ── Build 944: the share kit ────────────────────────────────────────
+     On a posted post: the photos (shared or downloaded by socphotos.js), the
+     post's link, a credits line, and a short message for each partner to
+     edit and copy. Nothing is sent from VENIA OS. When a message is copied
+     and a Press contact has that Instagram handle, the contact records when
+     and what was shared (lastShared). */
+  function brandHandle(){
+    try { const D = VN.insights && VN.insights.data(); const u = D && D.account && D.account.username; return u ? '@' + u : ''; } catch(e){ return ''; }
+  }
+  function styleNames(p){
+    const all = (window.STATE && STATE.styles) || [];
+    return (p.styleIds || []).map(id => { const s = all.find(x => x && x.id === id); return s ? val(s.name || s.title) : ''; }).filter(Boolean);
+  }
+  function contactFor(h){
+    const want = String(h || '').toLowerCase();
+    return ((window.STATE && STATE.prEditors) || []).find(e => e && val(e.instagram).replace(/^@+/, '').toLowerCase() === want) || null;
+  }
+  function markShared(h, p){
+    const e = contactFor(h); if (!e) return;
+    e.lastShared = { at: new Date().toISOString(), postId: p.id, link: p.igPermalink || '' };
+    try { if (typeof window.save === 'function') window.save(); } catch(x){}
+  }
+  window.socShareKit = function(p){
+    if (!p || p.status !== 'published') return null;
+    const texts = [];
+    const copy = (t) => { texts.push(t); return '<button type="button" class="vn-sp-link" data-rp="copyx" data-k="' + (texts.length - 1) + '">Copy</button>'; };
+    const link = val(p.igPermalink);
+    const me = brandHandle();
+    const partners = (p.partners || []).map(x => '@' + x);
+    const sn = styleNames(p);
+    const credits = [[me].concat(partners).filter(Boolean).join(' × '), sn.length ? 'Wearing ' + sn.join(', ') : ''].filter(Boolean).join(' · ');
+    let h = '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>Post link</b>' + (link ? copy(link) : '') + '</div><p class="vn-sp-rpct">' + (link ? esc(link) : 'This post was marked posted by hand, so there’s no link. Open it on Instagram and copy the link there.') + '</p></div>';
+    if (credits) h += '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>Credits</b>' + copy(credits) + '</div><p class="vn-sp-rpct">' + esc(credits) + '</p></div>';
+    if (partners.length) {
+      h += '<div class="vn-sp-rpc vn-sp-rpm"><div class="vn-sp-rpch"><b>A message for each partner</b></div><p class="vn-sp-rpmh">Change anything, then Copy and send it yourself with the photos.</p>'
+        + (p.partners || []).map(x => {
+          const msg = 'Hi @' + x + ', our post together is up' + (link ? ': ' + link : '') + '. Thank you for making it with us. The photos are attached if you’d like to share them too.';
+          const c = contactFor(x);
+          return '<div class="vn-sp-rpmr vn-pp-msg"><textarea rows="4">' + esc(msg) + '</textarea><span class="vn-pp-msgr"><button type="button" class="vn-sp-link" data-rp="copyta" data-h="' + esc(x) + '">Copy</button>'
+            + (c && c.lastShared && c.lastShared.at ? '<small>Last shared ' + esc(new Date(c.lastShared.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })) + '</small>' : '') + '</span></div>';
+        }).join('') + '</div>';
+    } else h += '<p class="vn-sp-rpmh vn-pp-nopart">No partners on this post. Add them under What this post tests to get a message for each.</p>';
+    return { html: h, texts, copied: (handle) => markShared(handle, p) };
   };
 
   /* ── Brand › Series ─────────────────────────────────────────────────── */

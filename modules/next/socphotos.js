@@ -336,19 +336,23 @@
     const p = post(id); if (!p) return;
     const list = (p.assetIds || []).map(asset).filter(Boolean);
     if (!list.length) { toast('Add a photo first'); return; }
+    // Build 944: on a posted post the same gathering is the share kit for
+    // partners (postplus.js writes its link, credits and messages).
+    let kit = null;
+    if (p.status === 'published') { try { kit = typeof window.socShareKit === 'function' ? window.socShareKit(p, list) : null; } catch(e){} if (!kit) return; }
     const v = (typeof socVariant === 'function' ? socVariant(p) : null) || {};
     const caption = String(v.caption || '').trim();
     // Build 814: each photo's own caption, when Multiple captions is on.
     const pcs = capsOf(p);
     const all = pcs.on && list.length > 1 ? list.map((a, k) => ({ a, k, t: String(pcs.map[a.id] || '').trim() })) : [];
     const per = all.some(x => x.t) ? all : [];
-    let extra = null; try { extra = typeof window.socReadyExtra === 'function' ? window.socReadyExtra(p, list) : null; } catch(e){}
+    let extra = kit; if (!kit) try { extra = typeof window.socReadyExtra === 'function' ? window.socReadyExtra(p, list) : null; } catch(e){}
     const files = [], missed = [];
     let done = false;
     const body = document.createElement('div'); body.className = 'vn-sp-rp';
     body.innerHTML = '<p class="vn-sp-rpst">Getting ' + plural(list.length, 'photo') + ' ready…</p>'
       + '<div class="vn-sp-rps">' + list.map((a, k) => '<div class="vn-sp-rpt"><img src="' + esc(pic(a)) + '" alt="" referrerpolicy="no-referrer"><span>' + (k + 1) + '</span></div>').join('') + '</div>'
-      + '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>Caption</b>' + (caption ? '<button type="button" class="vn-sp-link" data-rp="copy">Copy</button>' : '') + '</div>'
+      + (kit ? kit.html : '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>Caption</b>' + (caption ? '<button type="button" class="vn-sp-link" data-rp="copy">Copy</button>' : '') + '</div>'
       + '<p class="vn-sp-rpct">' + (caption ? esc(caption) : 'No caption on this post yet.') + '</p></div>'
       + (per.length ? '<div class="vn-sp-rpc vn-sp-rpm"><div class="vn-sp-rpch"><b>Multiple captions</b></div>'
           + '<p class="vn-sp-rpmh">In Instagram, turn on Multiple captions and paste each one under its photo.</p>'
@@ -357,9 +361,9 @@
               + (x.t ? '<button type="button" class="vn-sp-link" data-rp="copy1" data-k="' + x.k + '">Copy</button>' : '') + '</div>').join('')
           + '</div>' : '')
       // Build 940: trial reel, collaborators and alt text to set in Instagram (postplus.js).
-      + (extra ? extra.html : '');
+      + (extra ? extra.html : ''));
     const st = $('.vn-sp-rpst', body);
-    const copy = () => { if (!caption) return Promise.resolve(false); try { return navigator.clipboard.writeText(caption).then(() => true, () => false); } catch(e){ return Promise.resolve(false); } };
+    const copy = () => { if (!caption || kit) return Promise.resolve(false); try { return navigator.clipboard.writeText(caption).then(() => true, () => false); } catch(e){ return Promise.resolve(false); } };
     body.addEventListener('click', ev => {
       if (ev.target.closest('[data-rp="copy"]')) copy().then(ok => toast(ok ? 'Caption copied' : 'Couldn’t copy. Select the caption and copy it.'));
       const cx = ev.target.closest('[data-rp="copyx"]');
@@ -367,6 +371,13 @@
         const t = extra.texts[+cx.dataset.k]; if (!t) return;
         let pr; try { pr = navigator.clipboard.writeText(t).then(() => true, () => false); } catch(e){ pr = Promise.resolve(false); }
         pr.then(ok => { toast(ok ? 'Copied' : 'Couldn’t copy. Select it and copy it.'); if (ok) { cx.textContent = 'Copied'; cx.classList.add('vn-sp-done'); } });
+      }
+      // Build 944: a message that can be edited first copies what the box says now.
+      const ct = ev.target.closest('[data-rp="copyta"]');
+      if (ct) {
+        const ta = ct.closest('.vn-sp-rpmr') && ct.closest('.vn-sp-rpmr').querySelector('textarea'); const t = ta ? ta.value.trim() : ''; if (!t) return;
+        let pr; try { pr = navigator.clipboard.writeText(t).then(() => true, () => false); } catch(e){ pr = Promise.resolve(false); }
+        pr.then(ok => { toast(ok ? 'Message copied. Send it yourself.' : 'Couldn’t copy. Select it and copy it.'); if (ok) { ct.textContent = 'Copied'; ct.classList.add('vn-sp-done'); if (kit && kit.copied) try { kit.copied(ct.dataset.h); } catch(e){} } });
       }
       const one = ev.target.closest('[data-rp="copy1"]');
       if (one) {
@@ -380,7 +391,7 @@
       // Both start inside the tap, which is what iPhone needs for each.
       const copied = copy();
       if (canShareFiles(files)) {
-        navigator.share({ files }).then(() => copied.then(ok => toast(ok ? 'Caption copied. Paste it in Instagram.' : 'Shared. Copy the caption from here.')))
+        navigator.share({ files }).then(() => copied.then(ok => toast(kit ? 'Shared' : ok ? 'Caption copied. Paste it in Instagram.' : 'Shared. Copy the caption from here.')))
           .catch(e => { if (!e || e.name !== 'AbortError') toast('Sharing didn’t work: ' + ((e && e.message) || 'try again')); });
       } else {
         files.forEach((f, k) => setTimeout(() => {
@@ -391,7 +402,7 @@
         copied.then(ok => toast(plural(files.length, 'photo') + ' downloading' + (ok ? '. Caption copied.' : '.')));
       }
     };
-    VN.sheet('Ready to post', body, { action: { label: 'Share photos', run: go } });
+    VN.sheet(kit ? 'Share kit' : 'Ready to post', body, { action: { label: 'Share photos', run: go } });
     const btn = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (btn) btn.disabled = true;
     (async () => {
       for (let k = 0; k < list.length; k++) {
@@ -410,7 +421,8 @@
       const share = canShareFiles(files);
       st.textContent = files.length
         ? plural(files.length, 'photo') + ' ready, in this order.' + (missed.length ? ' Photo ' + missed.join(', ') + ' couldn’t be fetched.' : '')
-          + (share ? ' Share saves them to Photos or sends them to Instagram, and copies the caption.' : ' They download numbered, and the caption is copied.')
+          + (kit ? (share ? ' Share sends them on, for example to a partner in Messages or Mail.' : ' They download numbered, to attach to your message.')
+            : share ? ' Share saves them to Photos or sends them to Instagram, and copies the caption.' : ' They download numbered, and the caption is copied.')
         : 'None of the photos could be fetched. Try again in a moment.';
       if (btn) { btn.disabled = !files.length; btn.textContent = share ? 'Share photos' : 'Download photos'; }
     })();
@@ -617,7 +629,7 @@
     const kind = n > 1 ? 'Carousel' : n === 1 ? 'Single photo' : '';
     return '<div class="vn-sp-h"><b>Photos</b><span>' + (n ? plural(n, 'photo') + (kind ? ' · ' + kind : '') : 'None yet') + '</span>'
       + (n ? '<button type="button" class="vn-sp-link" data-sp="pv">Preview</button>' : '')
-      + (n && !live ? '<button type="button" class="vn-sp-link vn-sp-ready" data-sp="ready">Ready to post</button>' : '') + '</div>'
+      + (n && !live ? '<button type="button" class="vn-sp-link vn-sp-ready" data-sp="ready">Ready to post</button>' : '')+ '</div>'
       + '<div class="vn-sp-strip" style="--vn-sp-r:' + ratio() + '">'
       + ids.map((a, k) => '<div class="vn-sp-t" role="button" tabindex="0" aria-label="Photo ' + (k + 1) + (live ? '' : ', drag to move') + '" data-aid="' + esc(a) + '" title="' + (live ? 'Tap to preview' : 'Drag to move, tap to preview') + '">'
           + '<img src="' + esc(pic(asset(a))) + '" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false">'
@@ -711,5 +723,5 @@
     new MutationObserver(paintAll).observe(H, { attributes: true, attributeFilter: ['class'] });
     hook();
   })();
-  window.__vnSocPhotosApi = { setPhotos, upload, preview, library, blobOf };
+  window.__vnSocPhotosApi = { setPhotos, upload, preview, library, blobOf, readyToPost };
 })();
