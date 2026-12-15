@@ -4502,11 +4502,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=975';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=983';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=975'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=983'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4640,8 +4640,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=975">
-<script src="/modules/goods/goods.js?b=975" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=983">
+<script src="/modules/goods/goods.js?b=983" defer></script>
 </head>
 <body>
 <script>
@@ -4799,7 +4799,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '975';
+  const BUILD = '983';
   const BUILD_DATE = '2026.12.15';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -9061,6 +9061,10 @@ const MODULES = {
            // Build 794: receipts for expensing. Their own records, each pointing
            // at a bank line by id, so a sync or a trim never drops one.
            'finReceipts',
+           // Build 983: bank payments linked to the run or order they paid for,
+           // each its own record pointing at the bank line by id. Unlinking
+           // marks one removed; nothing is deleted.
+           'finProdLinks',
            // Who confirmed that contractors and shipping carry no manufacturing
            // cost, and when. A statement note that turns a caveat into a
            // confirmation has to be attributable, and it has to reach the other
@@ -23715,7 +23719,7 @@ const RS_STEPS = [
   ['sourced','Fabric and trims sourced','Develop',   { first:'on',  restock:'off', change:'on'  }],
   ['costing','Costing approved','Commit',            { first:'on',  restock:'on',  change:'on'  }],
   ['pattern','Pattern final and graded','Commit',    { first:'on',  restock:'off', change:'opt' }, 'cmt'],
-  ['poPlaced','Quantity and PO placed','Commit',     { first:'on',  restock:'on',  change:'on'  }, 'factory'],
+  ['poPlaced','Run confirmed','Commit',     { first:'on',  restock:'on',  change:'on'  }, 'factory'],
   ['trimsOrd','Trims and labels bought','Commit',    { first:'on',  restock:'on',  change:'on'  }, 'cmt'],
   ['fabricOrd','Fabric ordered','Commit',            { first:'on',  restock:'on',  change:'on'  }],
   ['fabricIn','Fabric in','Commit',                  { first:'on',  restock:'on',  change:'on'  }, 'factory'],
@@ -23739,6 +23743,19 @@ const RS_STEPS = [
 // it: buys fabric and trims, a cutter, sewing contractors, a finisher).
 const RS_MAKERS = { factory: 'One factory', cmt: 'We run it (LA)' };
 function rsMaker(po){ return (po && po.maker === 'cmt') ? 'cmt' : 'factory'; }
+// Build 980: a product says it's dyed by its dye technique, dye house or a
+// dye cost. Anything else starts as not dyed, so a restock isn't held up by
+// a dye question nobody needs to answer.
+function rsStyleDyed(s){ return !!(s && ((s.dyeTech && s.dyeTech !== 'none') || String(s.dyeHouse || '').trim() || Number(s.dyeCost) > 0)); }
+function rsNeedsDye(po){ return !(po && po.dyeHouse) && rsStyleDyed(rsStyle(po)); }
+// Build 980: when the run was confirmed. Older runs were confirmed by ticking
+// the "Quantity and PO placed" step, which kept that step's date only.
+function rsPlacedDate(po){ return (po && (po.placedAt || (po.ms && po.ms.poPlaced && po.ms.poPlaced.done && po.ms.poPlaced.date))) || ''; }
+// Build 980: the words a run's state is said in. A run is getting ready until
+// you confirm it with whoever makes it; then confirmed, in production, and so on.
+const RS_STATE_WORDS = { draft:'Getting ready', placed:'Confirmed' };
+function rsStateWord(po){ const k = rsStatusFor(po); return RS_STATE_WORDS[k] || PO_STATUSES[k] || 'Getting ready'; }
+window.rsStateWord = rsStateWord;
 // Work orders on the LA route: one per vendor per step. Marker is a flat fee;
 // the rest are paid per piece that passes QC.
 const RS_WORK_STEPS = { marker:'Marker', cut:'Cut', sew:'Sew', dye:'Dye / wash', finish:'Finish' };
@@ -23795,7 +23812,7 @@ function rsSuggestPath(s){
 function rsAutoOff(po, k){
   const s = rsStyle(po);
   if (k === 'sizerun' && s && !rsSizesFor(s).length) return 'One size';
-  if (k === 'dye' && po.dyeHouse === 'none') return 'Not dyed';
+  if (k === 'dye' && (po.dyeHouse === 'none' || (!po.dyeHouse && !rsStyleDyed(s)))) return 'Not dyed';
   if (k === 'trimsOrd' && !(po.bom||[]).some(l => !rsIsFabricLine(l))) return 'No trims on the BOM';
   if (k === 'fabricOrd' || k === 'fabricIn'){
     const fab = (po.bom||[]).filter(rsIsFabricLine);
@@ -23867,7 +23884,7 @@ function rsDerivedDone(po, k){
   const got = rsRecv(po), want = rsOrdered(po);
   if (got > 0 && want > 0 && got >= want) return 'All ' + got + ' received';
   if (got > 0 && k !== 'instock') return 'Units received';
-  if (k === 'poPlaced' && po && po.placedAt) return 'Placed ' + veniaDate(po.placedAt);
+  if (k === 'poPlaced' && po && po.placedAt) return 'Confirmed ' + veniaDate(po.placedAt);
   const s = rsStyle(po); if (!s) return '';
   const log = s.sampleLog || [];
   const ok = (e) => ['approved','pass'].includes(String(e.result||'').toLowerCase());
@@ -24506,7 +24523,7 @@ function rsMissing(po){
     const trims = (po.bom||[]).filter(l => !rsIsFabricLine(l)).filter(l => !trimLinked.has(rsLineKey(l))).length;
     if (trims) out.push(trims + ' trim' + (trims>1?'s':'') + ' not ordered');
   }
-  if (!po.dyeHouse) out.push('no dye decision');
+  if (rsNeedsDye(po)) out.push('no dye decision');
   const bom = po.bom || [];
   if (!bom.length) out.push('no BOM');
   const noUse = bom.filter(l => !(parseFloat(l.qty) > 0)).length;
@@ -24541,7 +24558,7 @@ function rsGuide(d){
   }
   if (!((d.qty || d.units) > 0)) add('Enter how many to make', 'rs-qty');
   if (!d.inStockBy) add('Set the date it should be in stock', 'rs-instock');
-  if (!d.dyeHouse) add('Decide the dye: not dyed, the factory, or a dye house', 'rs-dye');
+  if (rsNeedsDye(d)) add('Decide who dyes it: the factory or a dye house', 'rs-dye');
   const bom = d.bom || [];
   if (!bom.length) add('Add the fabric to the BOM', 'rs-bom');
   const ordered = new Set(d.fabricPoIds||[]);
@@ -24562,7 +24579,7 @@ function rsGuide(d){
     if (noRate.length) add('Add the rate for ' + noRate.length + ' work order' + (noRate.length>1?'s':''), 'rs-wrate-' + noRate[0].id);
   }
   if (!out.length && !d.id) add('Save the run', 'rs-save');
-  else if (!out.length && d.id && !rsPlaced(d) && d.status !== 'cancelled') add(cmt ? 'Start the run in LA' : 'Place the run with ' + (d.vendor || 'the factory'), '@place');
+  else if (!out.length && d.id && !rsPlaced(d) && d.status !== 'cancelled') add(cmt ? 'Confirm the run with your LA makers' : 'Confirm the run with ' + (d.vendor || 'the factory'), '@place');
   return out;
 }
 window.rsGo = function(id){
@@ -24760,7 +24777,7 @@ function rsNewDraft(s, path){
     // Build 720: the style's lead (weeks), else its factory's (days, as the
     // Sourcing form takes it), else the default.
     inStockBy: '', leadDays: styleLeadDays(s) || (parseInt((rsVendor({ vendorId: s.vendorId, vendor: s.vendor })||{}).lead,10) || 0) || RS_DEFAULT_LEAD,
-    vendor: s.vendor || '', vendorId: s.vendorId || '', dyeHouse: '',
+    vendor: s.vendor || '', vendorId: s.vendorId || '', dyeHouse: rsStyleDyed(s) ? '' : 'none',
     cost: styleMakerCost(s).v || 0,
     bom: rsBomFromStyle(s), bomShared: true, fabricPoIds: [], ms: {},
     season: String(s.season||'').trim(), currency: 'USD', depositPct: 30, status: 'draft', notes: '',
@@ -25105,27 +25122,38 @@ window.rsPlace = async function(){
   if (!(units > 0)){ showToast('Enter how many to make first'); rsGo('rs-qty'); return; }
   if (!d.inStockBy){ showToast('Set the in-stock date first'); rsGo('rs-instock'); return; }
   const open = rsGuide(d).filter(x => x.go !== '@place' && x.go !== 'rs-save').map(x => x.text);
-  const money = d.cost > 0 ? slMoneyC('USD', units * d.cost) + ' at ' + slMoneyC('USD', d.cost) + ' a unit' : 'no unit cost yet';
-  const head = cmt ? 'Start making ' + units + ' ' + rsTitle(d) + ' in LA?' : 'Place ' + units + ' ' + rsTitle(d) + ' with ' + d.vendor + '?';
-  const body = [money + ', in stock by ' + veniaDate(d.inStockBy) + '.',
-    cmt ? 'The run leaves draft, so its work orders and bills count in Money.' : 'The run leaves draft, so its deposit and balance count as owed in Money.',
-    'Nothing is sent to ' + (cmt ? 'anyone' : 'the factory') + ' from here.',
+  // Build 980: one word for both routes, and no money in it. Confirming says
+  // you've agreed the run with whoever makes it; what it costs is an
+  // estimate here, and Money counts only what you actually pay.
+  const est = d.cost > 0 ? 'About ' + slMoneyC('USD', units * d.cost) + ' estimated' : 'No cost estimate yet';
+  const head = 'Confirm ' + units + ' ' + rsTitle(d) + (cmt ? ' with your LA makers?' : ' with ' + d.vendor + '?');
+  const body = ['In stock by ' + veniaDate(d.inStockBy) + '. ' + est + '.',
+    'It moves from Getting ready to Confirmed, and today\'s calendar becomes the plan it\'s tracked against.',
+    'Nothing is sent to ' + (cmt ? 'anyone' : 'the factory') + ', and Money doesn\'t change: it counts what you pay.',
     open.length ? 'Still open: ' + open.join('; ') + '.' : ''].filter(Boolean).join('\n');
-  if (!(await veniaConfirm(head + '\n' + body, { ok: cmt ? 'Start the run' : 'Place the run' }))) return;
+  if (!(await veniaConfirm(head + '\n' + body, { ok: 'Confirm the run' }))) return;
   d.placedAt = rsIso(new Date());
   d.ms = d.ms || {};
   if (rsStepOn(d, 'poPlaced')) d.ms.poPlaced = Object.assign({}, d.ms.poPlaced || {}, { date: (d.ms.poPlaced && d.ms.poPlaced.date) || d.placedAt, done: true });
   const id = rsCommit();
-  try { logActivity((cmt ? 'Run started in LA ' : 'Run placed with ' + d.vendor + ' ') + id + ' — ' + rsTitle(d) + ' · ' + units + ' units'); } catch(e){}
+  try { logActivity('Run confirmed ' + (cmt ? 'with LA makers ' : 'with ' + d.vendor + ' ') + id + ' — ' + rsTitle(d) + ' · ' + units + ' units'); } catch(e){}
   try { renderProduction(); } catch(e){}
   try { buildTodayFocus(); } catch(e){}
   rsRender(id);
-  showToast(cmt ? 'Run started' : 'Run placed with ' + d.vendor, 'success');
+  showToast('Run confirmed' + (cmt ? '' : ' with ' + d.vendor), 'success');
+};
+// Build 980: ticking "Quantity and PO placed" on a run that isn't confirmed
+// opens the same Confirm the run check, so there is one way to confirm.
+window.rsMsTick = function(k, el){
+  const d = RS_DRAFT;
+  if (k === 'poPlaced' && el && el.checked && d && d.id && !rsPlaced(d) && d.status !== 'cancelled'){ el.checked = false; rsPlace(); return; }
+  rsRefresh();
+  const again = el && document.getElementById(el.id); if (again) again.focus({ preventScroll: true });
 };
 window.rsUnplace = async function(){
   rsReadForm();
   const d = RS_DRAFT; if (!d || !rsCanUnplace(d)) return;
-  if (!(await veniaConfirm('Move this run back to draft?\nIts deposit and balance stop counting as owed until you place it again.', { ok: 'Back to draft' }))) return;
+  if (!(await veniaConfirm('Move this run back to Getting ready?\nIt stays as it is; you can confirm it again.', { ok: 'Back to getting ready' }))) return;
   delete d.placedAt;
   if (d.ms && d.ms.poPlaced) d.ms.poPlaced = Object.assign({}, d.ms.poPlaced, { done: false });
   d.status = 'draft';
@@ -25643,7 +25671,7 @@ function rsStageInfo(d, s){
     !(units > 0) || !d.inStockBy ? { text: !(units > 0) ? 'No quantity' : 'No in-stock date', tone: 'warn' } : { text: units + ' · ' + veniaDate(d.inStockBy), tone: 'ok' },
     late.length ? { text: late.length + ' late', tone: 'bad' } : run.next ? { text: 'Next: ' + run.next.label, tone: run.status === 'risk' ? 'warn' : 'ok' } : { text: run.status ? 'All done' : 'Not dated yet', tone: run.status ? 'ok' : 'mute' },
     smp.length ? { text: smpDone + ' of ' + smp.length + ' approved', tone: smpDone === smp.length ? 'ok' : 'mute' } : { text: 'None needed', tone: 'mute' },
-    linked.length || (d.bills||[]).length ? { text: linked.length + ' order' + (linked.length===1?'':'s') + ((d.bills||[]).length ? ' · ' + d.bills.length + ' bill' + (d.bills.length>1?'s':'') : ''), tone: 'ok' } : { text: 'Nothing ordered yet', tone: 'mute' },
+    linked.length ? { text: linked.length + ' order' + (linked.length===1?'':'s'), tone: 'ok' } : { text: 'Nothing ordered yet', tone: 'mute' },
     recv ? { text: recv + ' of ' + units + ' received', tone: recv >= units ? 'ok' : 'warn' } : { text: 'Not started', tone: 'mute' },
   ];
 }
@@ -25803,7 +25831,7 @@ function rsGanttHTML(d,steps,editor,openEditors=new Set()){
       </button>
       <span class="rs-g-owner" id="rs-g-owner-${k}">${slEsc(m.owner || '—')}</span>
       <label class="rs-g-done"${automatic ? ' title="'+slEsc(automatic)+'"' : ''}>
-        <input id="rs-msd-${k}" type="checkbox" aria-label="Done: ${label}" ${done ? 'checked' : ''} ${automatic ? 'disabled' : ''} onchange="rsRefresh(); document.getElementById(this.id)?.focus({preventScroll:true})">
+        <input id="rs-msd-${k}" type="checkbox" aria-label="Done: ${label}" ${done ? 'checked' : ''} ${automatic ? 'disabled' : ''} onchange="rsMsTick('${k}', this)">
       </label>
       <span class="rs-g-date">${from ? `<time datetime="${from}" title="${from}">${shortDate(from)}</time>` : '—'}</span>
       <span class="rs-g-date">
@@ -25922,8 +25950,9 @@ function rsRender(id){
   const others = vendorsLive(d.dyeHouse);
   const factoryOpts = `<option value="">— pick a factory —</option>` + factories.map(v =>
     `<option value="${slEsc(v.id)}" ${d.vendorId===v.id || (!d.vendorId && d.vendor && d.vendor===v.name)?'selected':''}>${slEsc(v.name)}${v.country?' · '+slEsc(v.country):''}</option>`).join('');
-  const dyeOpts = `<option value="" ${!d.dyeHouse?'selected':''}>— decide —</option>`
-    + `<option value="none" ${d.dyeHouse==='none'?'selected':''}>Not dyed</option>`
+  const dyeNo = d.dyeHouse === 'none' || (!d.dyeHouse && !rsStyleDyed(s));
+  const dyeOpts = (dyeNo ? '' : `<option value="" ${!d.dyeHouse?'selected':''}>— decide —</option>`)
+    + `<option value="none" ${dyeNo?'selected':''}>Not dyed</option>`
     + `<option value="factory" ${d.dyeHouse==='factory'?'selected':''}>Factory dyes it</option>`
     + others.map(v => `<option value="${slEsc(v.id)}" ${d.dyeHouse===v.id?'selected':''}>${slEsc(v.name)}</option>`).join('');
   const matOpts = (sel) => `<option value="">— type a name or pick —</option>` + (STATE.materials||[]).map(m =>
@@ -26051,11 +26080,8 @@ function rsRender(id){
     };
     const num = (id, val, w, ph) => `<input id="${id}" type="number" min="0" step="any" inputmode="decimal" style="${fld};width:${w}px;padding:4px;min-height:32px" value="${slEsc(val==null?'':val)}" placeholder="${ph||''}" onchange="rsRefresh()">`;
     const rows = (d.work||[]).map(w => {
-      const bill = (d.bills||[]).find(b => b.workId === w.id && !b.paidAt) || (d.bills||[]).filter(b => b.workId === w.id).slice(-1)[0];
       const owed = rsWorkOwed(w);
-      const billCell = bill && bill.paidAt ? `<span style="font-size:10px;color:var(--green)">Paid ${slEsc(String(bill.paidAt).slice(0,10))}</span>`
-        : bill ? `<div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start"><span style="font-size:10px;color:var(--amber);white-space:nowrap">Draft ${slMoneyC('USD', bill.amount)}</span><span style="display:flex;gap:8px"><button type="button" style="background:none;border:0;padding:0;min-height:0;font-size:11px;letter-spacing:0;text-transform:none;text-decoration:underline;color:var(--ink);cursor:pointer;white-space:nowrap" onclick="rsDraftBill('${w.id}')" title="Update the draft to what's owed now">Update</button><button type="button" style="background:none;border:0;padding:0;min-height:0;font-size:11px;letter-spacing:0;text-transform:none;text-decoration:underline;color:var(--ink);cursor:pointer;white-space:nowrap" onclick="rsBillPaid('${bill.id}')">Mark paid</button></span></div>`
-        : owed ? `<button type="button" style="background:none;border:0;padding:0;min-height:0;font-size:11px;letter-spacing:0;text-transform:none;text-decoration:underline;color:var(--ink);cursor:pointer;white-space:nowrap" onclick="rsDraftBill('${w.id}')">Draft bill</button>` : '';
+      const billCell = '';   // Build 981: no bills in Production; Money matches the payment
       return `<tr>
         <td data-label="Step" style="font-size:12px;white-space:nowrap">${RS_WORK_STEPS[w.step]}</td>
         <td data-label="Supplier"><select id="rs-wv-${w.id}" style="${fld};min-width:120px;max-width:170px;padding:4px;min-height:32px" onchange="rsRefresh()">${vendOpts(w.step, w.vendorId)}</select>${w.vendorId ? '' : `<input id="rs-wvn-${w.id}" type="text" style="${fld};min-width:120px;max-width:170px;padding:4px;min-height:30px;margin-top:4px" placeholder="or add a new one" aria-label="New ${slEsc(RS_WORK_STEPS[w.step])} supplier" onchange="rsRefresh()">`}</td>
@@ -26069,15 +26095,14 @@ function rsRender(id){
         <td data-label="Owed"><div style="display:flex;gap:6px;align-items:flex-start;justify-content:space-between"><div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start"><span style="font-family:'DM Mono',monospace;font-size:12px;white-space:nowrap">${owed ? slMoneyC('USD', owed) : '—'}</span>${billCell}</div><button type="button" style="background:none;border:0;padding:0 2px;min-height:0;font-size:13px;color:var(--muted);cursor:pointer" aria-label="Remove work order" title="Remove work order" onclick="rsDelWork('${w.id}')">✕</button></div></td>
       </tr>`;
     }).join('');
-    const openBills = (d.bills||[]).filter(b => !b.paidAt);
     workBlock = `<div id="rs-work" tabindex="-1">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
         <div style="${lbl};margin:0">Work orders · pieces out, back, rejects at QC, paid per piece that passes</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="rsAddWork('sew')">+ Sewing contractor</button><button class="btn btn-ghost btn-sm" onclick="rsAddWork('dye')">+ Dye house</button><button class="btn btn-ghost btn-sm" onclick="rsAddWork('finish')">+ Finisher</button>${(d.work||[]).some(w => w.step === 'marker') ? '' : `<button class="btn btn-ghost btn-sm" onclick="rsAddWork('marker')">+ Marker maker</button>`}</div>
       </div>
-      <style>@media (min-width:700px){.rs-work th,.rs-work td{padding:8px 6px!important}.rs-work th:first-child,.rs-work td:first-child{padding-left:12px!important}}</style><div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl rs-work"><thead><tr><th>Step</th><th>Supplier</th><th>Out</th><th>Back</th><th>Rejects</th><th>Rate</th><th>Owed · bill</th></tr></thead>
+      <style>@media (min-width:700px){.rs-work th,.rs-work td{padding:8px 6px!important}.rs-work th:first-child,.rs-work td:first-child{padding-left:12px!important}}</style><div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl rs-work"><thead><tr><th>Step</th><th>Supplier</th><th>Out</th><th>Back</th><th>Rejects</th><th>Rate</th><th>Owed</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="7" style="color:var(--muted);font-size:11px">No work orders yet.</td></tr>'}</tbody></table></div>
-      <div style="font-size:10px;color:var(--muted);margin-top:6px">${openBills.length ? openBills.length + ' draft bill' + (openBills.length>1?'s':'') + ' (' + slMoneyC('USD', openBills.reduce((a,b) => a + (b.amount||0), 0)) + ') ' + (openBills.length>1?'show':'shows') + ' in Money as money going out. ' : ''}Bills are drafts until you mark them paid; nothing is paid from here. Not in the list? Type a new cutter or contractor under the picker and it joins Sourcing.</div>
+      <div style="font-size:10px;color:var(--muted);margin-top:6px">Owed is worked out from the pieces that pass and the rate. Pay as you usually do; Money links the payment to this run when it comes through the bank. Not in the list? Type a new cutter or contractor under the picker and it joins Sourcing.</div>
     </div>`;
   }
   // ── Build 702: the run is a page ─────────────────────────────────────
@@ -26095,6 +26120,9 @@ function rsRender(id){
   ) : []);
   if (prev) prev.remove();
   const st = rsStageInfo(d, s);
+  const pick = (...xs) => xs.find(x => x && x.tone === 'bad') || xs.find(x => x && x.tone === 'warn') || xs[0];
+  // Build 981: five rail lines from the nine stage lines.
+  const st5 = [pick(st[0], st[6]), st[1], pick(st[2], st[4], st[3]), st[5], st[8]];
   const tone = (t) => t === 'ok' ? 'var(--green)' : t === 'warn' ? 'var(--amber)' : t === 'bad' ? 'var(--red)' : 'var(--muted)';
   const run = rsRunState(d);
   const pill = run.status === 'late' ? ['Late', 'var(--red)'] : run.status === 'risk' ? ['At risk', 'var(--amber)'] : run.status === 'ontrack' ? ['On track', 'var(--green)'] : ['Not dated yet', 'var(--muted)'];
@@ -26145,10 +26173,16 @@ function rsRender(id){
   const gap = target && d.cost ? Math.round(((d.cost||0) - target.v) * 100) / 100 : null;
   // A run started before Build 727 took the landed cost, freight and duty in.
   const landedIn = mk.freightDuty > 0 && d.cost > 0 && Math.abs((d.cost||0) - mk.landed) < 0.01 && rsMaker(d) !== 'cmt';
-  const stage4 = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">
-        <div><div style="${lbl}">This run · unit cost</div><input id="rs-cost" type="number" min="0" step="0.01" style="${fld}" value="${d.cost||''}" onchange="rsRefresh()"><div style="font-size:10px;color:var(--muted);margin-top:3px">Total ${slMoneyC('USD', (units||0)*(d.cost||0))}</div>${landedIn ? `<div style="font-size:10px;color:var(--amber);margin-top:3px;line-height:1.5">Includes $${mk.freightDuty.toFixed(2)} freight and duty, which aren't paid to the factory. <button class="btn btn-ghost btn-sm" style="padding:2px 6px;margin-left:4px" onclick="rsUseMakerCost()">Use $${mk.v.toFixed(2)}</button></div>` : ''}${rsMaker(d) === 'cmt' ? (() => { const c = rsCmtUnitCost(d); return `<div style="font-size:10px;color:var(--muted);margin-top:3px">BOM $${c.mat.toFixed(2)} + work $${c.labour.toFixed(2)} = <b style="color:var(--ink)">$${c.total.toFixed(2)}</b> <button class="btn btn-ghost btn-sm" style="padding:2px 6px;margin-left:4px" onclick="rsUseCmtCost()">Use</button></div>`; })() : ''}</div>
-        <div><div style="${lbl}">Style target</div><div style="${fld};display:flex;align-items:center;font-family:'DM Mono',monospace">${target ? '$' + target.v.toFixed(2) : '—'}</div><div style="font-size:10px;color:var(--muted);margin-top:3px">${target ? 'From the ' + target.from + (target.fd > 0 ? ', before $' + target.fd.toFixed(2) + ' freight and duty' : '') : 'No cost sheet yet'} · <button type="button" onclick="rsOpenCostSheet()" style="background:none;border:0;padding:0;min-height:0;font:inherit;color:var(--ink);text-decoration:underline;cursor:pointer;letter-spacing:0;text-transform:none">Open cost sheet</button></div></div>
-        <div><div style="${lbl}">Difference</div><div style="${fld};display:flex;align-items:center;font-family:'DM Mono',monospace;color:${gap == null ? 'var(--muted)' : gap > 0 ? 'var(--amber)' : 'var(--green)'}">${gap == null ? '—' : (gap > 0 ? '+$' : gap < 0 ? '−$' : '$') + Math.abs(gap).toFixed(2) + ' a unit'}</div><div style="font-size:10px;color:var(--muted);margin-top:3px">${gap == null ? 'Shows once both are set' : gap > 0 ? 'Over the target, so the margin is thinner' : 'At or under the target'}</div></div>
+  // Build 981: cost is one estimate. What was actually paid comes from
+  // Money, from bank payments you link to this run (Build 983).
+  const linkBtn = 'background:none;border:0;padding:0;min-height:0;font:inherit;color:var(--ink);text-decoration:underline;cursor:pointer;letter-spacing:0;text-transform:none';
+  const spent = (typeof window.finRunSpent === 'function' && d.id) ? window.finRunSpent(d.id) : null;
+  const stage4 = `<div style="max-width:460px">
+        <div style="${lbl}">Estimated cost a unit</div><input id="rs-cost" type="number" min="0" step="0.01" style="${fld}" value="${d.cost||''}" onchange="rsRefresh()">
+        <div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.6">About ${slMoneyC('USD', (units||0)*(d.cost||0))} for ${units||0} unit${units===1?'':'s'}. ${target ? 'Target $' + target.v.toFixed(2) + ' from the ' + target.from + (gap > 0 ? ', <span style="color:var(--amber)">$' + gap.toFixed(2) + ' over</span>' : gap != null && gap < 0 ? ', under it' : '') : 'No cost sheet yet'} · <button type="button" onclick="rsOpenCostSheet()" style="${linkBtn}">Cost sheet</button></div>
+        ${rsMaker(d) === 'cmt' ? (() => { const c = rsCmtUnitCost(d); return `<div style="font-size:10px;color:var(--muted);margin-top:3px">Materials $${c.mat.toFixed(2)} + making $${c.labour.toFixed(2)} = <b style="color:var(--ink)">$${c.total.toFixed(2)}</b> <button type="button" onclick="rsUseCmtCost()" style="${linkBtn}">Use it</button></div>`; })() : ''}
+        ${landedIn ? `<div style="font-size:10px;color:var(--amber);margin-top:3px;line-height:1.5">Includes $${mk.freightDuty.toFixed(2)} freight and duty, which aren't paid to the factory. <button type="button" onclick="rsUseMakerCost()" style="${linkBtn}">Use $${mk.v.toFixed(2)}</button></div>` : ''}
+        <div style="font-size:10px;color:var(--muted);margin-top:6px;line-height:1.5">${spent && spent.n ? 'Paid so far: <b style="color:var(--ink)">' + slMoneyC('USD', spent.total) + '</b>, from ' + spent.n + ' bank payment' + (spent.n === 1 ? '' : 's') + ' linked in Money.' : 'Money counts what you actually pay, from the bank.'}${d.id && window.vnProdLinks ? ` <button type="button" onclick="vnProdLinks.open('${slEsc(d.id)}')" style="${linkBtn}">${spent && spent.n ? 'See payments' : 'Link a payment'}</button>` : ''}</div>
       </div>`;
   const stage5 = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px">
         ${qtyBlock}
@@ -26156,9 +26190,9 @@ function rsRender(id){
         <div><div style="${lbl}">Delivery date</div><input id="rs-deliver" type="date" style="${fld}" value="${slEsc(d.deliverBy||'')}" onchange="rsRefresh()" title="When the buyer expects it. Leave blank for stock">${d.plan ? '<div style="font-size:10px;color:var(--muted);margin-top:3px">From the first order it serves</div>' : ''}</div>
         <div><label for="rs-instock" style="display:block;${lbl}">In stock by</label><input id="rs-instock" type="date" style="${fld}" value="${slEsc(d.inStockBy||'')}" onchange="rsRefresh()">${d.deliverBy && d.inStockBy ? `<div style="font-size:10px;color:${d.inStockBy > d.deliverBy ? 'var(--red)' : 'var(--muted)'};margin-top:3px">${d.inStockBy > d.deliverBy ? 'After the delivery date' : rsDaysBetween(d.inStockBy, d.deliverBy) + ' days before delivery'}</div>` : ''}</div>
         <div><div style="${lbl}">Production lead · days</div><input id="rs-lead" type="number" min="1" style="${fld}" value="${slEsc(d.leadDays||RS_DEFAULT_LEAD)}">${leadNote}</div>
-        <div id="rs-status-box"><div style="${lbl}">Status</div><div style="${fld};display:flex;align-items:center;gap:8px;color:${PO_STATUS_COLORS[rsStatusFor(d)]||'var(--ink)'};font-weight:600">${slEsc(PO_STATUSES[rsStatusFor(d)]||'Draft')}${d.placedAt && rsStatusFor(d) !== 'cancelled' ? `<span style="font-weight:400;color:var(--muted);font-size:11px">since ${slEsc(veniaDate(d.placedAt))}</span>` : ''}</div>
+        <div id="rs-status-box"><div style="${lbl}">Status</div><div style="${fld};display:flex;align-items:center;gap:8px;color:${PO_STATUS_COLORS[rsStatusFor(d)]||'var(--ink)'};font-weight:600">${slEsc(rsStateWord(d))}${rsPlacedDate(d) && rsStatusFor(d) !== 'cancelled' ? `<span style="font-weight:400;color:var(--muted);font-size:11px">confirmed ${slEsc(veniaDate(rsPlacedDate(d)))}</span>` : ''}</div>
           <div style="font-size:10px;color:var(--muted);margin-top:3px;line-height:1.5">${rsStatusFor(d) === 'cancelled' ? 'Cancelled. <button type="button" onclick="rsCancel(false)" style="' + rsLinkCss + '">Reopen</button>'
-            : 'Follows the run: placing it, the cut, ex-factory and receiving move it on.' + (d.id && rsCanUnplace(d) ? ' <button type="button" onclick="rsUnplace()" style="' + rsLinkCss + '">Back to draft</button>' : '') + (d.id && !rsRecv(d) ? ' <button type="button" onclick="rsCancel(true)" style="' + rsLinkCss + '">Cancel the run</button>' : '')}</div></div>
+            : 'Follows the run: confirming it, the cut, ex-factory and receiving move it on.' + (d.id && rsCanUnplace(d) ? ' <button type="button" onclick="rsUnplace()" style="' + rsLinkCss + '">Back to getting ready</button>' : '') + (d.id && !rsRecv(d) ? ' <button type="button" onclick="rsCancel(true)" style="' + rsLinkCss + '">Cancel the run</button>' : '')}</div></div>
       </div>`;
   const stage6 = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <div style="font-size:13px;color:var(--muted)">${d.inStockBy ? 'Milestones work back from ' + slEsc(veniaDate(d.inStockBy)) + '. ' : 'Set In stock by to fill the calendar, or enter dates individually. '}Drag bars to move or resize them. Select a milestone to edit its dates and details.</div>
@@ -26173,21 +26207,18 @@ function rsRender(id){
       ${log.length ? `<div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl"><thead><tr><th>Round</th><th>Date</th><th>Result</th><th>Note</th></tr></thead><tbody>${log.map(e => `<tr><td data-label="Round">${slEsc(e.round||'')}</td><td data-label="Date" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(e.date||'')}</td><td data-label="Result">${slEsc(e.result||'—')}</td><td data-label="Note" style="color:var(--muted)">${slEsc(e.note||'')}</td></tr>`).join('')}</tbody></table></div>` : `<div style="font-size:11px;color:var(--muted)">No samples logged for this style yet.</div>`}
       <div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" onclick="rsOpenSamples()">Log a sample</button> <span style="font-size:10px;color:var(--muted);margin-left:6px">An approved round in the sample log ticks its milestone here.</span></div>`;
   const allLinked = poList().filter(p => (d.fabricPoIds||[]).includes(p.id));
-  const bills = d.bills || [];
-  const stage8 = `<div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl"><thead><tr><th>Order</th><th>For</th><th>Supplier</th><th>Amount</th><th>Status</th></tr></thead><tbody>
-        <tr><td data-label="Order" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(d.id || 'not saved yet')}</td><td data-label="For">${slEsc(rsTitle(d))} · ${units} units</td><td data-label="Supplier">${slEsc(rsMaker(d) === 'cmt' ? 'VENIA (LA)' : (d.vendor || '—'))}</td><td data-label="Amount" style="font-family:'DM Mono',monospace">${slMoneyC('USD', (units||0)*(d.cost||0))}</td><td data-label="Status">${slEsc(PO_STATUSES[d.status||'draft'] || d.status || 'Draft')}</td></tr>
-        ${allLinked.map(p => `<tr><td data-label="Order" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(p.id)}</td><td data-label="For">${p.type === 'trim' ? 'Trim · ' + slEsc(p.itemName||'') : 'Fabric'} · ${p.qty||0} ${slEsc(p.unit||'')}</td><td data-label="Supplier">${slEsc(p.vendor||'—')}</td><td data-label="Amount" style="font-family:'DM Mono',monospace">${slMoneyC('USD', p.total||0)}</td><td data-label="Status">${slEsc(PO_STATUSES[p.status] || p.status || '')}</td></tr>`).join('')}
-        ${bills.map(b => `<tr><td data-label="Order" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(b.id)}</td><td data-label="For">Bill · ${slEsc(b.desc||'')}</td><td data-label="Supplier">${slEsc(b.vendor||'')}</td><td data-label="Amount" style="font-family:'DM Mono',monospace">${slMoneyC('USD', b.amount||0)}</td><td data-label="Status" style="color:${b.paidAt ? 'var(--green)' : 'var(--amber)'}">${b.paidAt ? 'Paid' : 'Draft bill'}</td></tr>`).join('')}
-      </tbody></table></div>
-      <div style="font-size:10px;color:var(--muted);margin-top:6px">Fabric and trim orders are placed from Production. ${rsMaker(d) === 'cmt' ? 'Bills come from Work orders in stage 3.' : 'Deposit and balance are under Payments and receiving.'} Nothing is paid from here.</div>`;
+  // Build 981: the fabric and trim orders sit with the materials they're for.
+  const stage8 = allLinked.length ? `<div style="${lbl};margin-top:16px">Fabric and trim orders</div><div class="tbl-wrap" style="overflow-x:auto"><table class="stack-tbl"><thead><tr><th>Order</th><th>For</th><th>Supplier</th><th>Estimate</th><th>Status</th></tr></thead><tbody>
+        ${allLinked.map(p => `<tr><td data-label="Order" style="font-family:'DM Mono',monospace;font-size:11px">${slEsc(p.id)}</td><td data-label="For">${p.type === 'trim' ? 'Trim · ' + slEsc(p.itemName||'') : 'Fabric'} · ${p.qty||0} ${slEsc(p.unit||'')}</td><td data-label="Supplier">${slEsc(p.vendor||'—')}</td><td data-label="Estimate" style="font-family:'DM Mono',monospace">${slMoneyC('USD', p.total||0)}</td><td data-label="Status">${slEsc(PO_STATUSES[p.status] || p.status || '')}</td></tr>`).join('')}
+      </tbody></table></div>` : '';
   const recv = ((d.items||[])[0] || {}).receivedQty || 0;
   const landKeys = rsSteps(d).filter(k => ['exf','arrived','pickup','instock'].includes(k));
   const stage9 = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${landKeys.map(k => { const dn = rsMsDone(d, k); const m = (d.ms||{})[k] || {}; return `<span style="font-size:11px;padding:4px 8px;border:1px solid ${dn ? 'var(--green)' : 'var(--border)'};color:${dn ? 'var(--green)' : 'var(--ink)'}">${slEsc(rsStepLabel(d, k))}${dn ? ' ✓' : m.date ? ' · ' + slEsc(veniaDate(m.date)) : ''}</span>`; }).join('')}</div>
-      <div style="font-size:12px;margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${recv ? `<b>${recv}</b> of ${units} received` : 'Nothing received yet.'}</span>${d.id && rsPlaced(d) && recv < units ? `<button type="button" id="rs-receive" class="btn btn-ghost btn-sm" onclick="rsReceive()">${recv ? 'Receive more' : 'Receive units'}</button>` : (d.id && !rsPlaced(d) && d.status !== 'cancelled' ? '<span style="font-size:10px;color:var(--muted)">Place the run to receive into it.</span>' : '')}</div>
+      <div style="font-size:12px;margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${recv ? `<b>${recv}</b> of ${units} received` : 'Nothing received yet.'}</span>${d.id && rsPlaced(d) && recv < units ? `<button type="button" id="rs-receive" class="btn btn-ghost btn-sm" onclick="rsReceive()">${recv ? 'Receive more' : 'Receive units'}</button>` : (d.id && !rsPlaced(d) && d.status !== 'cancelled' ? '<span style="font-size:10px;color:var(--muted)">Confirm the run to receive into it.</span>' : '')}</div>
       ${(() => { const sp = poList().find(p => p.id === d.id); if (!sp || !recv) return ''; const pushed = poShopPushed(sp), pend = poShopPending(sp);
         return `<div style="font-size:12px;margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${pushed ? `<b>${pushed}</b> added to Shopify stock` : 'Not in Shopify stock yet.'}${pend && pushed ? ` · ${pend} still to add` : ''}</span>${pend ? `<button type="button" class="btn btn-ghost btn-sm" onclick="poShopStock('${slEsc(d.id)}')">Add ${pend} to Shopify stock</button>` : ''}</div>`; })()}
       <div><div style="${lbl}">Notes</div><textarea id="rs-notes" rows="2" style="${fld};font-family:inherit;resize:vertical" placeholder="Packing, labels, shipping terms…">${slEsc(d.notes||'')}</textarea></div>
-      ${d.id ? `<div style="margin-top:8px"><button class="btn btn-ghost btn-sm" onclick="rsPayments()" title="Deposit, balance and receiving">Payments and receiving</button></div>` : ''}`;
+      `;
   const nextBlock = (() => {
     const g = rsGuide(d), first = g[0], rest = g.slice(1);
     const fresh = rsPath(d) !== 'first' && !rsHasEarlierRun(d)
@@ -26227,8 +26258,9 @@ function rsRender(id){
       })() : ''}
     </div>`;
   })();
-  const titles = ['Style and tech pack','BOM and materials','Sourcing and suppliers','Cost','Quantity and dates','Time and action calendar','Samples and approvals','Orders and money','Ship and receive'];
-  const rail = titles.map((t, i) => { const x = st[i] || {}; return `<button type="button" class="rs-stage" data-go="${i+1}" onclick="rsStage(${i+1})"><span class="rs-sn">${i+1}</span><span style="min-width:0"><span class="rs-stt">${t}</span><span class="rs-sts" style="color:${tone(x.tone)}">${slEsc(x.text||'')}</span></span></button>`; }).join('');
+  // Build 981: five sections, in the order a run is made.
+  const titles = ['Product','Materials','Making','Calendar','Receive'];
+  const rail = titles.map((t, i) => { const x = st5[i] || {}; return `<button type="button" class="rs-stage" data-go="${i+1}" onclick="rsStage(${i+1})"><span class="rs-sn">${i+1}</span><span style="min-width:0"><span class="rs-stt">${t}</span><span class="rs-sts" style="color:${tone(x.tone)}">${slEsc(x.text||'')}</span></span></button>`; }).join('');
   const ov = document.createElement('div');
   ov.className = 'overlay rs-page-ov'; ov.id = 'rs-modal'; ov.dataset.run = d.id || 'new';
   ov.innerHTML = `<style>
@@ -26255,7 +26287,7 @@ function rsRender(id){
   <div class="modal rs-page" role="dialog" aria-label="Production run · ${slEsc(s.name||'')}">
     <div class="rs-page-head">
       <div style="min-width:0">
-        <div style="font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);font-weight:600">Production · ${slEsc(RS_PATHS[rsPath(d)])}${d.id ? ' · ' + slEsc(d.id) : ' · not saved yet'}</div>
+        <div style="font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);font-weight:600">Production · ${slEsc(d.id ? rsStateWord(d) : 'Not saved yet')} · ${slEsc(RS_PATHS[rsPath(d)])}</div>
         <div class="modal-title" style="margin-top:2px">${slEsc(s.name||'')}</div>
         <div style="font-size:12px;margin-top:5px">${styleVersionHTML(s, d.colour, { empty: true, px: 14 })}</div>
         <div style="display:flex;flex-wrap:wrap;gap:4px 16px;font-size:11px;color:var(--muted);margin-top:4px">
@@ -26269,7 +26301,7 @@ function rsRender(id){
         <span style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;font-weight:700;padding:4px 8px;border:1px solid ${pill[1]};color:${pill[1]}">${pill[0]}</span>
         ${d.id ? `<button class="btn btn-ghost btn-sm" onclick="rsDelete()">Delete</button>` : ''}
         <button class="btn btn-ghost btn-sm" onclick="closeModal('rs-modal')">Close</button>
-        ${d.id && !rsPlaced(d) && d.status !== 'cancelled' ? `<button id="rs-place" class="btn btn-primary btn-sm" onclick="rsPlace()">${rsMaker(d) === 'cmt' ? 'Start the run' : 'Place the run'}</button>` : ''}
+        ${d.id && !rsPlaced(d) && d.status !== 'cancelled' ? `<button id="rs-place" class="btn btn-primary btn-sm" onclick="rsPlace()">Confirm the run</button>` : ''}
         <button id="rs-save" class="btn btn-gold btn-sm" onclick="rsSave(false)">Save</button>
       </div>
     </div>
@@ -26280,15 +26312,11 @@ function rsRender(id){
         ${rsFactoryMovedHtml(d)}
         ${rsFutureDoneHtml(d)}
         ${nextBlock}
-        ${sec(1, 'Style and tech pack', stage1, 'From the style')}
-        ${sec(2, 'BOM and materials', stage2, d.bomShared ? 'The style\'s BOM. A change here changes the style when you save' : 'This run\'s own BOM. The style\'s BOM is separate')}
-        ${sec(3, 'Sourcing and suppliers', stage3, 'Suppliers live in Sourcing')}
-        ${sec(4, 'Cost', stage4, 'Target from the cost sheet')}
-        ${sec(5, 'Quantity and dates', stage5, '')}
-        ${sec(6, 'Time and action calendar', stage6, 'Feeds Timeline and Today')}
-        ${sec(7, 'Samples and approvals', stage7, 'From the sample log')}
-        ${sec(8, 'Orders and money', stage8, 'From Production and Money')}
-        ${sec(9, 'Ship and receive', stage9, '')}
+        ${sec(1, 'Product', stage1 + '<div style="margin-top:16px">' + stage7 + '</div>', 'Tech pack and samples')}
+        ${sec(2, 'Materials', stage2 + stage8, d.bomShared ? 'The style\'s BOM. A change here changes the style when you save' : 'This run\'s own BOM. The style\'s BOM is separate')}
+        ${sec(3, 'Making', stage3 + '<div style="margin-top:14px">' + stage5 + '</div><div style="margin-top:14px">' + stage4 + '</div>', 'Who makes it, how many, by when')}
+        ${sec(4, 'Calendar', stage6, 'Feeds Timeline and Today')}
+        ${sec(5, 'Receive', stage9, '')}
       </div>
     </div>
   </div>`;
@@ -39616,16 +39644,7 @@ function buildTodayFocus() {
     const bal = Math.round((po.total||0)-dep);
     const payDays = (d) => Math.round((new Date(d + 'T00:00:00') - midnight) / 86400000);
     const act = "cpGoto('plm');setTimeout(function(){goTo('production',document.querySelector('[data-page=production]'))},150)";
-    if (po.depositDue && !po.depositPaidAt) {
-      const dd = payDays(po.depositDue);
-      if (dd < 0) items.push({key:'po|'+po.id+'|dep', pri:'high', text:`Factory deposit ${-dd}d overdue — ${po.id} (${po.vendor}) ${veniaMoney(dep, { cents: 'auto' })}`, act});
-      else if (dd <= 7) items.push({key:'po|'+po.id+'|dep', pri:'med', text:`Factory deposit due in ${dd}d — ${po.id} (${po.vendor}) ${veniaMoney(dep, { cents: 'auto' })}`, act});
-    }
-    if (po.balanceDue && !po.balancePaidAt) {
-      const bd = payDays(po.balanceDue);
-      if (bd < 0) items.push({key:'po|'+po.id+'|bal', pri:'high', text:`Factory balance ${-bd}d overdue — ${po.id} (${po.vendor}) ${veniaMoney(bal, { cents: 'auto' })}`, act});
-      else if (bd <= 7) items.push({key:'po|'+po.id+'|bal', pri:'med', text:`Factory balance due in ${bd}d — ${po.id} (${po.vendor}) ${veniaMoney(bal, { cents: 'auto' })}`, act});
-    }
+    // Build 982: no deposit or balance reminders from runs; Money has the payments.
     if (po.exFactory && ['placed','production'].includes(po.status)) {
       const xd = payDays(po.exFactory);
       if (xd >= 0 && xd <= 7) items.push({key:'po|'+po.id+'|exf', pri:'med', text:`PO ${po.id} ships ex-factory in ${xd}d — ${po.units||0} units (${po.vendor})`, act});
@@ -45577,7 +45596,7 @@ function agentFinActionSpec() { return agentSpecChunks([
   },
   // Same again: the payment schedule lives on the PO, and POs are Product's.
   { m:'product', t: ''
-    + '\nACTION — set_po_terms: set the PAYMENT SCHEDULE on a factory or fabric purchase order (Money → Plan drives the 90-day cash calendar from exactly these fields). Starting the run (the PO) is create_run below; placing it with the factory is the founder\'s tap on the run page. The deposit split, the dates it falls due, and recording what has been paid are yours.\n'
+    + '\nACTION — set_po_terms: set the PAYMENT SCHEDULE on a factory or fabric purchase order (production record only: since Build 982 runs and POs do not count in Money, which works from real bank payments linked to runs). Starting the run is create_run below; confirming it with the factory is the founder\'s tap, Confirm the run, on the run page. The deposit split, the dates it falls due, and recording what has been paid are yours.\n'
     + '```venia:action\n'
     + '{"type":"set_po_terms","items":[{"po":"PO-ABC","depositPct":50,"depositDue":"2026-09-15","balanceDue":"2026-11-30","exFactory":"2026-11-15","depositPaid":"2026-09-14","units":[{"style":"VN-101","qty":60}]}]}\n'
     + '```\n'
@@ -45780,7 +45799,6 @@ function veniaOpsContext(){
     if (pos.length) parts.push('Open production POs:\n' + pos.slice(0,12).map(po =>
       '• ' + po.id + ' — ' + (po.vendor||'?') + ' | ' + (po.units||0) + 'u | ' + money(po.currency, po.total||0)
       + ' | ' + (po.status||'draft') + (po.exFactory ? ' | ex-factory ' + po.exFactory : '')
-      + (!po.depositPaidAt && (po.total||0) > 0 ? ' | deposit unpaid' : '')
     ).join('\n') + more(pos, 12));
     const ords = (S.slOrders || []).filter(o => o.status !== 'cancelled'
       && (o.status !== 'delivered' || (o.payment && o.payment.invoiceId && ['paid','void','uncollectible'].indexOf(o.payment.status) < 0)));
@@ -62597,7 +62615,7 @@ function finBalanceSheet(opts){
              leaseSplit: r.leaseSplit || null,
              current: !!asAt && !r.stated };
   });
-  liabilities.push({ label: 'Committed to factories, unpaid', amount: d.poCommitted || 0,
+  if ((d.poCommitted || 0) > 0) liabilities.push({ label: 'Committed to factories, unpaid', amount: d.poCommitted || 0,
     note: 'open purchase orders', current: !!asAt });
 
   const assetsTotal = assets.reduce(function(t, r){ return t + r.amount; }, 0);
@@ -63934,10 +63952,9 @@ function finPLStatement(opts){
       + 'styles are costed, and that fall is the statement getting more accurate, not the business '
       + 'getting worse.');
   }
-  notes.push('Purchase orders paid to factories ($' + Math.round(d.poPaidYtd || 0).toLocaleString()
-    + ' in the period) are not an expense line here: their cost reaches this statement through '
-    + 'cost of goods sold as the units they produced are sold. $'
-    + Math.round(d.poCommitted || 0).toLocaleString() + ' is committed on open orders and not yet paid.');
+  notes.push('Payments to factories and mills ($' + Math.round(d.poPaidYtd || 0).toLocaleString()
+    + ' in the period, from bank payments linked to production) are not an expense line here: their cost reaches this statement through '
+    + 'cost of goods sold as the units they produced are sold.');
 
   return {
     entity: 'VENIA Collection',
@@ -64004,7 +64021,6 @@ function finPLStatement(opts){
       { label: 'Wholesale collected in period', amount: d.wsCollectedYtd || 0 },
       { label: 'Accounts receivable outstanding', amount: (d.arOpen || []).reduce(function(t, a){ return t + (a.open || 0); }, 0) },
       { label: 'Paid to factories in period', amount: d.poPaidYtd || 0 },
-      { label: 'Committed to factories, unpaid', amount: d.poCommitted || 0 },
       // The counterweight to the two lines above: what that money turned into
       // and has not yet become an expense.
       { label: 'Inventory on hand at landed cost', amount: (inv && inv.value) || 0 },
@@ -65125,20 +65141,11 @@ function cmdMoneyData(opts) {
   // Production cash (POs): what's been paid to factories this year and what's
   // still committed. Cash-flow lines — NOT subtracted from operating, because
   // COGS above already carries landed cost against units sold.
-  let poPaidYtd = 0, poCommitted = 0;
-  try {
-    (VeniaOS.get('product.pos')||[]).forEach(po => {
-      const dep = Math.round((po.total||0)*((po.depositPct!=null?po.depositPct:30)/100));
-      const bal = Math.round((po.total||0)-dep);
-      if (po.depositPaidAt && po.depositPaidAt >= jan1iso) poPaidYtd += dep;
-      if (po.balancePaidAt && po.balancePaidAt >= jan1iso) poPaidYtd += bal;
-      // Build 719: a draft run or PO isn't committed until it is placed.
-      if (!['received','cancelled','draft'].includes(po.status)) {
-        if (!po.depositPaidAt) poCommitted += dep;
-        if (!po.balancePaidAt) poCommitted += bal;
-      }
-    });
-  } catch(e){}
+  // Build 982: production orders don't post into Money. What was paid for
+  // production is the bank payments linked to a run or an order (Build 983);
+  // nothing is "committed" before it's paid, because prices still move.
+  let poPaidYtd = 0; const poCommitted = 0;
+  try { if (typeof finProdPaidSince === 'function') poPaidYtd = finProdPaidSince(jan1iso); } catch(e){}
   // SEASON ECONOMICS. A fashion house does not run on a calendar year — it
   // runs on collections. "Did AW26 pay for itself" is the question that
   // decides what SS27 is allowed to cost, and nothing here could answer it:
@@ -65308,11 +65315,10 @@ window.cmdRenderMoney = function() {
       ${line('Accepted, not yet ordered', d.pipeAccepted, 'one tap from an order')}
     </div>
     </section>
-    ${(d.poPaidYtd || d.poCommitted) ? `<section>
+    ${d.poPaidYtd ? `<section>
     <div class="ag-sec-head"><h2 class="ag-sec-title">Production cash — factories</h2><div class="ag-sec-actions"><button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="cpGoto('plm');setTimeout(function(){goTo('production',document.querySelector('[data-page=production]'))},150)">POs →</button></div></div>
     <div class="money-block">
-      ${line('Paid to factories YTD', d.poPaidYtd, 'deposits + balances')}
-      ${line('Committed, not yet paid', d.poCommitted, 'open POs')}
+      ${line('Paid for production YTD', d.poPaidYtd, 'bank payments linked to runs and orders')}
     </div></section>` : ''}
     </div>
     ${d.seasonRows.length ? `<div class="ag-sec-head"><h2 class="ag-sec-title">By season</h2><div class="ag-sec-actions" style="font-size:10px;color:var(--muted)">a collection is the unit that pays for itself</div></div>
@@ -65363,7 +65369,7 @@ function veniaFinanceContext(){
     ).join('\n') + (d.arOpen.length>12 ? '\n…+' + (d.arOpen.length-12) + ' more' : ''));
     else parts.push('AR: no open invoices.');
     parts.push('Pipeline (not yet revenue): quotes out ' + money(d.pipeSent) + ', accepted-not-yet-ordered ' + money(d.pipeAccepted));
-    if (d.poPaidYtd || d.poCommitted) parts.push('Production cash: paid to factories YTD ' + money(d.poPaidYtd) + ', committed on open POs ' + money(d.poCommitted));
+    if (d.poPaidYtd) parts.push('Production cash: paid for production YTD ' + money(d.poPaidYtd) + ' (bank payments linked to runs and orders)');
     // Margin ladder — every live style with a price, worst wholesale margin first.
     const lad = (STATE.styles||[]).filter(s => s.status !== 'archived' && (s.retail || s.wholesale)).map(s => {
       const lc = (typeof landedCost === 'function' ? landedCost(s) : 0) || 0;
@@ -65556,7 +65562,7 @@ function cfoCalPanelHtml(money){
               ${['Week','In','Out','Cash'].map((h,i)=>`<th style="padding:5px 8px;text-align:${i?'right':'left'};font-size:9px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted)">${h}</th>`).join('')}
             </tr></thead><tbody>${wkRows}</tbody></table></div>
           ${dated ? `<div class="micro-label" style="margin:14px 0 4px">Dated items</div>${dated}` : ''}
-          <div style="font-size:9.5px;color:var(--muted);margin-top:10px;line-height:1.6">Rolls forward from ${money(cc.startCash)} actual cash. Includes committed obligations (PO deposits, invoice due dates), expected items (orders that will invoice), and estimates (recurring costs, DTC run rate) — the agent is told never to present an estimate as a commitment.${cc.drafts && cc.drafts.n ? ' ' + cc.drafts.n + ' draft run' + (cc.drafts.n > 1 ? 's or POs' : ' or PO') + ' worth ' + money(cc.drafts.total) + ' left out until placed.' : ''}</div>
+          <div style="font-size:9.5px;color:var(--muted);margin-top:10px;line-height:1.6">Rolls forward from ${money(cc.startCash)} actual cash. Includes dated items (invoice due dates, bills), expected items (orders that will invoice), and estimates (recurring costs, DTC run rate) — the agent is told never to present an estimate as a commitment.${cc.drafts && cc.drafts.n ? ' ' + cc.drafts.n + ' draft run' + (cc.drafts.n > 1 ? 's or POs' : ' or PO') + ' worth ' + money(cc.drafts.total) + ' left out until placed.' : ''}</div>
         </div>`;
     }
   } catch(e){}
@@ -65723,7 +65729,7 @@ window.cmdRenderCfo = function(){
   const stats = `<div class="ag-stats">
     ${cashTile}
     <div class="ag-stat"><div class="ag-stat-l">AR outstanding</div><div class="ag-stat-v"${overdue?' style="color:var(--amber)"':''}>${money(arOut)}</div><div class="ag-stat-s">${d.arOpen.length ? d.arOpen.length + ' open' + (overdue ? ' · ' + overdue + ' overdue' : '') : 'no open invoices'}</div></div>
-    <div class="ag-stat"><div class="ag-stat-l">Committed to factories</div><div class="ag-stat-v">${money(d.poCommitted)}</div><div class="ag-stat-s">open POs, not yet paid</div></div>
+    <div class="ag-stat"><div class="ag-stat-l">Production spend YTD</div><div class="ag-stat-v">${money(d.mfgViaCogs || 0)}</div><div class="ag-stat-s">fabric and making, from the bank</div></div>
     <div class="ag-stat"><div class="ag-stat-l">${d.costKnown === false ? 'Operating YTD, before COGS' : 'Operating YTD'}</div><div class="ag-stat-v" style="color:${d.costKnown === false ? 'var(--ink)' : d.operating<0?'var(--red)':'var(--green)'}">${money(d.operating)}</div><div class="ag-stat-s">on ${money(d.revYtd)} revenue${d.costKnown === false ? ' · no cost of goods without Product' : ''}${d.opexUncat ? ' · ' + money(d.opexUncat) + ' unfiled' : ''}</div></div>
   </div>
 `;
@@ -65848,11 +65854,9 @@ function veniaFinOpsContext(){
     // Factory obligations, in operational terms (the calendar has the dates).
     const pos = (S.pos || []).filter(po => po && ['received','cancelled'].indexOf(po.status) < 0);
     if (pos.length) parts.push('OPEN PRODUCTION POs (' + pos.length + '):\n' + pos.slice(0, 12).map(po => {
-      const dep = Math.round((po.total||0) * ((po.depositPct != null ? po.depositPct : 30) / 100));
       return '• ' + po.id + ' — ' + (po.vendor||'?') + ' | ' + (po.units||0) + 'u | ' + money(po.total||0)
         + ' | ' + (po.status||'draft') + (po.exFactory ? ' | ex-factory ' + po.exFactory : '')
-        + ' | deposit ' + money(dep) + (po.depositPaidAt ? ' PAID' : ' unpaid')
-        + (po.balancePaidAt ? ', balance paid' : ', balance ' + money((po.total||0) - dep) + ' outstanding');
+        + ' (estimate, not owed in Money)';
     }).join('\n') + more(pos, 12));
     // Vendor terms — lead time and MOQ decide when cash must move.
     const vs = (S.vendors || []).filter(v => v && v.name);
@@ -65911,25 +65915,12 @@ function finCashCalendar(days){
       out.events.push({ date: iso(d), dir, amount: Math.abs(amount), label: String(label||'').slice(0,60), kind, certainty });
     };
 
-    // ── OUT: factory obligations with real dates on them ──────────────────
+    // ── OUT: production ───────────────────────────────────────────────────
+    // Build 982: runs and fabric or trim orders no longer count here. Prices
+    // and quantities move until the goods are made, so what a run is
+    // expected to cost isn't money going out. The bank lines are: what was
+    // actually paid shows in the history this forecast is estimated from.
     out.drafts = { n: 0, total: 0 };
-    (VeniaOS.get('product.pos')||[]).filter(po => po && ['received','cancelled'].indexOf(po.status) < 0).forEach(po => {
-      // LA runs (Build 678): their draft bills are what goes out, per vendor.
-      if (po.kind === 'restock' && po.maker === 'cmt') {
-        (po.bills||[]).filter(b => !b.paidAt).forEach(b => push(b.due, 'out', b.amount, 'Bill — ' + (b.vendor||'vendor') + ' · ' + (b.desc||''), 'po', 'expected'));
-        return;
-      }
-      const total = po.total || 0; if (!total) return;
-      // Build 727: a draft isn't placed, so nothing is owed yet (as Owed and
-      // Money's committed figure say). It's counted apart, not rolled in.
-      if (po.status === 'draft'){ out.drafts.n++; out.drafts.total += total; return; }
-      const dep = Math.round(total * ((po.depositPct != null ? po.depositPct : 30) / 100));
-      const bal = Math.round(total - dep);
-      if (po.depositDue && !po.depositPaidAt) push(po.depositDue, 'out', dep, 'PO ' + (po.id||'') + ' deposit — ' + (po.vendor||'factory'), 'po', 'committed');
-      if (po.balanceDue && !po.balancePaidAt) push(po.balanceDue, 'out', bal, 'PO ' + (po.id||'') + ' balance — ' + (po.vendor||'factory'), 'po', 'committed');
-      // Balance usually falls due around ex-factory when no explicit date is set.
-      if (!po.balanceDue && po.exFactory && !po.balancePaidAt) push(po.exFactory, 'out', bal, 'PO ' + (po.id||'') + ' balance (at ex-factory) — ' + (po.vendor||'factory'), 'po', 'expected');
-    });
 
     // ── IN: receivables with a due date, and orders that will invoice ─────
     const orders = (VeniaOS.get('sales.orders') || []).filter(o => o && o.status !== 'cancelled');

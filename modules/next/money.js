@@ -153,6 +153,9 @@
       if (/^bank data from/i.test(a.text) || /uncategori[sz]ed|unfiled|not sorted/i.test(a.text)) return;   // said above
       out.push({ k: 'alert' + i, text: cap(plain(a.text)), sub: '', label: 'Open', late: a.high, run: () => clickAlert(i) });
     });
+    // Build 983: production and fabric payments that look like a run or order.
+    const pl = safe(() => window.vnProdLinks ? window.vnProdLinks.suggestable() : 0, 0);
+    if (pl) out.push({ k: 'prodlinks', text: pl === 1 ? 'A production payment looks like it’s for a run' : pl + ' production payments look like they’re for runs', sub: 'Link each to the run or order it paid for, so each run shows what it really cost.', label: 'Link', run: () => window.vnProdLinks.open() });
     // Build 794: receipts whose bank line has now arrived.
     const rm = safe(() => window.vnReceipts ? window.vnReceipts.matchable() : 0, 0);
     if (rm) out.push({ k: 'receipts', text: rm === 1 ? 'A receipt can be matched to its bank line' : rm + ' receipts can be matched to their bank lines', sub: 'Their bank lines have come in. Check each and tap Match.', label: 'Match', run: () => window.vnReceipts.open() });
@@ -462,6 +465,7 @@
   const titleCase = (t) => /[a-z]/.test(t) ? t : t.split(/(\s+)/).map(w => /\s/.test(w) ? w : word(w)).join('');
   const strip = (t) => String(t || '').replace(/\+?\d[\d\-]{5,}/g, ' ').replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, ' ').replace(/\b[A-Z]{2}\s+\d{3,5}\b/g, ' ')
     .replace(/\b\d{4,}\b/g, ' ').replace(/\s*#\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  window.vnBankName = (raw) => cleanDesc(raw);   // Build 983: production links read bank lines the same way
   function cleanDesc(raw){
     const t = String(raw || '').replace(/\s+/g, ' ').trim(); if (!t) return '';
     // ACH lines: "ORIG CO NAME:PAYPAL ... CO ENTRY DESCR:PURCHASE ... IND ID:APPLE.COM BILL ..."

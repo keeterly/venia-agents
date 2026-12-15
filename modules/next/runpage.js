@@ -148,7 +148,7 @@
     const fresh = $$('div', box).find(el => /hasn't been made through VENIA OS before/.test(el.textContent || ''));
     const cmt = fn('rsMaker') && window.rsMaker(d) === 'cmt';
     const row = (x, i) => '<div class="vn-rp-item"><span class="vn-rp-n">' + (i + 1) + '</span><span class="vn-rp-t">' + esc(x.text) + '</span>'
-      + (x.go === '@place' ? '<button type="button" class="vn-rp-go vn-rp-pri" data-place="1">' + (cmt ? 'Start' : 'Place') + '</button>' : '<button type="button" class="vn-rp-go" data-go="' + esc(x.go) + '">' + esc(goLabel(x.text)) + '</button>') + '</div>';
+      + (x.go === '@place' ? '<button type="button" class="vn-rp-go vn-rp-pri" data-place="1">Confirm</button>' : '<button type="button" class="vn-rp-go" data-go="' + esc(x.go) + '">' + esc(goLabel(x.text)) + '</button>') + '</div>';
     box.classList.add('vn-rp-todo');
     box.innerHTML = '<div class="vn-rp-th"><b>To settle</b><span>' + g.length + '</span>' + (fresh ? '<button type="button" class="vn-rp-i" data-why="1" aria-label="Why these are empty">ⓘ</button>' : '') + '</div>'
       + g.map(row).join('') + (fresh ? '<p class="vn-rp-why">' + esc(fresh.textContent.trim()) + '</p>' : '');
