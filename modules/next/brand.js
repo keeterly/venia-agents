@@ -154,7 +154,8 @@
     brief: 'Enigma reads this before every draft, in every module',
     look: 'Enigma reads this before every draft, in every module',
     voice: 'Every caption, pitch, email and product description',
-    desc: 'Your press kit, and the paragraph editors paste'
+    desc: 'Your press kit, and the paragraph editors paste',
+    series: 'Social tags each post with one; Insights compares them'
   };
 
   /* The parts of a finished kit, in the order to do them. */
@@ -698,7 +699,9 @@
       (body) => savePrefs({ voice: v(body, 'vbr-voice') }),
       [{ label: 'Words to use and avoid', run: () => toRow('words') }, { label: 'Open Voice', run: () => { VN.closeSheet(); VN.clickNav('br', "'tone'"); VN.schedule(); } }]);
   }
-  const SHEET = { brief: () => sheetBrief(), who: () => sheetWho(), style: () => sheetYourLook(), colours: () => sheetYourLook('colours'), fonts: () => sheetYourLook('fonts'), system: () => sheetYourLook('sizes'), logo: () => sheetYourLook('logo'), look: sheetLook, voice: sheetVoice, desc: sheetDesc };
+  const SHEET = { brief: () => sheetBrief(), who: () => sheetWho(), style: () => sheetYourLook(), colours: () => sheetYourLook('colours'), fonts: () => sheetYourLook('fonts'), system: () => sheetYourLook('sizes'), logo: () => sheetYourLook('logo'), look: sheetLook, voice: sheetVoice, desc: sheetDesc,
+    // Build 939: the recurring kinds of post (postplus.js keeps the list).
+    series: () => { if (VN.series) VN.series.open(); } };
 
   /* ── Builds 896-899: GETTING TO KNOW THE BRAND ──────────────────────────
      Keeter, Dec 12: brand onboarding "through a series of simple questions
@@ -1113,6 +1116,7 @@
       + row('style', 'Your look', lookMini(p, cs), !cs.length && !val(p.fontHead) && !files('logo').length)
       + row('voice', 'Voice', voiceV || none(), !voiceV)
       + row('desc', 'Description', dtext ? esc(clip(dtext, 140)) : none(), !dtext)
+      + (VN.series ? row('series', 'Series', VN.series.rowValue() || none('The kinds of post you come back to'), !VN.series.list().length) : '')
       + '</div>';
   }
   function kit(c){
@@ -1141,7 +1145,7 @@
      have no order and no "finished" or "later", so they don't drag or swipe. */
   function copyText(key){
     const p = prefs(), fb = blurb(FONT), lb = blurb(LOGO), db = descBlurb();
-    const t = key === 'brief' ? briefText() : key === 'style' ? [palJoin(palLines(p.palette)), [p.fontHead, p.fontBody].filter(x => val(x)).join(' / '), system().css].filter(x => val(x)).join('\n\n') : key === 'system' ? system().css : key === 'colours' ? palJoin(palLines(p.palette)) : key === 'fonts' ? (fb && fb.text) : key === 'logo' ? (lb && lb.text) : key === 'look' ? [p.aesthetic, p.refs].filter(x => val(x)).join('\n') : key === 'voice' ? p.voice : key === 'desc' ? (db && db.text) : '';
+    const t = key === 'brief' ? briefText() : key === 'style' ? [palJoin(palLines(p.palette)), [p.fontHead, p.fontBody].filter(x => val(x)).join(' / '), system().css].filter(x => val(x)).join('\n\n') : key === 'system' ? system().css : key === 'colours' ? palJoin(palLines(p.palette)) : key === 'fonts' ? (fb && fb.text) : key === 'logo' ? (lb && lb.text) : key === 'look' ? [p.aesthetic, p.refs].filter(x => val(x)).join('\n') : key === 'voice' ? p.voice : key === 'desc' ? (db && db.text) : key === 'series' ? (VN.series ? VN.series.list().join('\n') : '') : '';
     return val(t);
   }
   /* gestures.js loads after this file, so the list registers on first paint. */
@@ -1209,6 +1213,8 @@
     });
     return hits;
   }
+  // Build 943: the weekly plan checks its captions with the same list.
+  VN.brandAvoidHits = (t) => safe(() => avoidHits(t), []);
   function checkBox(c){
     let box = $(':scope > .vn-br-check', c);
     if (!box) {

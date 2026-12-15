@@ -22,6 +22,8 @@
   function pic(a){
     if (!a) return '';
     try { if (typeof window.socDrivePic === 'function') { const u = window.socDrivePic(a); if (u) return u; } } catch(e){}
+    // Build 942: a video shows its still; with none, nothing (never the video file in an <img>).
+    if (a.mediaType === 'video') return a.thumbUrl || '';
     return a.thumbUrl || a.sourceUrl || '';
   }
   function ratio(){
@@ -44,6 +46,12 @@
         q.assetIds = ids.slice();
         q.blockingIssues = (q.blockingIssues || []).filter(b => !/^No asset/.test(b));
         if (q.status === 'needs_asset' && ids.length) q.status = 'draft';
+        // Build 942: one video on a single post makes it a reel.
+        const one = ids.length === 1 ? mkFind('mkAssets', ids[0]) || (added || []).find(a => a.id === ids[0]) : null;
+        if (one && one.mediaType === 'video' && (!q.kind || q.kind === 'single')) {
+          q.kind = 'reel';
+          Object.keys(q.variants || {}).forEach(k => { const v = q.variants[k]; if (v && (!v.format || v.format === 'single')) v.format = 'reel'; });
+        }
         // Two or more photos is a carousel; a story, reel or document keeps its format.
         if (ids.length > 1 && (!q.kind || q.kind === 'single')) {
           q.kind = 'carousel';
@@ -67,25 +75,77 @@
   }
 
   /* ── uploading from the device ──────────────────────────────────────── */
-  function pickFiles(id){
+  // Build 945: onFiles, when given, receives the chosen files instead (a new
+  // post is made only once there are files, so a cancelled picker makes nothing).
+  function pickFiles(id, onFiles){
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
+    inp.type = 'file'; inp.accept = 'image/*,video/*'; inp.multiple = true;
     inp.style.display = 'none'; document.body.appendChild(inp);
-    inp.addEventListener('change', () => { upload(id, inp.files); inp.remove(); });
+    inp.addEventListener('change', () => { const fs = Array.from(inp.files || []); inp.remove(); if (!fs.length) return; if (onFiles) onFiles(fs); else upload(id, fs); });
     inp.click();
   }
+  /* Build 942: a video goes up as it is, beside a still taken from it that
+     the strip, the grid and Choose from Photos show. Same storage as photos. */
+  const VIDEO_MAX = 50 * 1024 * 1024;
+  function poster(file){
+    return new Promise(res => {
+      let u = '';
+      try { u = URL.createObjectURL(file); } catch(e){ res(null); return; }
+      const v = document.createElement('video');
+      const done = (b) => { try { URL.revokeObjectURL(u); } catch(e){} v.removeAttribute('src'); try { v.load(); } catch(e){} res(b || null); };
+      const t = setTimeout(() => done(null), 15000);
+      v.muted = true; v.playsInline = true; v.preload = 'auto'; v.setAttribute('playsinline', '');
+      v.addEventListener('loadeddata', () => { try { v.currentTime = Math.min(0.5, (v.duration || 1) / 4); } catch(e){ clearTimeout(t); done(null); } }, { once: true });
+      v.addEventListener('seeked', () => {
+        try {
+          const k = Math.min(1, 1440 / Math.max(v.videoWidth || 1, v.videoHeight || 1));
+          const c = document.createElement('canvas'); c.width = Math.max(1, Math.round((v.videoWidth || 720) * k)); c.height = Math.max(1, Math.round((v.videoHeight || 1280) * k));
+          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+          c.toBlob(b => { clearTimeout(t); done(b); }, 'image/jpeg', 0.85);
+        } catch(e){ clearTimeout(t); done(null); }
+      }, { once: true });
+      v.addEventListener('error', () => { clearTimeout(t); done(null); }, { once: true });
+      v.src = u;
+    });
+  }
+  function uploadVideo(id, k, f, cb){
+    const cl = window.__sbClient;
+    if (!cl || !cl.storage) { cb(null); return; }
+    if (f.size > VIDEO_MAX) { cb(null, 'big'); return; }
+    (async () => {
+      try {
+        const ext = (/\.([a-z0-9]{2,4})$/i.exec(f.name || '') || [])[1] || (/quicktime/.test(f.type) ? 'mov' : 'mp4');
+        const path = 'social-video-' + id + '-' + k + '-' + Date.now() + '.' + ext.toLowerCase();
+        const up = await cl.storage.from('venia-photos').upload(path, f, { upsert: false, contentType: f.type || 'video/mp4' });
+        if (up.error) throw up.error;
+        const url = cl.storage.from('venia-photos').getPublicUrl(path).data.publicUrl;
+        const still = await poster(f);
+        if (!still || typeof window.veniaUploadBlob !== 'function') { cb({ url, path, thumb: '' }); return; }
+        window.veniaUploadBlob('social-video-still-' + id + '-' + k, still, function(turl){ cb({ url, path, thumb: turl || '' }); });
+      } catch(e){ cb(null, /too large|exceed|413|size/i.test(String(e && (e.message || e.statusCode))) ? 'big' : ''); }
+    })();
+  }
   function upload(id, files){
-    const list = Array.prototype.filter.call(files || [], f => f && /^image\//.test(f.type || ''));
-    if (!list.length) { toast('Choose photos to add'); return; }
+    const list = Array.prototype.filter.call(files || [], f => f && /^(image|video)\//.test(f.type || ''));
+    if (!list.length) { toast('Choose photos or videos to add'); return; }
     if (typeof window.veniaUploadBlob !== 'function') { toast('Photo upload is not available here'); return; }
     const p = post(id); if (!p || p.status === 'published') return;
     busy[id] = (busy[id] || 0) + list.length; paintAll();
-    toast(list.length === 1 ? 'Uploading 1 photo…' : 'Uploading ' + list.length + ' photos…');
+    const nv = list.filter(f => /^video\//.test(f.type)).length;
+    toast('Uploading ' + (nv && nv === list.length ? plural(nv, 'video') : nv ? plural(list.length, 'file') : plural(list.length, 'photo')) + '…');
     const got = [];
-    let i = 0, failed = 0;
+    let i = 0, failed = 0, big = 0;
     (function next(){
       if (i >= list.length) return finish();
       const k = i++, f = list[k];
+      if (/^video\//.test(f.type)) {
+        uploadVideo(id, k, f, function(r, why){
+          busy[id] = Math.max(0, (busy[id] || 1) - 1);
+          if (r) got.push({ url: r.url, path: r.path, thumb: r.thumb, video: true, name: f.name || ('Video ' + (k + 1)) }); else { failed++; if (why === 'big') big++; }
+          paintAll(); next();
+        });
+        return;
+      }
       window.veniaUploadBlob('social-' + id + '-' + k, f, function(url, path){
         busy[id] = Math.max(0, (busy[id] || 1) - 1);
         if (url) got.push({ url, path, name: f.name || ('Photo ' + (k + 1)) }); else failed++;
@@ -94,19 +154,21 @@
     })();
     function finish(){
       busy[id] = 0;
-      if (!got.length) { paintAll(); toast(failed ? 'Those photos did not upload. Check your connection and try again.' : 'Nothing was added'); return; }
+      const bigMsg = big ? (big === 1 ? 'A video is over 50 MB, so it wasn’t added. Export a smaller copy and try again.' : big + ' videos are over 50 MB, so they weren’t added. Export smaller copies and try again.') : '';
+      if (!got.length) { paintAll(); toast(bigMsg || (failed ? 'Those did not upload. Check your connection and try again.' : 'Nothing was added')); return; }
       const now = typeof mkNow === 'function' ? mkNow() : new Date().toISOString();
       const added = got.map((g, n) => ({
         id: typeof mkSocialId === 'function' ? mkSocialId('AST') + n : 'AST_' + Date.now() + n,
-        source: 'upload', mediaType: 'image', filename: String(g.name).slice(0, 120),
-        sourceUrl: g.url, storagePath: g.path || undefined, styleIds: [], tags: [],
+        source: 'upload', mediaType: g.video ? 'video' : 'image', filename: String(g.name).slice(0, 120),
+        sourceUrl: g.url, thumbUrl: g.video && g.thumb ? g.thumb : undefined, storagePath: g.path || undefined, styleIds: [], tags: [],
         rights: { status: 'owned', note: 'Uploaded from your device' },
         variants: [], useHistory: [], status: 'available', createdAt: now, updatedAt: now,
       }));
       const q = post(id); if (!q) return;
       const ids = (q.assetIds || []).filter(a => asset(a)).concat(added.map(a => a.id));
-      if (setPhotos(id, ids, 'Add ' + plural(added.length, 'photo'), added))
-        toast((added.length === 1 ? 'Photo added' : added.length + ' photos added') + (failed ? ', ' + failed + ' did not upload' : ''));
+      const word = added.every(a => a.mediaType === 'video') ? 'video' : added.some(a => a.mediaType === 'video') ? 'file' : 'photo';
+      if (setPhotos(id, ids, 'Add ' + plural(added.length, word), added))
+        toast(bigMsg || ((added.length === 1 ? word[0].toUpperCase() + word.slice(1) + ' added' : added.length + ' ' + word + 's added') + (failed ? ', ' + failed + ' did not upload' : '')));
     }
   }
 
@@ -130,10 +192,30 @@
       .map(a => ({ aid: a.id, name: a.filename || 'Photo', src: pic(a), thumb: pic(a), segs: [OWN], modified: a.createdAt || a.updatedAt || '' }));
     return own.concat(drive);
   }
-  function library(id){
-    const p = post(id); if (!p) return;
+  // Build 938: which photos have already gone out, from the posts that are
+  // live (derived, nothing stored), so Choose from Photos can mark them and
+  // a weekly plan can prefer photos not posted yet. { asset id: ISO date }.
+  function postedPhotos(){
+    const out = Object.create(null);
+    (STATE.mkPosts || []).forEach(p => {
+      if (!p || p.status !== 'published') return;
+      const at = String(p.publishedAt || '');
+      const ids = (p.assetIds || []).concat(p.coverAssetId ? [p.coverAssetId] : [])
+        .concat(((p.carousel && p.carousel.slides) || []).map(s => s && s.assetId).filter(Boolean));
+      ids.forEach(a => { if (!out[a] || at > out[a]) out[a] = at; });
+    });
+    return out;
+  }
+  window.socPostedPhotos = postedPhotos;
+  const shortDay = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+  // Build 945: with no post id and opts.onPick, the chosen photos go to
+  // onPick(ids, newRecords) instead, so a new post can start from them.
+  function library(id, opts){
+    opts = opts || {};
+    const p = id ? post(id) : null; if (id && !p) return;
+    if (!id && typeof opts.onPick !== 'function') return;
     try { if (typeof window.socDriveEnsure === 'function') window.socDriveEnsure(); } catch(e){}
-    const have = new Set(p.assetIds || []);
+    const have = new Set((p && p.assetIds) || []);
     const picked = [];
     const saved = typeof window.socDriveViewState === 'function' ? window.socDriveViewState() : { path: [], sort: 'new' };
     const st = { path: saved.path, sort: saved.sort, q: '', show: LIB_STEP };
@@ -162,8 +244,9 @@
         + '<span class="vn-sp-fimg">' + (t.cover ? '<img src="' + esc(thumb(t.cover.thumb)) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>'
         + '<span class="vn-sp-fname">' + esc(t.name) + '</span><span class="vn-sp-fn">' + t.n + ' photo' + (t.n === 1 ? '' : 's') + '</span></button>').join('') + '</div>';
       const shown = b.photos.slice(0, st.show);
+      const posted = postedPhotos();
       if (shown.length) {
-        h += '<div class="vn-sp-libg">' + shown.map(x => { const k = picked.indexOf(x.aid); return '<button type="button" class="vn-sp-libt' + (k >= 0 ? ' on' : '') + '" data-aid="' + esc(x.aid) + '" aria-label="' + esc(x.name) + '"><img src="' + esc(x.src) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="vn-sp-libn">' + (k >= 0 ? k + 1 : '') + '</span></button>'; }).join('') + '</div>';
+        h += '<div class="vn-sp-libg">' + shown.map(x => { const k = picked.indexOf(x.aid), was = posted[x.aid]; return '<button type="button" class="vn-sp-libt' + (k >= 0 ? ' on' : '') + '" data-aid="' + esc(x.aid) + '" aria-label="' + esc(x.name + (was ? ', posted ' + shortDay(was) : '')) + '"><img src="' + esc(x.src) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="vn-sp-libn">' + (k >= 0 ? k + 1 : '') + '</span>' + (was ? '<span class="vn-sp-used">Posted ' + esc(shortDay(was)) + '</span>' : '') + '</button>'; }).join('') + '</div>';
         if (b.photos.length > shown.length) h += '<div class="vn-sp-libmore"><button type="button" class="vn-sp-more" data-more="1">Show more (' + (b.photos.length - shown.length) + ' left)</button></div>';
       } else if (!b.folders.length) h += '<p class="vn-sp-libp">' + (b.search ? 'Nothing matches that.' : 'No photos in this folder.') + '</p>';
       // Build 815: the reading note goes last, so nothing above it moves when it goes.
@@ -189,7 +272,7 @@
     const remember = () => { try { if (typeof window.socDriveRemember === 'function' && (!st.path.length || st.path[0] !== OWN)) window.socDriveRemember(st.path, st.sort); } catch(e){} };
     const add = () => {
       if (!picked.length) { toast('Tap the photos to add'); return; }
-      const q = post(id); if (!q) return;
+      const q = id ? post(id) : null; if (id && !q) return;
       const added = [];
       picked.forEach(a => {
         if (asset(a)) return;
@@ -198,6 +281,11 @@
         if (r) added.push(r);
       });
       const okIds = new Set(added.map(r => r.id));
+      if (!id) {
+        const x = $('.vn-sheet-wrap .vn-sheet-x'); if (x) x.click();
+        opts.onPick(picked.filter(a => asset(a) || okIds.has(a)), added);
+        return;
+      }
       const ids = (q.assetIds || []).filter(a => asset(a)).concat(picked.filter(a => asset(a) || okIds.has(a)));
       if (setPhotos(id, ids, 'Add ' + plural(picked.length, 'photo'), added)) {
         const x = $('.vn-sheet-wrap .vn-sheet-x'); if (x) x.click();
@@ -259,29 +347,49 @@
     const p = post(id); if (!p) return;
     const list = (p.assetIds || []).map(asset).filter(Boolean);
     if (!list.length) { toast('Add a photo first'); return; }
+    // Build 944: on a posted post the same gathering is the share kit for
+    // partners (postplus.js writes its link, credits and messages).
+    let kit = null;
+    if (p.status === 'published') { try { kit = typeof window.socShareKit === 'function' ? window.socShareKit(p, list) : null; } catch(e){} if (!kit) return; }
     const v = (typeof socVariant === 'function' ? socVariant(p) : null) || {};
     const caption = String(v.caption || '').trim();
     // Build 814: each photo's own caption, when Multiple captions is on.
     const pcs = capsOf(p);
     const all = pcs.on && list.length > 1 ? list.map((a, k) => ({ a, k, t: String(pcs.map[a.id] || '').trim() })) : [];
     const per = all.some(x => x.t) ? all : [];
+    let extra = kit; if (!kit) try { extra = typeof window.socReadyExtra === 'function' ? window.socReadyExtra(p, list) : null; } catch(e){}
     const files = [], missed = [];
     let done = false;
     const body = document.createElement('div'); body.className = 'vn-sp-rp';
     body.innerHTML = '<p class="vn-sp-rpst">Getting ' + plural(list.length, 'photo') + ' ready…</p>'
       + '<div class="vn-sp-rps">' + list.map((a, k) => '<div class="vn-sp-rpt"><img src="' + esc(pic(a)) + '" alt="" referrerpolicy="no-referrer"><span>' + (k + 1) + '</span></div>').join('') + '</div>'
-      + '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>Caption</b>' + (caption ? '<button type="button" class="vn-sp-link" data-rp="copy">Copy</button>' : '') + '</div>'
+      + (kit ? kit.html : '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>Caption</b>' + (caption ? '<button type="button" class="vn-sp-link" data-rp="copy">Copy</button>' : '') + '</div>'
       + '<p class="vn-sp-rpct">' + (caption ? esc(caption) : 'No caption on this post yet.') + '</p></div>'
       + (per.length ? '<div class="vn-sp-rpc vn-sp-rpm"><div class="vn-sp-rpch"><b>Multiple captions</b></div>'
           + '<p class="vn-sp-rpmh">In Instagram, turn on Multiple captions and paste each one under its photo.</p>'
           + per.map(x => '<div class="vn-sp-rpmr"><div class="vn-sp-cth"><img src="' + esc(pic(x.a)) + '" alt="" referrerpolicy="no-referrer"><span class="vn-sp-n">' + (x.k + 1) + '</span></div>'
               + '<p>' + (x.t ? esc(x.t) : '<span class="vn-sp-rpmno">No caption</span>') + '</p>'
               + (x.t ? '<button type="button" class="vn-sp-link" data-rp="copy1" data-k="' + x.k + '">Copy</button>' : '') + '</div>').join('')
-          + '</div>' : '');
+          + '</div>' : '')
+      // Build 940: trial reel, collaborators and alt text to set in Instagram (postplus.js).
+      + (extra ? extra.html : ''));
     const st = $('.vn-sp-rpst', body);
-    const copy = () => { if (!caption) return Promise.resolve(false); try { return navigator.clipboard.writeText(caption).then(() => true, () => false); } catch(e){ return Promise.resolve(false); } };
+    const copy = () => { if (!caption || kit) return Promise.resolve(false); try { return navigator.clipboard.writeText(caption).then(() => true, () => false); } catch(e){ return Promise.resolve(false); } };
     body.addEventListener('click', ev => {
       if (ev.target.closest('[data-rp="copy"]')) copy().then(ok => toast(ok ? 'Caption copied' : 'Couldn’t copy. Select the caption and copy it.'));
+      const cx = ev.target.closest('[data-rp="copyx"]');
+      if (cx && extra) {
+        const t = extra.texts[+cx.dataset.k]; if (!t) return;
+        let pr; try { pr = navigator.clipboard.writeText(t).then(() => true, () => false); } catch(e){ pr = Promise.resolve(false); }
+        pr.then(ok => { toast(ok ? 'Copied' : 'Couldn’t copy. Select it and copy it.'); if (ok) { cx.textContent = 'Copied'; cx.classList.add('vn-sp-done'); } });
+      }
+      // Build 944: a message that can be edited first copies what the box says now.
+      const ct = ev.target.closest('[data-rp="copyta"]');
+      if (ct) {
+        const ta = ct.closest('.vn-sp-rpmr') && ct.closest('.vn-sp-rpmr').querySelector('textarea'); const t = ta ? ta.value.trim() : ''; if (!t) return;
+        let pr; try { pr = navigator.clipboard.writeText(t).then(() => true, () => false); } catch(e){ pr = Promise.resolve(false); }
+        pr.then(ok => { toast(ok ? 'Message copied. Send it yourself.' : 'Couldn’t copy. Select it and copy it.'); if (ok) { ct.textContent = 'Copied'; ct.classList.add('vn-sp-done'); if (kit && kit.copied) try { kit.copied(ct.dataset.h); } catch(e){} } });
+      }
       const one = ev.target.closest('[data-rp="copy1"]');
       if (one) {
         const x = per[+one.dataset.k]; if (!x || !x.t) return;
@@ -293,8 +401,10 @@
       if (!done || !files.length) { toast('Still getting the photos ready'); return; }
       // Both start inside the tap, which is what iPhone needs for each.
       const copied = copy();
+      // Build 947: coming back after this, Social reads Instagram again so the post marks itself posted.
+      if (!kit) try { window.__vnSharedAt = Date.now(); } catch(e){}
       if (canShareFiles(files)) {
-        navigator.share({ files }).then(() => copied.then(ok => toast(ok ? 'Caption copied. Paste it in Instagram.' : 'Shared. Copy the caption from here.')))
+        navigator.share({ files }).then(() => copied.then(ok => toast(kit ? 'Shared' : ok ? 'Caption copied. Paste it in Instagram.' : 'Shared. Copy the caption from here.')))
           .catch(e => { if (!e || e.name !== 'AbortError') toast('Sharing didn’t work: ' + ((e && e.message) || 'try again')); });
       } else {
         files.forEach((f, k) => setTimeout(() => {
@@ -305,7 +415,7 @@
         copied.then(ok => toast(plural(files.length, 'photo') + ' downloading' + (ok ? '. Caption copied.' : '.')));
       }
     };
-    VN.sheet('Ready to post', body, { action: { label: 'Share photos', run: go } });
+    VN.sheet(kit ? 'Share kit' : 'Ready to post', body, { action: { label: 'Share photos', run: go } });
     const btn = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (btn) btn.disabled = true;
     (async () => {
       for (let k = 0; k < list.length; k++) {
@@ -324,7 +434,8 @@
       const share = canShareFiles(files);
       st.textContent = files.length
         ? plural(files.length, 'photo') + ' ready, in this order.' + (missed.length ? ' Photo ' + missed.join(', ') + ' couldn’t be fetched.' : '')
-          + (share ? ' Share saves them to Photos or sends them to Instagram, and copies the caption.' : ' They download numbered, and the caption is copied.')
+          + (kit ? (share ? ' Share sends them on, for example to a partner in Messages or Mail.' : ' They download numbered, to attach to your message.')
+            : share ? ' Share saves them to Photos or sends them to Instagram, and copies the caption.' : ' They download numbered, and the caption is copied.')
         : 'None of the photos could be fetched. Try again in a moment.';
       if (btn) { btn.disabled = !files.length; btn.textContent = share ? 'Share photos' : 'Download photos'; }
     })();
@@ -531,11 +642,12 @@
     const kind = n > 1 ? 'Carousel' : n === 1 ? 'Single photo' : '';
     return '<div class="vn-sp-h"><b>Photos</b><span>' + (n ? plural(n, 'photo') + (kind ? ' · ' + kind : '') : 'None yet') + '</span>'
       + (n ? '<button type="button" class="vn-sp-link" data-sp="pv">Preview</button>' : '')
-      + (n && !live ? '<button type="button" class="vn-sp-link vn-sp-ready" data-sp="ready">Ready to post</button>' : '') + '</div>'
+      + (n && !live ? '<button type="button" class="vn-sp-link vn-sp-ready" data-sp="ready">Ready to post</button>' : '')+ '</div>'
       + '<div class="vn-sp-strip" style="--vn-sp-r:' + ratio() + '">'
       + ids.map((a, k) => '<div class="vn-sp-t" role="button" tabindex="0" aria-label="Photo ' + (k + 1) + (live ? '' : ', drag to move') + '" data-aid="' + esc(a) + '" title="' + (live ? 'Tap to preview' : 'Drag to move, tap to preview') + '">'
           + '<img src="' + esc(pic(asset(a))) + '" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false">'
           + '<span class="vn-sp-n">' + (k + 1) + '</span>'
+          + ((asset(a) || {}).mediaType === 'video' ? '<span class="vn-sp-vid" aria-label="Video">▶</span>' : '')
           + (live ? '' : '<button type="button" class="vn-sp-x" data-sp="rm" aria-label="Remove photo ' + (k + 1) + '">×</button>')
           + '</div>').join('')
       + (up ? Array.from({ length: Math.min(up, 6) }).map(() => '<div class="vn-sp-t vn-sp-wait"><span class="vn-sp-spin"></span></div>').join('') : '')
@@ -546,7 +658,7 @@
           + '<button type="button" class="vn-sp-btn" data-sp="lib">Choose from Photos</button></div>'
           + '<div class="vn-sp-hint">' + (up ? 'Uploading ' + plural(up, 'photo') + '…'
             : n > 1 ? (touchy() ? 'Hold a photo, then drag to change the order. Tap one to see it or remove it. The first is the cover.' : 'Drag to change the order. The first photo is the cover.')
-            : touchy() ? 'Add several photos to make a carousel.' : 'Add several photos to make a carousel. You can also drop photos here.') + '</div>');
+            : touchy() ? 'Add several photos for a carousel, or one video for a reel.' : 'Add several photos for a carousel, or one video for a reel. You can also drop them here.') + '</div>');
   }
   function paint(m){
     const body = $('.modal-body', m); if (!body) return;
@@ -624,5 +736,5 @@
     new MutationObserver(paintAll).observe(H, { attributes: true, attributeFilter: ['class'] });
     hook();
   })();
-  window.__vnSocPhotosApi = { setPhotos, upload, preview, library };
+  window.__vnSocPhotosApi = { setPhotos, upload, preview, library, blobOf, readyToPost, pickFiles };
 })();

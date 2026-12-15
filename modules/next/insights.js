@@ -43,6 +43,7 @@
   }
   const pct = (x, d) => isNum(x) ? (x * 100).toFixed(d == null ? (x < 0.1 ? 1 : 0) : d).replace(/\.0$/, '') + '%' : '–';
   const times = (r) => (r >= 10 ? Math.round(r) : r.toFixed(1).replace(/\.0$/, '')) + '×';
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   function median(a){
     const v = a.filter(isNum).sort((x, y) => x - y);
     if (!v.length) return null;
@@ -160,6 +161,9 @@
       A.cadence = { daysSince: Math.floor((Date.now() - last) / 864e5), lastAt: sorted[0].at, perWeek: weeks8 / 8 };
     }
 
+    // Build 937: where the reach came from (account level, 28 days).
+    A.split = splitOf(D);
+
     /* Suggestions, strongest first; three are shown. */
     const S = [];
     if (A.best.slots.length) {
@@ -214,6 +218,20 @@
     const fol = media.filter(m => isNum(m.follows) && m.follows >= 3).sort((a, b) => b.follows - a.follows)[0];
     if (fol) S.push({ id: 'follows', s: 0.45, title: 'Make another like the ' + dayShort(fol.at) + ' ' + kindWord(fol.kind, 1),
       why: 'It brought ' + fol.follows + ' new followers, more than any other recent post.', link: fol.permalink });
+    // Build 937: reach that stays with followers. Only from Meta's own
+    // follower / non-follower numbers; nothing here is guessed.
+    const sp = A.split;
+    if (sp && isNum(sp.share)) {
+      const reel = sp.formats.find(f => f.key === 'REEL' && isNum(f.share) && f.n >= 50);
+      const feed = sp.formats.filter(f => f.key !== 'REEL' && f.key !== 'STORY' && isNum(f.share) && f.n >= 50).sort((a, b) => b.n - a.n)[0];
+      if (reel && feed && reel.share - feed.share >= 0.1) {
+        S.push({ id: 'reach', s: 0.85, title: 'Reels reach new people',
+          why: pct(reel.share, 0) + ' of the accounts your reels reached don’t follow you, against ' + pct(feed.share, 0) + ' for ' + feed.word + '. Trial reels go to non-followers first.' });
+      } else if (sp.share < 0.3) {
+        S.push({ id: 'reach', s: 0.75, title: 'Most of your reach is followers',
+          why: 'Only ' + pct(sp.share, 0) + ' of the ' + compact(sp.total) + ' accounts reached in 28 days don’t follow you. Trial reels and collab posts are the ways Instagram shows a post to non-followers.' });
+      }
+    }
     A.sugg = S.sort((a, b) => b.s - a.s).slice(0, 3);
     A.allSugg = S;
     return A;
@@ -232,12 +250,134 @@
     } catch(e){ return null; }
   }
 
+  /* ── Build 937: where reach comes from, and how each post did ────────
+     From the instagram function's `split` (the account's reach by follower /
+     non-follower and by format, 28 days; Meta gives no follower split for one
+     post) and `checkpoints` (each post's numbers on its 2nd and 7th day, kept
+     by the daily snapshot from Dec 15, 2026 on). A missing number is shown as
+     missing, never 0. Read only. */
+  const FORMAT = { REEL: 'reels', CAROUSEL_CONTAINER: 'carousels', POST: 'posts', STORY: 'stories', AD: 'ads' };
+  function splitOf(D){
+    const sp = D && D.split; if (!sp || !sp.reach) return null;
+    const F = +sp.reach.FOLLOWER || 0, N = +sp.reach.NON_FOLLOWER || 0;
+    if (!(F + N)) return null;
+    const ff = sp.reachByFormatFollow || {}, fr = sp.reachByFormat || {};
+    const keys = Array.from(new Set(Object.keys(ff).concat(Object.keys(fr)))).filter(k => k !== 'AD');
+    const formats = keys.map(k => {
+      const x = ff[k] || {}, f = +x.FOLLOWER || 0, n = +x.NON_FOLLOWER || 0;
+      return { key: k, word: FORMAT[k] || String(k).toLowerCase(), n: isNum(fr[k]) ? fr[k] : f + n, share: (f + n) ? n / (f + n) : null };
+    }).filter(f => f.n > 0).sort((a, b) => b.n - a.n);
+    return { share: N / (F + N), total: F + N, non: N, formats, unknown: +sp.reach.UNKNOWN || 0 };
+  }
+  function splitHtml(){
+    const sp = A && A.split;
+    if (!sp) return D && D.hasInsights ? '<div class="vn-h2">Where reach comes from</div><p class="vn-sub">Instagram hasn’t shared the follower split yet. It shows here after the next daily read.</p>' : '';
+    let h = '<div class="vn-h2">Where reach comes from</div><div class="vn-ins-split">'
+      + '<div class="vn-ins-sl"><b>' + esc(pct(sp.share, 0)) + '</b> of the ' + esc(compact(sp.total)) + ' accounts reached in the last 28 days don’t follow you.</div>';
+    const rows = sp.formats.filter(f => isNum(f.share));
+    if (rows.length) h += '<div class="vn-ins-bars">' + rows.map(f => '<div class="vn-ins-bar"><span>' + esc(cap(f.word)) + ' <small>' + esc(compact(f.n)) + ' reached</small></span><i><b style="width:' + Math.max(2, Math.round(f.share * 100)) + '%"></b></i><em>' + esc(pct(f.share, 0)) + '</em></div>').join('') + '</div>'
+      + '<p class="vn-sub vn-ins-note">Share of each format’s reach that doesn’t follow you. Instagram gives this for the whole account, not for one post.</p>';
+    return h + '</div>';
+  }
+  const MET = [['reach', 'reached'], ['views', 'views'], ['shares', 'shares'], ['saved', 'saves'], ['reposts', 'reposts'], ['follows', 'new followers']];
+  const kindOfMedia = (id) => ((D && D.media) || []).find(m => String(m.id) === String(id)) || null;
+  // The usual for a post's format at a mark: the median of the other posts
+  // of that format with the same reading. Three or more, or no comparison.
+  function usual(m, mark){
+    const cp = (D && D.checkpoints) || {};
+    const others = ((D && D.media) || []).filter(o => o.kind === m.kind && String(o.id) !== String(m.id));
+    const vals = mark === 'now'
+      ? others.filter(o => Date.now() - Date.parse(o.at) >= 7 * 864e5).map(o => o.reach)
+      : others.map(o => ((cp[o.id] || {})[mark] || {}).reach);
+    const v = vals.filter(isNum);
+    return v.length >= 3 ? { med: median(v), n: v.length } : null;
+  }
+  function postResult(igId){
+    if (!D || !igId) return null;
+    const m = kindOfMedia(igId);
+    if (!m) return { none: 'Results show for your 30 most recent posts.' };
+    if (!D.hasInsights) return { none: 'Reconnect with insights in Social › Insights to see reach.' };
+    const cp = (D.checkpoints || {})[m.id] || {};
+    const age = (Date.now() - Date.parse(m.at)) / 864e5;
+    const rows = [];
+    [['d2', 'Day 2'], ['d7', 'Day 7']].forEach(([k, w]) => {
+      const c = cp[k]; if (!c) return;
+      const u = usual(m, k);
+      rows.push({ w, c, ratio: u && isNum(c.reach) && u.med ? c.reach / u.med : null, n: u ? u.n : 0 });
+    });
+    const un = age >= 7 ? usual(m, 'now') : null;
+    rows.push({ w: 'Now', c: m, ratio: un && isNum(m.reach) && un.med ? m.reach / un.med : null, n: un ? un.n : 0, young: age < 7 });
+    return { m, rows, age };
+  }
+  function postResultHtml(igId){
+    const r = postResult(igId); if (!r) return '';
+    if (r.none) return '<div class="vn-ins-pr"><div class="vn-ins-prh">How it did</div><p class="vn-sub">' + esc(r.none) + '</p></div>';
+    const kw = kindWord(r.m.kind, 1);
+    const line = (x) => {
+      const bits = MET.map(([k, w]) => isNum(x.c[k]) ? compact(x.c[k]) + ' ' + w : '').filter(Boolean);
+      const cmp = isNum(x.ratio) ? times(x.ratio) + ' your usual ' + kw + ' (' + x.n + ' to compare)' : x.young ? 'Still growing' : '';
+      return '<div class="vn-ins-prr"><span>' + esc(x.w) + '</span><span>' + esc(bits.join(' · ') || 'No numbers yet') + (cmp ? '<small>' + esc(cmp) + '</small>' : '') + '</span></div>';
+    };
+    const early = r.rows.length === 1 && r.age > 9
+      ? '<p class="vn-sub">Day 2 and day 7 numbers are kept for posts made since this was added, so this one shows its numbers now.</p>'
+      : r.rows.length === 1 && r.age < 2 ? '<p class="vn-sub">Day 2 numbers show once it’s two days old.</p>' : '';
+    return '<div class="vn-ins-pr"><div class="vn-ins-prh">How it did</div>' + r.rows.map(line).join('') + early + '</div>';
+  }
+  /* ── Build 941: what you're testing ──────────────────────────────────
+     Posts planned here that went out carry a series, partners or a trial
+     mark (postplus.js). Each such post a week or more old is set against
+     the usual reach for its format (the median of the other posts of that
+     format), and each group shows the median of those, with how many posts
+     it rests on. A post younger than a week is counted as still growing. */
+  function tests(){
+    if (!D || !D.hasInsights || !(window.VN && typeof VN.postTags === 'function')) return null;
+    const tags = VN.postTags(); if (!tags.length) return { groups: [], tagged: 0 };
+    const G = {};
+    const add = (key, word, x) => { const g = G[key] = G[key] || { key, word, r: [], young: 0 }; if (x.young) g.young++; else if (isNum(x.r)) g.r.push(x.r); };
+    let tagged = 0;
+    tags.forEach(t => {
+      if (!t.series && !t.partners.length && !t.trial) return;
+      const m = kindOfMedia(t.igId); if (!m) return;
+      tagged++;
+      const age = (Date.now() - Date.parse(m.at)) / 864e5;
+      const u = age >= 7 ? usual(m, 'now') : null;
+      const x = age < 7 ? { young: true } : { r: u && isNum(m.reach) && u.med ? m.reach / u.med : null };
+      if (t.series) add('s:' + t.series.toLowerCase(), t.series, x);
+      if (t.partners.length) add('partners', 'With partners', x);
+      if (t.trial) add('trial', 'Trial reels', x);
+    });
+    const groups = Object.keys(G).map(k => { const g = G[k]; return Object.assign(g, { n: g.r.length, med: g.r.length ? median(g.r) : null }); })
+      .sort((a, b) => (b.n - a.n) || String(a.word).localeCompare(String(b.word)));
+    return { groups, tagged };
+  }
+  function testsHtml(){
+    const T = tests(); if (!T) return '';
+    if (!T.groups.length) return '<div class="vn-h2">What you’re testing</div><p class="vn-sub">Give posts a series, partners or the trial reel mark on each post’s sheet. Once they’ve been out a week, each shows here against your usual reach.</p>';
+    return '<div class="vn-h2">What you’re testing</div><div class="vn-list">' + T.groups.map(g => {
+      const fig = g.n >= 2 ? times(g.med) + ' your usual reach' : g.n === 1 ? times(g.med) + ' your usual, from 1 post' : 'Not a week old yet';
+      const sub = [plural(g.n, 'post') + ' compared', g.young ? g.young + ' still growing' : ''].filter(Boolean).join(' · ');
+      return '<div class="vn-row vn-ins-static"><span>' + esc(g.word) + '<small>' + esc(sub) + '</small></span><span class="vn-rt">' + esc(fig) + '</span></div>';
+    }).join('') + '</div><p class="vn-sub vn-ins-note">Reach against the median of your other posts of the same format. Two or three posts is a hint, not proof.</p>';
+  }
+  function testsLine(){
+    const T = tests(); if (!T || !T.groups.length) return '';
+    return '\n• What is being tested (reach vs usual for the format, posts a week or more old): ' + T.groups.map(g => g.word + ' ' + (isNum(g.med) ? times(g.med) : 'n/a') + ' (' + plural(g.n, 'post') + (g.young ? ', ' + g.young + ' still growing' : '') + ')').join('; ');
+  }
+  // A small figure for a posted tile: how it compares, once a week old.
+  function ratioWord(igId){
+    const r = postResult(igId); if (!r || r.none) return '';
+    const now = r.rows[r.rows.length - 1];
+    return isNum(now.ratio) && !now.young ? times(now.ratio) : '';
+  }
+
   /* ── data ────────────────────────────────────────────────────────────── */
   let D = null, A = null, loading = false, err = '', errKind = '', ins = false, fresh = false;
   try { const c = JSON.parse(localStorage.getItem(KEY) || 'null'); if (c && c.fetchedAt) { D = c; A = analyze(D); } } catch(e){}
   function keep(d){
     D = d; A = analyze(D);
     try { localStorage.setItem(KEY, JSON.stringify(d)); } catch(e){ try { localStorage.removeItem(KEY); } catch(_){} }
+    // Build 937: Social's post sheet and grid read these numbers too.
+    try { window.dispatchEvent(new Event('vn:insights')); } catch(e){}
   }
   async function call(body){
     const c = window.__sbClient;
@@ -362,9 +502,11 @@
         + '</div></div><button type="button" class="vn-pri" data-ins="reconnect">Reconnect with insights</button></div>';
     }
     h += '<div class="vn-h2">What to do next</div>' + sugHtml();
+    h += splitHtml();
     h += '<div class="vn-ins-two"><div><div class="vn-h2">Best time to post</div>' + (A.best && A.best.cells.some(c => isNum(c.s)) ? heat() : '<p class="vn-sub">Not enough posts yet to tell.</p>') + '</div>'
       + '<div><div class="vn-h2">Last 28 days</div>' + totalsHtml() + '</div></div>';
     h += '<div class="vn-h2">What works</div>' + worksHtml();
+    h += testsHtml();
     h += audienceHtml();
     return h;
   }
@@ -471,13 +613,25 @@
     if (A.totals) L.push('• Last 28 days: ' + A.totals.map(t => t.k + ' ' + (isNum(t.v) ? Math.round(t.v) : 'n/a')).join(', '));
     if (A.best && A.best.slots.length) L.push('• Best times to post (device clock): ' + A.best.slots.map(s => DAYS[s.wd] + ' ' + hourWord(s.peakH)).join(', '));
     if (A.formats.length) L.push('• By format (median ' + A.metric + ' per post): ' + A.formats.map(f => kindWord(f.kind, 2) + ' ' + Math.round(f.med || 0) + ' (' + f.n + ' posts' + (isNum(f.saveRate) ? ', ' + pct(f.saveRate) + ' saved' : '') + ')').join('; '));
+    if (A.split) L.push('• Reach from non-followers, 28 days: ' + pct(A.split.share, 0) + ' of ' + Math.round(A.split.total) + ' accounts' + (A.split.formats.some(f => isNum(f.share)) ? ' (' + A.split.formats.filter(f => isNum(f.share)).map(f => f.word + ' ' + pct(f.share, 0)).join(', ') + ')' : ''));
     if (A.cadence) L.push('• Last post ' + A.cadence.daysSince + ' days ago; about ' + (Math.round(A.cadence.perWeek * 10) / 10) + ' posts a week over 8 weeks');
     if (A.audience) {
       const top = (l, f) => l.slice(0, 3).map(r => (f ? f(r.k) : r.k) + ' ' + pct(r.p, 0)).join(', ');
       L.push('• Followers: ages ' + top(A.audience.age.slice().sort((a, b) => b.p - a.p)) + '; cities ' + top(A.audience.city) + '; countries ' + top(A.audience.country, country));
     }
+    const tl = testsLine(); if (tl) L.push(tl.slice(1));
     if (A.allSugg.length) L.push('• Suggestions: ' + A.allSugg.map(s => s.title + ' (' + s.why + ')').join(' | '));
     return '\n' + L.join('\n') + '\n';
+  }
+  // Build 938: the brands saved under Brand › Competitors, by name and note,
+  // so Enigma can weigh them when it plans posts. Names only; nothing is
+  // fetched from those accounts.
+  function watchLine(){
+    let w = [];
+    try { w = JSON.parse(localStorage.getItem('venia-brand-watch') || '[]'); } catch(e){ w = []; }
+    if (!Array.isArray(w)) return '';
+    const names = w.filter(x => x && x.brand).slice(0, 15).map(x => String(x.brand).trim() + (x.notes ? ' (' + String(x.notes).replace(/\s+/g, ' ').trim().slice(0, 60) + ')' : ''));
+    return names.length ? '\nBrands this brand watches (Brand › Competitors; names only, no data read from them): ' + names.join('; ') + '\n' : '';
   }
   // The classic script may define agentSocialContext after this file runs, so
   // the wrap is checked for a minute and put back if it was replaced.
@@ -485,7 +639,7 @@
     const o = window.agentSocialContext;
     if (typeof o !== 'function') return false;
     if (o.__vnIns) return true;
-    const w = function(){ const r = o.apply(this, arguments); try { return on() ? (r || '') + context() : r; } catch(e){ return r; } };
+    const w = function(){ const r = o.apply(this, arguments); try { return on() ? (r || '') + context() + watchLine() : r; } catch(e){ return r; } };
     w.__vnIns = true;
     window.agentSocialContext = w;
     return true;
@@ -503,5 +657,7 @@
     }
   } catch(e){}
 
-  VN.insights = { analyze, data: () => D, open: () => { ins = true; fresh = true; paintNow(); }, load, context };
+  VN.insights = { analyze, data: () => D, open: () => { ins = true; fresh = true; paintNow(); }, load, context,
+    // Build 937: Social's post sheet and grid read these.
+    postResult, postResultHtml, ratioWord, ensure: () => { if (!loading && (!D || Date.now() - Date.parse(D.fetchedAt) > STALE)) load(false); } };
 })();
