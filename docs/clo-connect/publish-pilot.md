@@ -61,10 +61,12 @@ This uses the private Dr4ft build's detached DXF reader, the existing signed-in 
 
 ## Add a library asset in CLO
 
-1. In **Plugins → CLO Connect**, enter a name or code and click **Find a style**. Match the code and approve library access for the intended workspace in the browser. Return to CLO and choose **Search styles**. An empty search lists available styles.
-2. Select a style, then one of its latest 100 linked CLO revisions. For slower requests use **Check library** to see the results. A style without a linked upload has no files to add. This operation never sets a publishing destination.
+1. In **Plugins → CLO Connect**, choose **Browse styles**. Match the code and approve library access for the intended workspace in the browser. Return to CLO and choose **Open library**. Choose **Show results** if the catalog is still loading.
+2. In the non-modal Styles window, type any combination of name, code, season, category, colour or fabric. Choose a season or **With CLO files**. Search filters the loaded catalog locally. Clear filters to start over. Use **Previous** and **Next** for six styles at a time. Select **Style details** or **View revisions**. Use **Back to results** to keep the search and page. For linked styles, choose a revision from the latest 100, then **Choose files**. Use **Check download** for a slower transfer. Close and reopen the window to refresh the catalog.
 3. In a saved test copy, select and confirm one asset. Garments append without the source avatar or scene. Patterns append as DXF with the matching RUL if present. A ZFAB or JFAB is added to the Fabric list. Review scale and grading before saving.
 4. For a test revision or an existing download, choose **Download ZIP** in coreOS and **Add from Downloads** in CLO. Choose another path if Downloads is redirected.
+
+The gallery requests Product hero images for visible styles. It accepts JPEG and PNG images up to 3 MiB from the configured public photo bucket, Shopify product CDN and supported embedded Product images. Unknown hosts and redirects are skipped. Missing photos leave the style available by code, colour and fabric. Use **Load photos** for late images because the documented CLO GUI callbacks run on the main thread. Thumbnails are stored in a temporary folder cleaned up on window close. The gallery does not load ZIPs until an explicit file request. Unlinked test revisions never count toward the file filter.
 
 The read-only library function uses the existing Netlify connector configuration (SUPABASE_ANON_KEY, MCP_ENCRYPTION_KEY and private Blobs). It seals the browser access token for a grant lasting at most 30 minutes, without a refresh token. The panel keeps a separate random secret in memory. Every lookup checks workspace access as the signed-in person, and a download uses a 60-second storage link to one authorized style revision. A new approval is needed after expiry. If unavailable, the ZIP workflow remains available.
 

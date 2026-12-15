@@ -1,5 +1,6 @@
 """Native CLO Connect publishing panel. Build the single-file launcher for CLO."""
 
+import base64
 import http.client
 import importlib
 import json
@@ -17,6 +18,7 @@ import webbrowser
 from zipfile import ZipFile
 
 from library import choose_asset, pull_download
+from style_browser import StyleBrowser
 from run_clo_desktop import compare_dxf_exports, run_desktop
 
 SITE = "https://creator.veniacollection.com"
@@ -44,6 +46,25 @@ def library_request(site, secret, action, **fields):
                       data=json.dumps(dict(action=action, **fields)).encode("utf-8"))
     with build_opener(NoRedirects()).open(request, timeout=15) as response:
         return json.load(response)
+
+
+def fetch_photo(url, origin):
+    # Product uploads are public JPEG/PNG files. No desktop grant, arbitrary
+    # external URLs, redirects or local paths are passed to the image loader.
+    limit = 3 * 1024 * 1024
+    if url.startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):
+        if len(url) > 240000:
+            return None
+        data = base64.b64decode(url.split(",", 1)[1], validate=True)
+    else:
+        if not url.startswith((origin + "/storage/v1/object/public/venia-photos/",
+                               "https://cdn.shopify.com/s/files/")):
+            return None
+        with build_opener(NoRedirects()).open(url, timeout=5) as response:
+            data = response.read(limit + 1)
+    if len(data) <= limit and data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
+        return data
+    return None
 
 
 def fetch_revision(info, origin, path):
@@ -354,19 +375,27 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     # Library approval is independent of the publish destination. Keep its
     # secret only in this panel and perform all network work off the UI thread.
     session = {}
-    pending = Queue()
 
-    def library_status(message, action="Find a style"):
+    def library_status(message, action="Browse styles"):
         import textwrap
-        gui_api.SetWidgetText(library_note, "\n".join(textwrap.fill(line, 34) for line in message.splitlines()))
+        gui_api.SetWidgetText(library_note, textwrap.fill(message, 34))
         gui_api.SetWidgetText(search_button, action)
 
+    def close_gallery():
+        session.pop("gallery", None)
+        # Detached workers own their own results queue. A later window cannot
+        # consume an earlier download even if the previous request is in flight.
+        session.pop("pending", None)
+        library_status("Browse by name, code or colour.")
+
     def lookup(action, **fields):
-        session["pending"] = True
+        pending = session["pending"] = Queue()
         secret = session["secret"]
-        progress_label = {"download": "Downloading files…", "styles": "Searching styles…",
-                          "revisions": "Finding revisions…"}[action]
-        library_status(progress_label + " Check again in a moment.", "Check library")
+        if action == "catalog":
+            library_status("Loading styles. Check again in a moment.", "Show results")
+        else:
+            session["gallery"].downloading(True)
+            session["gallery"].status("Downloading files. Use Check download in a moment.")
 
         def worker():
             folder = None
@@ -378,77 +407,85 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                     fetch_revision(result, supabase_url, path)
                     result = (folder, path)
                 pending.put((action, result))
-            except HTTPError as error:
+            except Exception as error:
                 if folder:
                     folder.cleanup()
-                pending.put(("expired" if error.code == 403 else "error", None))
-            except Exception:
-                if folder:
-                    folder.cleanup()
-                pending.put(("error", None))
+                pending.put(("expired" if isinstance(error, HTTPError) and error.code == 403 else "error", None))
 
         task = Thread(target=worker, daemon=True)
         task.start()
-        # Fast lookups show their choices immediately. CLO requires all widget
-        # calls on the main thread, so never wait on a slow network or download.
-        task.join(timeout=0.25)
+        task.join(timeout=0.65)
         if not task.is_alive():
-            find_style()
+            finish_lookup()
 
-    def select_style(result):
-        matches = result["styles"]
-        if not matches:
-            library_status("No matches. Try a different name or code.")
-            return
-        labels = [" · ".join(filter(None, (s["code"], s["name"]))) for s in matches]
-        choice = gui_api.AskChoice("coreOS styles", result["workspace"] + " · Choose a style", labels, 0)
-        if choice.accepted:
-            session["label"] = labels[choice.selectedIndex]
-            lookup("revisions", style=matches[choice.selectedIndex]["id"])
-
-    def find_style():
-        if not session.get("secret"):
-            session["secret"] = secrets.token_hex(32)
-            device = sha256(session["secret"].encode("ascii")).hexdigest()
-            library_status("Approve " + device[:8].upper() + " in coreOS, then search here.", "Search styles")
-            webbrowser.open(browser + "?library=1#" + device)
-            return
-        if not session.get("pending"):
-            lookup("styles", query=gui_api.GetWidgetValue(query).strip()[:120])
-            return
+    def finish_lookup():
+        gallery = session.get("gallery")
         try:
-            action, result = pending.get_nowait()
+            action, result = session["pending"].get_nowait()
         except Empty:
-            library_status("Still working. Check again shortly.", "Check library")
+            if gallery:
+                gallery.status("Still downloading. Check again shortly.")
+            else:
+                library_status("Still loading. Check again shortly.", "Show results")
             return
         session.pop("pending")
-        library_status("Search by style name or code.")
-        if action == "styles":
-            select_style(result)
-        elif action == "revisions":
-            revisions_list = result["revisions"]
-            if not revisions_list:
-                library_status(session["label"] + "\nNo CLO revisions for this style.")
-                return
-            labels = [r["created_at"][:16].replace("T", " ") + " UTC · " + r["id"][:8] for r in revisions_list]
-            choice = gui_api.AskChoice(session["label"], "Choose a revision · newest first", labels, 0)
-            if choice.accepted:
-                lookup("download", revision=revisions_list[choice.selectedIndex]["id"])
+        if gallery:
+            gallery.downloading(False)
+        if action == "catalog":
+            initial = session.pop("term", gui_api.GetWidgetValue(query)).strip()
+            grant = session["secret"]
+
+            def thumbnail(url):
+                if url.startswith("inline:"):
+                    url = library_request(site, grant, "inline-photo", style=url[7:])["photo"]
+                return fetch_photo(url, supabase_url)
+
+            session["gallery"] = StyleBrowser(gui_api, result, initial, thumbnail, request_files, close_gallery)
+            library_status("Style library open in CLO.", "Show library")
         elif action == "download":
             folder, path = result
             with folder:
-                message = choose_asset(path, gui_api, importlib.import_module)
-                if message:
-                    library_status(message + "\nReview before saving.")
+                if gallery and gallery.valid():
+                    message = choose_asset(path, gui_api, importlib.import_module)
+                    gallery.status(message + " · Review before saving." if message else "No files added.")
         elif action == "expired":
+            if gallery:
+                gui_api.CloseWindow(gallery.window)
             session.clear()
             library_status("Check approval or reconnect.", "Reconnect library")
+        elif gallery:
+            gallery.status("Download failed. Try again or use Add from Downloads.")
         else:
             library_status("Library request failed. Try again or use Downloads.")
 
+    def request_files(revision):
+        try:
+            if session.get("pending"):
+                finish_lookup()
+            else:
+                lookup("download", revision=revision)
+        except Exception as error:
+            if session.get("gallery"):
+                session["gallery"].status("Could not add files. " + str(error))
+
     def browse():
         try:
-            find_style()
+            gallery = session.get("gallery")
+            if gallery and gallery.valid():
+                if "term" in session and not gallery.busy:
+                    term = session.pop("term").strip()
+                    gui_api.SetWidgetValue(gallery.field, term)
+                    gallery.search_changed(term)
+                gui_api.ShowWindow(gallery.window)
+            elif not session.get("secret"):
+                session["secret"] = secrets.token_hex(32)
+                device = sha256(session["secret"].encode("ascii")).hexdigest()
+                library_status("Approve " + device[:8].upper() + " in coreOS, then open the library.", "Open library")
+                webbrowser.open(browser + "?library=1#" + device)
+            elif session.get("pending"):
+                finish_lookup()
+            else:
+                lookup("catalog")
         except Exception as error:
             library_status("Library stopped. " + str(error))
 
@@ -457,8 +494,12 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     gui_api.AddSeparator(window)
     tools = gui_api.AddGroup(window, "Library")
     library_note = gui_api.AddLabel(tools, "Search by style name or code.")
-    query = gui_api.AddTextInput(tools, "", "Style name or code")
-    search_button = gui_api.AddButton(tools, "Find a style", browse)
+
+    def update_term(value):
+        session["term"] = value
+
+    query = gui_api.AddTextInput(tools, "", "Style name or code", update_term)
+    search_button = gui_api.AddButton(tools, "Browse styles", browse)
     gui_api.AddButton(tools, "Add from Downloads", pull)
     secondary = gui_api.AddGroup(window, "Tools")
     gui_api.AddButton(secondary, "View uploads in coreOS", revisions)

@@ -207,7 +207,7 @@ ui.refresh.addEventListener('click', loadWorkspace);
 ui.search.addEventListener('input', filterStyles);
 ui.style.addEventListener('change', () => { ui.approve.disabled = !ui.style.value; });
 function approvedMessage() {
-  return library ? 'Library approved. Return to CLO and click Search styles.' :
+  return library ? 'Library approved. Return to CLO and click Open library.' :
     'Approved. Return to CLO and click Prepare saved project.';
 }
 
@@ -248,7 +248,7 @@ async function start() {
   ui['style-fields'].hidden = testOnly || library;
   if (pairing && library) {
     ui.pair.querySelector('h2').textContent = 'Let CLO read your library?';
-    ui.pair.querySelector('p').textContent = 'Only approve if this code matches Find a style in CLO. For up to 30 minutes this panel can search styles and download their CLO revisions. This does not authorize publishing.';
+    ui.pair.querySelector('p').textContent = 'Only approve if this code matches Browse styles in CLO. For up to 30 minutes this panel can search styles and download their CLO revisions. This does not authorize publishing.';
   }
   ui['test-destination'].hidden = !testOnly || library;
   if (testOnly) {

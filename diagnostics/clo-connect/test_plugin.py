@@ -1,6 +1,8 @@
 """Exercise the actual designer download with an in-memory CLO host."""
 
 from pathlib import Path
+from itertools import count
+import time
 import sys
 from threading import Event
 import unittest
@@ -45,28 +47,142 @@ class PluginTests(unittest.TestCase):
         self.env["device_request"] = Mock(return_value=self.destination)
         self.env["publish_package"] = Mock(return_value="receipt")
 
+    def style_catalog(self):
+        rows = [dict(id="s" + str(i), name=name, code="VN-" + str(i), colors="Blue", category="Top", fabric="Silk" if i == 9 else "Cotton",
+                     season="SS27" if i % 2 else "Core", revisions=[], photo="")
+                for i, name in enumerate(["Ada", "Atlas", "Dinah", "Eclipse", "Ethérea", "Fujin",
+                                          "Karst Henley", "Karst Long Sleeve", "Tee", "Tee"])]
+        rows[6]["revisions"] = [dict(id="r1", created_at="2026-12-15T12:00:00Z", bytes=10)]
+        return dict(workspace="Studio", styles=rows, expires=(time.time() + 1800) * 1000)
+
     def test_find_style_and_pull_without_changing_publish_target(self):
-        browse = next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == "Find a style")
+        def button(label):
+            return next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == label)
+        browse = button("Browse styles")
         browse()
         self.assertIn("?library=1#", self.browser.open.call_args.args[0])
-        self.gui.GetWidgetValue.return_value = "T01"
-        self.gui.AskChoice.return_value.accepted = True
-        self.gui.AskChoice.return_value.selectedIndex = 0
-        self.env["library_request"] = Mock(side_effect=[
-            {"workspace": "Studio", "styles": [{"id": "s1", "name": "Tee", "code": "T01"}]},
-            {"revisions": [{"id": "r1", "created_at": "2026-12-15T12:00:00Z"}]},
-            {"bytes": 10, "url": "signed"},
-        ])
+        self.gui.GetWidgetValue.return_value = ""
+        self.gui.AddTextInput.call_args.args[-1]("karst")
+        self.gui.GetWidgetSelectedIndex.return_value = 0
+        self.env["library_request"] = Mock(side_effect=[self.style_catalog(), {"bytes": 10, "url": "signed"}])
         self.env["fetch_revision"] = Mock()
         self.env["choose_asset"] = Mock(return_value="Added pattern")
         browse()
+        self.gui.CreateToolWindow.assert_called_once()
+        self.addCleanup(self.gui.SetWindowCloseCallback.call_args.args[1])
+        self.assertEqual(self.gui.AddImage.call_count, 7)
+        self.gui.AskChoice.assert_not_called()
+        self.assertIn("2 of 10 styles", [c.args[1] for c in self.gui.SetWidgetText.call_args_list])
+        button("View style")()
+        button("Choose files")()
         requests = self.env["library_request"].call_args_list
-        self.assertEqual([c.args[2] for c in requests], ["styles", "revisions", "download"])
-        self.assertEqual([c.kwargs for c in requests], [{"query": "T01"}, {"style": "s1"}, {"revision": "r1"}])
+        self.assertEqual([c.args[2] for c in requests], ["catalog", "download"])
+        self.assertEqual([c.kwargs for c in requests], [{}, {"revision": "r1"}])
         self.env["choose_asset"].assert_called_once()
         self.browser.open.assert_called_once()
         self.env["device_request"].assert_not_called()
         self.env["publish_package"].assert_not_called()
+
+    def gallery(self, photo=None):
+        handles = count(100)
+        for name in ("AddImage", "AddLabel", "AddRow", "AddGroup", "AddDropdown", "AddTextInput", "AddCheckBox"):
+            getattr(self.gui, name).side_effect = lambda *args: next(handles)
+        catalog = self.style_catalog()
+        if photo:
+            catalog["styles"][0]["photo"] = "image1"
+            catalog["styles"][6]["photo"] = "image2"
+        gallery = self.env["StyleBrowser"](self.gui, catalog, "", photo, Mock(), Mock())
+        self.addCleanup(gallery.dispose)
+        return gallery
+
+    def test_browser_filters_and_preserves_position(self):
+        view = self.gallery()
+        self.assertEqual(len(view.visible), 6)
+        view.next()
+        self.assertEqual([s["id"] for s in view.visible], ["s6", "s7", "s8", "s9"])
+        view.cards[3][-1]()
+        self.assertEqual(view.selected["id"], "s9")
+        view.open_revision()
+        view.download.assert_not_called()
+        view.back()
+        self.assertEqual(view.page, 1)
+        view.prev()
+        self.assertEqual(view.page, 0)
+        change = self.gui.AddTextInput.call_args.args[-1]
+        change(" KARST  blue ")
+        self.assertEqual([s["id"] for s in view.visible], ["s6", "s7"])
+        self.gui.AddCheckBox.call_args.args[-1](True)
+        self.assertEqual([s["id"] for s in view.visible], ["s6"])
+        self.gui.AddDropdown.call_args_list[0].args[-1](2)
+        self.assertEqual(view.visible, [])
+        view.clear()
+        change("Tee silk")
+        self.assertEqual([s["id"] for s in view.visible], ["s9"])
+        change("vn-9")
+        self.assertEqual([s["id"] for s in view.visible], ["s9"])
+        self.gui.AskChoice.assert_not_called()
+
+    def test_photo_tiles_replaced_and_cleaned_up(self):
+        png = self.env["empty_photo"]()
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        view = self.gallery(lambda url: png if url == "image1" else None)
+        photo = view.cards[0][1]
+        def last_path():
+            return Path([c.args[1] for c in self.gui.SetWidgetValue.call_args_list if c.args[0] == photo][-1])
+        self.assertEqual(last_path().read_bytes(), png)
+        self.assertNotEqual(last_path(), view.blank)
+        view.search_changed("karst")
+        self.assertEqual(last_path(), view.blank)
+        self.assertEqual(view.visible[0]["id"], "s6")
+        view.expires = 0
+        self.assertFalse(view.valid())
+        self.gui.CloseWindow.assert_called_with(view.window)
+        view.dispose()
+        self.assertFalse(view.blank.exists())
+
+    def test_late_photo_cannot_replace_a_new_search(self):
+        release = Event()
+        png = self.env["empty_photo"]()
+
+        def slow_photo(url):
+            if url == "image2":
+                release.wait(3)
+            return png
+
+        view = self.gallery(slow_photo)
+        self.addCleanup(release.set)
+        first = view.cards[0][1]
+        view.search_changed("Karst")
+        self.assertNotIn(first, view.painted)
+        task = view.jobs["image2"]
+        view.search_changed("Ada")
+        release.set()
+        task.result(timeout=2)
+        view.retry_photos()
+        self.assertEqual(view.painted[first], "image1")
+        self.assertEqual(view.visible[0]["name"], "Ada")
+
+    def test_thumbnail_sources_and_size_are_bounded(self):
+        import base64
+        read = self.env["fetch_photo"]
+        origin = "https://storage.test"
+        photo = self.env["empty_photo"]()
+        embedded = "data:image/png;base64," + base64.b64encode(photo).decode()
+        self.assertEqual(read(embedded, origin), photo)
+        self.env["build_opener"] = Mock()
+        for url in ["file:///test.png", "https://other.test/style.jpg", origin + "/storage/v1/object/private/test",
+                    "https://cdn.shopify.com.example.org/s/files/1.jpg"]:
+            self.assertIsNone(read(url, origin))
+        self.env["build_opener"].assert_not_called()
+        response = self.env["build_opener"].return_value.open.return_value
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        url = origin + "/storage/v1/object/public/venia-photos/style.jpg"
+        for data in [photo + b"x" * (3 * 1024 * 1024), b"<html>"]:
+            response.read.return_value = data
+            self.assertIsNone(read(url, origin))
+        response.read.return_value = photo
+        self.assertEqual(read(url, origin), photo)
 
     def test_library_refuses_untrusted_url_or_oversized_files(self):
         for url, size in [("https://example.org/object", 4),

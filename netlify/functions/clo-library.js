@@ -18,6 +18,41 @@ async function read(token, path, body) {
   if (!res.ok) throw new Error('Access unavailable');
   return res.json();
 }
+// The desktop loads only images from the Product photo bucket or Shopify.
+// Never forward arbitrary third-party links or private storage URLs.
+function photoFor(style) {
+  const url = String(style.photoUrl || '').trim();
+  if (/^data:image\/(jpeg|png);base64,[a-z0-9+/=]+$/i.test(url) && url.length <= 240000) return url;
+  if (!url || url.length > 2048) return '';
+  try {
+    const u = new URL(url);
+    if (u.username || u.password || u.hash) return '';
+    if (u.origin === SB_URL && u.pathname.startsWith('/storage/v1/object/public/venia-photos/')) {
+      return u.origin + u.pathname;
+    }
+    if (u.origin === 'https://cdn.shopify.com' && u.pathname.startsWith('/s/files/')) {
+      return u.origin + u.pathname + '?width=360';
+    }
+  } catch { /* A malformed photo must not hide the style. */ }
+  return '';
+}
+
+async function linkedRevisions(token, base) {
+  const grouped = new Map();
+  const limit = 500;
+  for (let offset = 0; ; offset += limit) {
+    const rows = await read(token, base + '&style_id=not.is.null&select=style_id,id,created_at,bytes' +
+      '&order=created_at.desc,id.desc&limit=' + limit + '&offset=' + offset);
+    for (const r of rows) {
+      if (!r.style_id) continue;
+      const list = grouped.get(r.style_id) || [];
+      if (list.length < 100) list.push({ id: r.id, created_at: r.created_at, bytes: r.bytes });
+      grouped.set(r.style_id, list);
+    }
+    if (rows.length < limit) return grouped;
+  }
+}
+
 export default async function library(req) {
   const origin = new URL(req.url).origin;
   if (req.method !== 'POST' || !isVeniaOrigin(origin) ||
@@ -47,9 +82,29 @@ export default async function library(req) {
       return reply({ approved: true });
     }
     const scope = '?workspace_id=eq.' + encodeURIComponent(workspace);
+    const base = '/rest/v1/venia_clo_revisions' + scope;
+    const product = '/rest/v1/venia_module_data' + scope + '&module=eq.product&select=styles:data->styles';
+    if (body.action === 'inline-photo' && typeof body.style === 'string') {
+      const rows = await read(token, product);
+      const style = (rows[0]?.styles || []).find(s => s?.id && String(s.id) === body.style);
+      const photo = style && photoFor(style);
+      return photo?.startsWith('data:') ? reply({ photo }) : denied();
+    }
+    if (body.action === 'catalog') {
+      const [rows, linked] = await Promise.all([read(token, product), linkedRevisions(token, base)]);
+      const styles = (rows[0]?.styles || []).filter(s => s?.id).map(s => ({
+        id: String(s.id), name: String(s.name || s.id), code: String(s.styleId || s.code || ''),
+        season: String(s.season || ''), category: String(s.category || ''),
+        colors: String(s.colors || ''), fabric: String(s.fabric || ''),
+        photo: String(s.photoUrl || '').startsWith('data:image/') ? 'inline:' + s.id : photoFor(s),
+        revisions: linked.get(String(s.id)) || [],
+      }));
+      return reply({ workspace: current.name, expires: exp, styles });
+    }
+    // Keep the text-only endpoint for previously installed plug-ins.
     if (body.action === 'styles') {
       // Project only the labels needed by CLO. RLS still runs under the signed-in user.
-      const result = await read(token, '/rest/v1/venia_module_data' + scope + '&module=eq.product&select=styles:data->styles');
+      const result = await read(token, product);
       const term = String(body.query || '').trim().slice(0,120).toLowerCase();
       const styles = (result[0]?.styles || []).filter(s => s?.id).map(s => ({
         id: String(s.id), code: String(s.styleId || s.code || ''), name: String(s.name || s.id)
@@ -57,7 +112,6 @@ export default async function library(req) {
         .sort((a,b) => a.name.localeCompare(b.name));
       return reply({ workspace: current.name, styles });
     }
-    const base = '/rest/v1/venia_clo_revisions' + scope;
     if (body.action === 'revisions' && typeof body.style === 'string' && body.style.length) {
       const filter = encodeURIComponent(body.style);
       const revisions = await read(token, base + '&style_id=eq.' + filter +
