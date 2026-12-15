@@ -1,13 +1,17 @@
 # Publish from CLO to coreOS
 
-CLO Connect opens a native tool window in CLO. A designer signs in through the usual coreOS browser session, chooses an authorized workspace, reviews the archive in CLO and confirms publication. Deploy Previews use a private test destination with no Product style ID. Live publishing requires an explicit `clo-connect-live` entitlement and a Product style. Live revisions appear in CLO Connect and in **CLO revisions** within the Product style editor.
+CLO Connect opens a dockable panel in CLO, with a tool window fallback. A designer signs in through the usual coreOS browser session, chooses an authorized workspace, reviews the archive in CLO and confirms publication. Deploy Previews use a private test destination with no Product style ID. Live publishing requires an explicit `clo-connect-live` entitlement and a Product style. Live revisions appear in CLO Connect and in **CLO revisions** within the Product style editor.
 
-## Connect to the existing VENIA OS Supabase project
+## Install once for a designer
+
+Download **CLO plug-in** from CLO Connect and extract the ZIP into a permanent folder. In **Plugins → Plug-in Manager → + ADD**, select `coreos_clo_connect.py`, name it **CLO Connect**, choose its position and click **OK**. Launch it from **Plugins → CLO Connect**. Close CLO to replace the file for an update. Keep preview and production installations separate. The designer ZIP contains only the plug-in and instructions. [CLO registration guide](https://developer.clo3d.com/register.html)
+
+## Administrator setup for the existing VENIA OS Supabase project
 
 1. Confirm the project shown in Supabase matches the project URL in VENIA OS’s cloud settings. In that project, apply [the CLO Connect migration](../../supabase/migrations/20261215_clo_connect_publish.sql), followed by [the test uploads migration](../../supabase/migrations/20261215b_clo_connect_test_uploads.sql). On a project already using CLO Connect, run **Enable CLO test uploads.cmd** from the Windows ZIP to apply the latter migration.
 2. Deploy the [CLO Connect Edge Function](../../supabase/functions/clo-connect/index.ts) to that same project. It uses Supabase's built-in server credentials. Disable the gateway's legacy JWT check for this function. The function authenticates the desktop's random device credential and checks the browser-approved workspace, style and Product access on each request.
 3. Enable the module by setting the VENIA workspace's `venia_entitlements` row for `clo-connect` to `on` or an active `trial`. The module requires an active tenant and Product access. Product editors and workspace owners or admins can publish. Authorized Product viewers can download revisions while the module is enabled.
-4. Build the standalone panel for the browser deployment and the Supabase project. In CLO, open a saved test garment. From **Edit → Python Script**, open the generated file and click **Run Script**.
+4. Build the standalone panel for the browser deployment and the Supabase project. The Netlify build generates the designer and administrator downloads using the deployment origin.
 
 ```sh
 supabase functions deploy clo-connect --project-ref unxfaeqjskzzmhyrekqx --no-verify-jwt
@@ -29,10 +33,17 @@ select
 
 ## Publish a test revision
 
-1. Click **Connect** in CLO. Match the confirmation code in the Deploy Preview, select the workspace and click **Approve test upload**.
-2. Return to CLO, click **Check connection** and save the open project in CLO. Click **Prepare package** and review the file list and findings. The panel checks the saved state, copies the saved ZPRJ byte for byte, and confirms that the saved file and the active project still match at the end.
-3. Click **Publish** and confirm the destination. Click **Check upload** to see the receipt. If the upload is interrupted, use **Publish** again while the connection and prepared package are still open.
-4. Click **View revisions**, then download the ZIP under **Test uploads**. The ZIP contains the native project, available CAD and visual derivatives, captured structured evidence and a manifest with file hashes and probe findings.
+1. Open a saved test garment. In **Plugins → CLO Connect**, click **Connect to coreOS**. Match the confirmation code, select the workspace and click **Approve test upload**.
+2. Return to CLO and click **Check connection & prepare**. Review the target, file types, schematic count and warnings. The panel checks for unsaved edits and copies the saved ZPRJ byte for byte. It checks the active project path and original file after collection.
+3. Choose **Send test upload** and confirm. A successful upload opens the revision in your browser. Use **Check upload** for a receipt or retry. An interrupted upload retries the same package.
+4. To revisit an upload, choose **View revision** in CLO Connect. Drag to rotate, zoom, reset or select an image. Check the details, pattern assignments, measurement export and findings. Use **Download ZIP** for the original evidence.
+
+The review opens the private ZIP through the signed-in user's existing Storage access. It loads one archive at a time into browser memory, checks displayed file sizes and SHA-256 against the manifest, skips extracting native and CAD files and blocks external GLB resources. Existing project PNGs remain viewable. Older revisions need a fresh test export for new views. Missing fields and failed exports require manual review. Measurements retain CLO’s original labels and units.
+
+### Check the desktop capture
+
+- Run a comparison with Schematic Render initially off and then on. The plug-in requests four 1600 × 1600 turntable images with Schematic Render enabled, plus a current-view thumbnail. Confirm the images show the garment, seam lines and intended avatar visibility. Check the render setting, camera, active project and saved state afterwards. The plug-in blocks upload if it cannot confirm restoration after changing Schematic Render.
+- Check the active colorway, widths, piece areas and fabric assignments against CLO. Test a garment with points of measure and compare the exported CSV with the 2D and 3D readings. Size names alone cannot verify grading. No BOM or production record is updated.
 
 ## Acceptance checks
 

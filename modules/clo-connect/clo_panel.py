@@ -76,7 +76,7 @@ def upload_archive(url, archive):
 
 
 STATE_MESSAGES = {
-    "waiting": "Approve the workspace and Product style in the browser, then check the connection again.",
+    "waiting": "Approve in your browser, then try again.",
     "expired": "This connection expired. Click Connect to start again.",
     "revoked": "Publishing access changed. Check workspace access and connect again.",
     "missing_style": "The Product style is no longer available. Connect again and choose a style.",
@@ -113,6 +113,11 @@ def prepare_package(directory, collect=run_desktop):
             captured[name] = entry
         elif entry["status"] != "not_run":
             findings.append({"capability": name, "status": entry["status"]})
+    settings = report["desktop_probe"]["schematic"]
+    if settings.get("restored") is False:
+        raise RuntimeError("Check Schematic Render in CLO. Its original setting could not be restored.")
+    if "schematic" in captured and len(captured["schematic"]["files"]) < settings["requested_views"]:
+        findings.append({"capability": "schematic", "status": "incomplete"})
     if "project" not in captured:
         raise RuntimeError("CLO could not export the native ZPRJ. Save a test copy and try again.")
     if report["desktop_probe"]["source_unchanged_on_disk"] is not True:
@@ -123,7 +128,7 @@ def prepare_package(directory, collect=run_desktop):
         "schema": 1,
         "source_application": "CLO",
         "source_build": report["host_build"],
-        "export_settings": {key: report["desktop_probe"][key] for key in ("native_project", "dxf")},
+        "export_settings": {key: report["desktop_probe"][key] for key in ("native_project", "dxf", "schematic")},
         "files": [],
         "findings": findings,
         "limitations": [
@@ -158,135 +163,149 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     site = site_origin(site)
     supabase_url = site_origin(supabase_url)
     browser = site + "/modules/clo-connect/"
-    window = gui_api.CreateToolWindow(TITLE, 535, 500)
-    label = gui_api.AddLabel(window, "Connect to coreOS to choose your workspace and style.")
-    actions = gui_api.AddRow(window)
+    preview = bool(re.fullmatch(r"deploy-preview-\d+--[^.]+\.netlify\.app", urlsplit(site).hostname, re.I))
+    dock = getattr(gui_api, "CreateDockPanel", None)
+    window = (dock("CLO Connect", "right", "coreos_clo_connect") if dock else 0)
+    if not window:
+        window = gui_api.CreateToolWindow(TITLE, 410, 430)
+    header = gui_api.AddLabel(window, "")
     details = gui_api.AddTextArea(window, "", True)
-    state = {"secret": None, "destination": None, "folder": None,
-             "archive": None, "manifest": None, "worker": None, "receipt": None}
     results = Queue()
-    buttons = {}
+    state = {}
 
     def show(message):
-        gui_api.SetWidgetText(label, message)
+        gui_api.SetWidgetValue(details, message)
 
-    def render():
-        busy = state["worker"] is not None
-        ready = state["destination"] is not None
-        available = state["archive"] is not None and state["receipt"] is None
-        for key, enabled in {
-            "connect": not busy, "check": bool(state["secret"]) and not busy and not ready,
-            "prepare": ready and not busy and not available and state["receipt"] is None,
-            "publish": available and not busy,
-            "progress": busy,
-            "compare": not busy,
-        }.items():
-            gui_api.SetWidgetEnabled(buttons[key], enabled)
+    def step(name, title, action):
+        state["step"] = name
+        gui_api.SetWidgetText(header, title)
+        gui_api.SetWidgetText(primary, action)
+        gui_api.SetWidgetVisible(reset, name not in ("start", "upload"))
+        gui_api.SetWidgetEnabled(tools, name != "upload")
+
+    def start():
+        if "folder" in state:
+            state["folder"].cleanup()
+        state.clear()
+        gui_api.SetWidgetText(reset, "Start over")
+        step("start", "Test upload" if preview else "Publish a revision", "Connect to coreOS")
+        show(("Private test · No Product style will change." if preview else "Choose your style in coreOS.") +
+             "\n\nSave your garment in CLO first.\n\nIncludes the project, 3D model, snapshots, "
+             "patterns and garment details. You’ll review the package before sending.")
 
     def connect():
-        state.update(secret=secrets.token_hex(32), destination=None, archive=None, manifest=None, receipt=None)
-        state["folder"] = None
+        state["secret"] = secrets.token_hex(32)
         device = sha256(state["secret"].encode("ascii")).hexdigest()
+        step("pair", "1 / 3   Approve in your browser", "Check connection & prepare")
+        state["code"] = device[:8].upper()
+        show("Match this code in coreOS\n\n" + state["code"] + "\n\n" + site +
+             "\n\nAfter approval, return here to prepare the saved project.")
         webbrowser.open(browser + "#" + device)
-        show("Confirm the code in coreOS, then click Check connection.")
-        gui_api.SetWidgetValue(details, "Confirmation code: " + device[:8].upper() + "\n" + site)
-        render()
-
-    def check():
-        try:
-            result = device_request(supabase_url, state["secret"], "status")
-            if result.get("state") == "approved":
-                state["destination"] = result
-                show("Connected. Save your project in CLO, then prepare the package.")
-                gui_api.SetWidgetValue(details, "Workspace: " + result["workspaceName"] + "\nDestination: " + result["style"])
-            else:
-                show(STATE_MESSAGES.get(result.get("state"), "Start a new connection in CLO."))
-        except Exception as error:
-            show(str(error))
-        render()
 
     def prepare():
+        target = device_request(supabase_url, state["secret"], "status")
+        if target.get("state") != "approved":
+            show(state["code"] + "\n\n" + STATE_MESSAGES.get(target.get("state"), "Connect again."))
+            return
+        if preview and target["style"] != "Test upload":
+            raise RuntimeError("Only test uploads are allowed in this preview. Start over.")
+        folder = tempfile.TemporaryDirectory(prefix="coreos-clo-")
         try:
-            state["folder"] = tempfile.TemporaryDirectory(prefix="coreos-clo-")
-            archive, manifest = prepare_package(Path(state["folder"].name))
-            state.update(archive=archive, manifest=manifest)
-            sizes = {}
-            for item in manifest["files"]:
-                suffix = Path(item["path"]).suffix.lstrip(".").upper()
-                sizes[suffix] = sizes.get(suffix, 0) + 1
-            target = state["destination"]
-            lines = ["Workspace: " + target["workspaceName"], "Destination: " + target["style"],
-                     "Package: " + ", ".join("%s × %d" % entry for entry in sorted(sizes.items())),
-                     "Total: %.1f MiB" % (archive.stat().st_size / (1024 * 1024))]
-            if "DXF" in sizes:
-                lines.append("DXF grading and pattern geometry still need review.")
-            lines.extend(item["capability"] + ": " + item["status"] for item in manifest["findings"])
-            gui_api.SetWidgetValue(details, "\n".join(lines))
-            show("Review the package, then click Publish.")
-        except Exception as error:
-            state["folder"] = None
-            show(str(error))
-        render()
+            archive, manifest = prepare_package(Path(folder.name))
+        except Exception:
+            folder.cleanup()
+            raise
+        state.update(folder=folder, archive=archive, destination=target)
+        files = manifest["files"]
+        formats = sorted({Path(f["path"]).suffix[1:].upper() for f in files})
+        views = sum(f["capability"] == "schematic" for f in files)
+        lines = [target["workspaceName"] + "  /  " + target["style"],
+                 "CLO " + manifest["source_build"] + "  ·  %.1f MiB" % (archive.stat().st_size / 1048576),
+                 "", "  ·  ".join(formats), "%d schematic views" % views]
+        if "DXF" in formats:
+            lines.append("Check DXF grades and curves before use.")
+        labels = {"pom": "Measurements", "glb": "3D model", "schematic": "Schematic views"}
+        for item in manifest["findings"]:
+            key = item["capability"]
+            lines.append(labels.get(key, key.title()) + " — " + item["status"])
+        state["summary"] = "\n".join(lines)
+        step("review", "2 / 3   Review your package", "Send test upload" if preview else "Publish revision")
+        show(state["summary"])
+
+    def review_url(target, receipt=None):
+        url = browser + "?workspace=" + quote(target["workspace"], safe="")
+        return url + ("&revision=" + quote(receipt, safe="") if receipt else "")
+
+    def publish():
+        target = state["destination"]
+        if not gui_api.AskConfirm(TITLE, "Send this package to %s in %s?" %
+                                  (target["style"], target["workspaceName"]), "Send", "Cancel"):
+            return
+        secret, folder = state["secret"], state["folder"]
+        filename = state["archive"].name
+
+        def upload():
+            # Keep the temporary directory alive even if the panel closes.
+            try:
+                receipt = publish_package(supabase_url, secret, Path(folder.name) / filename)
+            except Exception as error:
+                results.put((False, str(error)))
+                return
+            results.put((True, receipt))
+            webbrowser.open(review_url(target, receipt))
+
+        step("upload", "3 / 3   Sending to coreOS", "Check upload")
+        show("Your revision will open in the browser when ready. You can keep working in CLO.")
+        Thread(target=upload, daemon=True).start()
 
     def progress():
         try:
             success, message = results.get_nowait()
         except Empty:
-            show("Uploading to coreOS. You can keep working and check again shortly.")
+            show("Still uploading. Your revision will open in coreOS when ready.")
             return
-        state["worker"] = None
         if success:
-            state.update(receipt=message, archive=None, folder=None)
-            show("Published to coreOS.")
-            gui_api.SetWidgetValue(details, "Revision: " + message)
+            state["receipt"] = message
+            state.pop("folder").cleanup()
+            step("done", "Sent to coreOS", "View revision")
+            gui_api.SetWidgetText(reset, "New upload")
+            show("Revision " + message[:8] + "\n\n" + state["summary"])
         else:
-            show(message)
-        render()
-
-    def publish():
-        target = state["destination"]
-        if not gui_api.AskConfirm(TITLE, "Publish this package to %s in %s?" %
-                                  (target["style"], target["workspaceName"]), "Publish revision", "Cancel"):
-            return
-        secret, folder = state["secret"], state["folder"]
-        archive_name = state["archive"].name
-
-        def upload():
-            # CLO host APIs stay on the GUI thread. Only HTTP and file reads run here.
-            try:
-                results.put((True, publish_package(supabase_url, secret, Path(folder.name) / archive_name)))
-            except Exception as error:
-                results.put((False, str(error)))
-
-        state["worker"] = Thread(target=upload, daemon=True)
-        state["worker"].start()
-        show("Uploading to coreOS. Click Check upload for the result.")
-        render()
+            step("review", "Upload interrupted", "Retry upload")
+            show(message + "\n\n" + state["summary"])
 
     def revisions():
-        target = state["destination"]
-        webbrowser.open(browser + ("?workspace=" + quote(target["workspace"]) if target else ""))
+        target = state.get("destination")
+        webbrowser.open(review_url(target, state.get("receipt")) if target else browser)
 
     def compare():
         try:
             directory = Path(tempfile.mkdtemp(prefix="coreos-dxf-"))
             compare_dxf_exports(directory)
-            show("Saved both DXFs for a local reimport comparison.")
-            gui_api.SetWidgetValue(details, str(directory))
             if hasattr(os, "startfile"):
                 os.startfile(str(directory))
+            else:
+                show(str(directory))
+        except Exception as error:
+            show(str(error) + "\n\n" + state.get("summary", ""))
+
+    def advance():
+        gui_api.SetWidgetEnabled(primary, False)
+        try:
+            {"start": connect, "pair": prepare, "review": publish,
+             "upload": progress, "done": revisions}[state["step"]]()
         except Exception as error:
             show(str(error))
+        finally:
+            gui_api.SetWidgetEnabled(primary, True)
 
-    for key, label_text, callback in [
-        ("connect", "Connect", connect), ("check", "Check connection", check),
-        ("prepare", "Prepare package", prepare), ("publish", "Publish", publish),
-        ("progress", "Check upload", progress), ("revisions", "View revisions", revisions),
-        ("compare", "Compare DXF exports", compare),
-    ]:
-        parent = actions if key in ("connect", "check", "prepare") else window
-        buttons[key] = gui_api.AddButton(parent, label_text, callback)
-    render()
+    primary = gui_api.AddButton(window, "", advance)
+    reset = gui_api.AddButton(window, "Start over", start)
+    gui_api.AddSeparator(window)
+    tools = gui_api.AddRow(window)
+    gui_api.AddButton(tools, "Revisions", revisions)
+    gui_api.AddButton(tools, "Compare DXF exports", compare)
+    start()
     gui_api.ShowWindow(window)
 
 

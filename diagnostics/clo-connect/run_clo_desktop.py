@@ -18,10 +18,10 @@ DXF_BOUNDS_PER_PATTERN = 2
 def saved_project(utility):
     raw_path = utility.GetProjectFilePath()
     if not raw_path or raw_path == "NULL":
-        raise ValueError("Open a saved, disposable ZPRJ project before running the diagnostic.")
+        raise ValueError("Open a saved ZPRJ project in CLO first.")
     source = Path(raw_path).resolve()
     if source.suffix.lower() != ".zprj" or not source.is_file():
-        raise ValueError("Open a saved, disposable ZPRJ project before running the diagnostic.")
+        raise ValueError("Open a saved ZPRJ project in CLO first.")
     check = getattr(utility, "CheckZPRJForUnsavedChanges", None)
     if not callable(check):
         raise RuntimeError("CLO cannot verify the project's save state on this build.")
@@ -94,10 +94,20 @@ def run_desktop(output_dir, load_module=importlib.import_module):
         if not active_project_is_source():
             raise RuntimeError("CLO switched the active project during the diagnostic")
 
+    def optional_number(method, *args):
+        try:
+            number = method(*args)
+            if isinstance(number, (int, float)) and 0 < number < float("inf"):
+                return number
+        except Exception:
+            pass
+        return None  # Preserve the inventory when a measurement is unavailable.
+
     def read_patterns():
         pattern = load_module("pattern_api")
         pieces = [
-            {"index": index, "name": pattern.GetPatternPieceName(index)}
+            {"index": index, "name": pattern.GetPatternPieceName(index),
+             "area_mm2": optional_number(getattr(pattern, "GetPatternPieceArea", None), index)}
             for index in range(pattern.GetPatternCount())
         ]
         try:
@@ -123,8 +133,14 @@ def run_desktop(output_dir, load_module=importlib.import_module):
 
     def read_fabrics():
         fabric = load_module("fabric_api")
+        try:
+            current = load_module("export_api").GetCurrentColorwayIndex()
+        except Exception:
+            current = None
+        width = getattr(fabric, "GetFabricWidth", None)
         return {"scope": "current colorway", "fabrics": [
-            {"index": index, "name": fabric.GetFabricName(index)}
+            {"index": index, "name": fabric.GetFabricName(index),
+             "width_mm": optional_number(width, current, index) if current is not None else None}
             for index in range(fabric.GetFabricCount(True))
         ]}
 
@@ -162,13 +178,55 @@ def run_desktop(output_dir, load_module=importlib.import_module):
         result = load_module("export_api").ExportThumbnail3D(str(directory / "fixture.png"))
         checked_output(directory, result, ".png")
 
+    def export_pom(directory):
+        require_source_project()
+        result = load_module("export_api").ExportPOM(True, str(directory / "measurements.csv"))
+        checked_output(directory, result, ".csv")
+
+    schematic = {"requested_views": 4, "status": "unavailable"}
+
+    def export_schematic(directory):
+        require_source_project()
+        api = load_module("export_api")
+        previous = utility.GetSchematicRender()
+        if not isinstance(previous, bool):
+            raise RuntimeError("Cannot read the original Schematic Render setting.")
+        schematic["status"] = "failed"
+        try:
+            if not previous:
+                utility.SetSchematicRender(True)
+            if utility.GetSchematicRender() is not True:
+                raise RuntimeError("CLO could not enable Schematic Render.")
+            result = api.ExportTurntableImages(str(directory / "schematic.png"), 4, 1600, 1600, 0)
+            if not result:
+                raise ValueError("CLO returned no schematic images.")
+            for image in ([result] if isinstance(result, str) else result):
+                suffix = Path(image).suffix.lower()
+                if suffix not in (".png", ".jpg", ".jpeg"):
+                    raise ValueError("Unsupported turntable image format.")
+                checked_output(directory, image, suffix)
+            if utility.GetSchematicRender() is not True:
+                raise RuntimeError("Schematic Render changed during capture.")
+            schematic["status"] = "captured"
+        finally:
+            # run_diagnostic records optional failures. Restoration failure must
+            # also block the package, even when the image export itself failed.
+            schematic["restored"] = False
+            if not previous or utility.GetSchematicRender() is not previous:
+                utility.SetSchematicRender(previous)
+            schematic["restored"] = utility.GetSchematicRender() is previous
+
     readers = {
-        "patterns": (API_INDEX + " · GetPatternCount, GetPatternPieceName, GetPatternOutlinePoints", read_patterns),
+        "colorways": (API_INDEX + " · GetColorwayNameList, GetCurrentColorwayIndex", lambda: {
+            "names": load_module("export_api").GetColorwayNameList(),
+            "current": load_module("export_api").GetCurrentColorwayIndex(),
+        }),
+        "patterns": (API_INDEX + " · GetPatternCount, GetPatternPieceName, GetPatternPieceArea, GetPatternOutlinePoints", read_patterns),
         "grading": (API_INDEX + " · GetGradingSizeNameList", lambda: {
             "size_names": load_module("pattern_api").GetGradingSizeNameList(),
             "limitations": ["Size names only"],
         }),
-        "fabrics": (API_INDEX + " · GetFabricCount, GetFabricName", read_fabrics),
+        "fabrics": (API_INDEX + " · GetFabricCount, GetFabricName, GetFabricWidth", read_fabrics),
         "assignments": (API_INDEX + " · GetPatternPieceFabricIndex", read_assignments),
         "trims": (API_INDEX + " · GetTrimStyleListWithIndex", lambda: {
             "project_trim_styles": json.loads(utility.GetTrimStyleListWithIndex()),
@@ -179,6 +237,8 @@ def run_desktop(output_dir, load_module=importlib.import_module):
         "project": (API_INDEX + " · GetProjectFilePath and CheckZPRJForUnsavedChanges", export_project),
         "dxf": (API_INDEX + " · ExportDXF; " + OPTIONS + " · ExportDxfOption", export_dxf),
         "glb": (API_INDEX + " · ExportGLB; " + OPTIONS + " · ImportExportOption", export_glb),
+        "pom": (API_INDEX + " · ExportPOM", export_pom),
+        "schematic": (API_INDEX + " · GetSchematicRender, SetSchematicRender, ExportTurntableImages", export_schematic),
         "thumbnail": (API_INDEX + " · ExportThumbnail3D", export_thumbnail),
     }
     root = run_diagnostic(
@@ -191,6 +251,7 @@ def run_desktop(output_dir, load_module=importlib.import_module):
         "target_build": TARGET_BUILD,
         "source_before": before,
         "native_project": "saved_file_copy",
+        "schematic": schematic,
         "dxf": {"format": "ASTM", "units": "mm", "bounding_box": "per_pattern"},
     }
     try:

@@ -20,7 +20,7 @@ import tempfile
 
 READS = (
     "gui_panel", "library_window", "patterns", "grading", "fabrics", "trims",
-    "assignments", "measurements", "nesting", "asset_identity",
+    "assignments", "colorways", "measurements", "nesting", "asset_identity",
 )
 EXPORTS = {
     "garment": {".zpac"},
@@ -28,6 +28,8 @@ EXPORTS = {
     "glb": {".glb"},
     "digital_fabric": {".zfab", ".jfab"},
     "thumbnail": {".png"},
+    "schematic": {".png", ".jpg", ".jpeg"},
+    "pom": {".csv"},
     # Some hosts may change the active project when exporting a native copy.
     "project": {".zprj"},
 }

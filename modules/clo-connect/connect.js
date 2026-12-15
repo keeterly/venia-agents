@@ -1,13 +1,17 @@
+import { renderReview } from './review.js';
+
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',
   'style', 'style-fields', 'test-destination', 'approve', 'refresh', 'filtered', 'all-revisions',
-  'revisions-heading', 'revisions'].map(id => [id, element(id)]));
+  'revisions-heading', 'revisions', 'review', 'review-body', 'stamp', 'revision-title', 'close-review', 'mode'].map(id => [id, element(id)]));
 const device = location.hash.slice(1);
 const pairing = /^[a-f0-9]{64}$/.test(device);
 const testOnly = /^deploy-preview-\d+--[^.]+\.netlify\.app$/i.test(location.hostname);
 const bucket = 'venia-clo-connect';
 const requestedWorkspace = new URLSearchParams(location.search).get('workspace');
 const requestedStyle = new URLSearchParams(location.search).get('style');
+let requestedRevision = new URLSearchParams(location.search).get('revision');
+let activeReview;
 let sb, workspaces = [], styles = [], connected = false, loading = 0;
 
 function status(message) { ui.status.textContent = message; }
@@ -45,7 +49,39 @@ async function download(item, button) {
   }
 }
 
+function closeReview() {
+  activeReview?.abort();
+  activeReview = null;
+  ui.review.hidden = true;
+  ui['review-body'].replaceChildren();
+}
+
+async function review(item) {
+  closeReview();
+  activeReview = new AbortController();
+  const { signal } = activeReview;
+  const body = ui['review-body'];
+  ui.review.hidden = false;
+  ui.stamp.textContent = new Date(item.created_at).toLocaleString() + ' · ' + item.id.slice(0, 8);
+  ui['revision-title'].textContent = item.style_name;
+  body.textContent = 'Opening private revision…';
+  ui.review.focus({ preventScroll: true });
+  ui.review.scrollIntoView({ block: 'start' });
+  try {
+    const blob = value(await sb.storage.from(bucket).download(item.object_path, {}, { signal, cache: 'no-store' }));
+    if (signal.aborted) return;
+    if (blob.size !== Number(item.bytes)) throw new Error('Size mismatch');
+    await renderReview(body, blob, signal);
+  } catch {
+    if (!signal.aborted) {
+      body.textContent = 'This revision could not be previewed. Refresh or download the ZIP to inspect it.';
+    }
+  }
+}
+
+ui['close-review'].addEventListener('click', closeReview);
 async function loadWorkspace() {
+  closeReview();
   const workspace = workspaces.find(item => item.id === ui.company.value);
   const request = ++loading;
   ui.pair.hidden = true;
@@ -57,7 +93,7 @@ async function loadWorkspace() {
   ui.filtered.hidden = !filter;
   ui['all-revisions'].href = '?workspace=' + encodeURIComponent(workspace.id);
   try {
-    let query = sb.from('venia_clo_revisions').select('id,style_id,style_name,object_path,created_at')
+    let query = sb.from('venia_clo_revisions').select('id,style_id,style_name,object_path,bytes,created_at')
       .eq('workspace_id', workspace.id);
     query = testOnly ? query.is('style_id', null) : query.not('style_id', 'is', null);
     if (filter) query = query.eq('style_id', requestedStyle);
@@ -77,8 +113,20 @@ async function loadWorkspace() {
       const button = document.createElement('button');
       button.textContent = 'Download ZIP';
       button.addEventListener('click', () => download(row, button));
-      item.append(label, button);
+      const view = document.createElement('button');
+      view.textContent = 'View revision';
+      view.className = 'primary';
+      view.addEventListener('click', () => review(row));
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      actions.append(view, button);
+      item.append(label, actions);
       ui.revisions.append(item);
+    }
+    if (requestedRevision && workspace.id === requestedWorkspace) {
+      const row = rows.find(item => item.id === requestedRevision);
+      requestedRevision = null;
+      if (row) review(row);
     }
     if (!rows.length) {
       const empty = document.createElement('li');
@@ -90,7 +138,7 @@ async function loadWorkspace() {
     if (testOnly) ui.approve.disabled = !canPair;
     else filterStyles();
     ui.pair.hidden = !canPair;
-    status(connected ? 'Approved. Return to CLO and click Check connection.' :
+    status(connected ? 'Approved. Return to CLO and click Check connection & prepare.' :
       pairing && !canPair ? 'You need Product publishing access in this workspace.' : '');
   } catch {
     if (request === loading) status('Could not load this workspace. Refresh to retry.');
@@ -115,7 +163,7 @@ ui.pair.addEventListener('submit', async event => {
     connected = true;
     ui.pair.hidden = true;
     history.replaceState(null, '', location.pathname + '?workspace=' + encodeURIComponent(workspace));
-    status('Approved. Return to CLO and click Check connection.');
+    status('Approved. Return to CLO and click Check connection & prepare.');
   } catch (error) {
     status(testOnly && error.code === 'PGRST202'
       ? 'Enable test uploads from the Windows setup ZIP, then refresh this page.'
@@ -130,6 +178,7 @@ async function start() {
   ui['style-fields'].hidden = testOnly;
   ui['test-destination'].hidden = !testOnly;
   if (testOnly) {
+    ui.mode.hidden = false;
     ui['revisions-heading'].textContent = 'Test uploads';
     ui.approve.textContent = 'Approve test upload';
   }
@@ -148,6 +197,16 @@ async function start() {
     status('Sign in with your coreOS account to continue.');
     return;
   }
+  sb.auth.onAuthStateChange((event, current) => {
+    if (event === 'SIGNED_OUT' || (current && current.user.id !== session.user.id)) {
+      ++loading;
+      closeReview();
+      ui.revisions.replaceChildren();
+      ui.workspace.hidden = true;
+      ui.signin.hidden = false;
+      status('Your account changed. Reload CLO Connect to continue.');
+    }
+  });
   workspaces = value(await sb.rpc('venia_clo_workspaces'));
   if (!workspaces.length) {
     status('CLO Connect is unavailable for your workspaces. Ask your workspace administrator about access.');

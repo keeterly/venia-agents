@@ -39,6 +39,11 @@ def build_download(output, site):
     with TemporaryDirectory() as temp:
         panel = Path(temp) / "coreos_clo_connect.py"
         build(panel, site)
+        # Designers only need the plugin, never the administrator SQL or CLI setup.
+        plugin = output.with_name("clo-connect-plugin.zip")
+        with ZipFile(plugin, "w", compression=ZIP_DEFLATED) as archive:
+            archive.write(panel, panel.name)
+            archive.write(MODULE / "install-plugin.txt", "Start here.txt")
         with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
             archive.writestr("Setup CLO Connect.cmd", installer.replace("\n", "\r\n"))
             archive.writestr("Enable CLO test uploads.cmd", updater.replace("\n", "\r\n"))

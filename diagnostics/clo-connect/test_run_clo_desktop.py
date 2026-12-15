@@ -17,17 +17,21 @@ class DesktopTests(unittest.TestCase):
         self.source.write_bytes(b"test source")
         self.current = str(self.source)
         self.dirty = False
+        self.schematic = False
         self.dxf_bounds = []
         self.modules = {
             "utility_api": SimpleNamespace(
                 GetProjectFilePath=lambda: self.current,
                 CheckZPRJForUnsavedChanges=lambda: self.dirty,
+                GetSchematicRender=lambda: self.schematic,
+                SetSchematicRender=lambda enabled: setattr(self, "schematic", enabled),
                 GetMajorVersion=lambda: 2026,
                 GetMinorVersion=lambda: 2,
                 GetPatchVersion=lambda: 202,
                 GetTrimStyleListWithIndex=lambda: '[{"index":0,"name":"Button"}]',
             ),
             "pattern_api": SimpleNamespace(
+                GetPatternPieceArea=lambda i: 1200.0,
                 GetPatternCount=lambda: 1,
                 GetPatternPieceName=lambda index: "Front",
                 GetPatternOutlinePoints=lambda index: [[0.0, 0.0], [10.0, 0.0]],
@@ -35,10 +39,15 @@ class DesktopTests(unittest.TestCase):
                 GetGradingSizeNameList=lambda: ["S", "M", "L"],
             ),
             "fabric_api": SimpleNamespace(
+                GetFabricWidth=lambda color, i: 1450,
                 GetFabricCount=lambda current_colorway: int(current_colorway),
                 GetFabricName=lambda index: "Shell",
             ),
             "export_api": SimpleNamespace(
+                GetColorwayNameList=lambda: ["Ivory", "Black"],
+                GetCurrentColorwayIndex=lambda: 1,
+                ExportTurntableImages=self.turntable,
+                ExportPOM=lambda include_3d, path: self.write(path, b"Length,100") if include_3d else "",
                 ExportDXF=self.export_dxf,
                 ExportGLB=self.export_glb,
                 ExportThumbnail3D=lambda path: self.write(
@@ -54,6 +63,12 @@ class DesktopTests(unittest.TestCase):
     def write(self, path, data):
         Path(path).write_bytes(data)
         return path
+
+    def turntable(self, path, count, width, height, start):
+        self.assertTrue(self.schematic)
+        self.assertEqual((count, width, height, start), (4, 1600, 1600, 0))
+        return [self.modules["export_api"].ExportThumbnail3D(
+            str(Path(path).with_name(f"view{i}.png"))) for i in range(count)]
 
     def export_dxf(self, path, options):
         self.assertEqual(options.m_ExportDXFFormatType, 1)
@@ -75,12 +90,17 @@ class DesktopTests(unittest.TestCase):
         report = json.loads(path.read_text())
         return path.parent, report, {r["capability"]: r["status"] for r in report["results"]}
 
-    def test_collects_inventory_and_three_exports(self):
+    def test_collects_inventory_and_exports(self):
         folder, report, statuses = self.run_probe()
         self.assertEqual(report["host_build"], "2026.2.202")
         self.assertTrue(report["desktop_probe"]["source_unchanged_on_disk"])
         self.assertTrue(report["desktop_probe"]["active_project_matches_source"])
-        self.assertEqual(report["status_counts"]["captured"], 9)
+        self.assertEqual(report["status_counts"]["captured"], 12)
+        self.assertEqual(len(list((folder / "exports/schematic").glob("*.png"))), 4)
+        self.assertFalse(self.schematic)
+        self.assertTrue(report["desktop_probe"]["schematic"]["restored"])
+        self.assertEqual(json.loads((folder / "extracted/colorways.json").read_text())["current"], 1)
+        self.assertEqual(json.loads((folder / "extracted/fabrics.json").read_text())["fabrics"][0]["width_mm"], 1450)
         self.assertEqual(self.dxf_bounds, [2])
         self.assertEqual(report["desktop_probe"]["native_project"], "saved_file_copy")
         self.assertEqual((folder / "exports/project/fixture.zprj").read_bytes(), self.source.read_bytes())
@@ -89,6 +109,29 @@ class DesktopTests(unittest.TestCase):
         pattern = json.loads((folder / "extracted/patterns.json").read_text())
         self.assertEqual(pattern["outline_endpoints_mm"]["status"], "captured")
         self.assertEqual(self.source.read_bytes(), b"test source")
+
+    def test_schematic_failure_still_restores_and_captures_regular_thumbnail(self):
+        def fail(*args):
+            raise RuntimeError("export error")
+        self.modules["export_api"].ExportTurntableImages = fail
+        _, report, statuses = self.run_probe()
+        self.assertFalse(self.schematic)
+        self.assertTrue(report["desktop_probe"]["schematic"]["restored"])
+        self.assertEqual(statuses["schematic"], "failed")
+        self.assertEqual(statuses["thumbnail"], "captured")
+
+    def test_leaves_already_enabled_schematic_on(self):
+        self.schematic = True
+        _, _, statuses = self.run_probe()
+        self.assertEqual(statuses["schematic"], "captured")
+        self.assertTrue(self.schematic)
+
+    def test_unknown_schematic_state_never_toggles_or_labels_an_image(self):
+        del self.modules["utility_api"].GetSchematicRender
+        _, _, statuses = self.run_probe()
+        self.assertFalse(self.schematic)
+        self.assertEqual(statuses["schematic"], "failed")
+        self.assertEqual(statuses["thumbnail"], "captured")
 
     def test_missing_outline_method_preserves_piece_inventory(self):
         del self.modules["pattern_api"].GetPatternOutlinePoints
@@ -151,5 +194,5 @@ class DesktopTests(unittest.TestCase):
 
     def test_requires_saved_zprj(self):
         self.current = "NULL"
-        with self.assertRaisesRegex(ValueError, "saved, disposable ZPRJ"):
+        with self.assertRaisesRegex(ValueError, "saved ZPRJ"):
             self.run_probe()
