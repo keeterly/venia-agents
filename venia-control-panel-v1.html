@@ -23022,67 +23022,119 @@ function veniaSwapHTML(el, html){
   return true;
 }
 
+function productionStyleOrder(po, run){
+  // Dates describe the recorded work window. A lone date stays a point on the timeline.
+  const milestones = run ? rsSteps(po).flatMap(k => {
+    const m = (po.ms||{})[k];
+    if (!rsCalendarIso(m?.date)) return [];
+    return Number.isFinite(m.spanDays) && m.spanDays >= 0
+      ? [rsBarStart(m,''), m.date] : [m.date];
+  }) : tlPlainLane(po).map(step => step.to);
+  const placed = String(po.placedAt || '').slice(0,10);
+  const target = rsCalendarIso(po.inStockBy) ? po.inStockBy : po.deliverBy;
+  const dates = [...milestones,placed,target].filter(rsCalendarIso).sort();
+  return {po,run,start:dates[0] || '',end:dates.at(-1) || ''};
+}
+
 function productionStylesHTML(pos, season){
   const styles = new Map((STATE.styles||[]).filter(Boolean).map(s => [s.id, s]));
   const groups = new Map();
-  const today = rsIso(new Date());
-  const sooner = (a,b) => a.date.localeCompare(b.date);
   for (const po of pos){
     if (!poOpen(po) || po.type === 'fabric' || po.type === 'trim') continue;
     const orderSeason = String(po.season||'').trim();
     if (season && orderSeason && !po.oneOff && orderSeason !== season) continue;
     const run = rsIsRun(po);
-    const state = run ? rsRunState(po) : null;
-    const next = run ? state.next : tlPlainLane(po).filter(step => !step.done)
-      .map(step => ({label:step.label,date:step.to})).sort(sooner)[0];
-    const stockBy = rsCalendarIso(po.inStockBy) ? po.inStockBy : '';
-    const deliverBy = rsCalendarIso(po.deliverBy) ? po.deliverBy : '';
-    const late = (state && state.status === 'late') || (next && next.date < today)
-      || (run && (stockBy || deliverBy) && rsDeliveryCheck(po).tone === 'bad');
-    const rank = late ? 0 : state && state.status === 'risk' ? 1 : next ? 2 : 3;
+    const order = productionStyleOrder(po,run);
     const items = (po.items||[]).length ? po.items : [{styleId:po.styleId}];
     const seen = new Set();
     for (const item of items){
       const styleId = (run && po.styleId) || item.styleId;
-      const name = styles.get(styleId)?.name || item.name || 'Style not linked';
+      const style = styles.get(styleId);
+      const name = style?.name || item.name || 'Style not linked';
       const key = styleId || 'po:'+po.id+':'+name;
       if (seen.has(key)) continue;
       seen.add(key);
-      if (!groups.has(key)) groups.set(key,{name,style:styles.get(styleId),orders:[]});
-      groups.get(key).orders.push({po,run,next,stockBy,deliverBy,rank});
+      if (!groups.has(key)) groups.set(key,{name,style,orders:[]});
+      groups.get(key).orders.push(order);
     }
   }
-  const rows = Array.from(groups.values(), g => {
-    const rank = Math.min(...g.orders.map(o => o.rank));
-    const next = g.orders.map(o => o.next).filter(Boolean).sort(sooner)[0];
-    const stockBy = g.orders.map(o => o.stockBy).filter(Boolean).sort()[0];
-    const deliverBy = g.orders.map(o => o.deliverBy).filter(Boolean).sort()[0];
-    return {...g,rank,next,stockBy,deliverBy};
-  }).sort((a,b) => a.rank-b.rank || a.name.localeCompare(b.name));
-  const tags = ['Needs attention','Due soon','Scheduled','No open milestone dated'];
-  const tone = ['var(--red)','var(--amber)','var(--ink)','var(--muted)'];
-  return `<section class="po-style-overview" aria-label="Styles in production" style="margin:0 0 22px">
+  const rows = [...groups.values()].sort((a,b) => a.name.localeCompare(b.name)
+    || String(a.style?.styleId || '').localeCompare(String(b.style?.styleId || '')));
+  rows.forEach(g => g.orders.sort((a,b) => Number(!a.start)-Number(!b.start) || a.start.localeCompare(b.start)));
+  const dates = rows.flatMap(g => g.orders.flatMap(o => [o.start,o.end])).filter(Boolean).sort();
+  const dated = dates.length > 0;
+  const today = rsIso(new Date());
+  const first = rsBack(dates[0] || today,4), last = rsBack(dates.at(-1) || today,-4);
+  const pct = date => 100*rsDaysBetween(first,date)/rsDaysBetween(first,last);
+  const ticks = rsCalendarTicks(first,last);
+  const dayFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric'});
+  const grid = dated ? ticks.slice(1,-1).map(date => `<i class="po-style-gridline" aria-hidden="true" style="left:${pct(date)}%"></i>`).join('') : '';
+  const todayLine = dated && today >= first && today <= last
+    ? `<i class="po-style-today" aria-hidden="true" style="left:${pct(today)}%"></i>` : '';
+  const drawOrder = (order,g) => {
+    const {po,run,start,end} = order;
+    const status = PO_STATUSES[po.status] || po.status || 'Draft';
+    const caption = (run && po.colour) || po.vendor || po.id;
+    const period = !start ? 'No dates' : start === end ? veniaDate(start,'year')
+      : veniaDate(start,'year')+' to '+veniaDate(end,'year');
+    const label = slEsc([g.name,po.id,status,period].join(' · '));
+    const type = !start ? ' is-undated' : start === end ? ' is-point' : '';
+    return `<div class="po-style-lane">${grid}${todayLine}
+      <button type="button" class="po-style-bar${type}${status === 'Draft' ? ' is-draft' : ''}"
+        data-order="${slEsc(po.id)}" data-start="${start}" data-end="${end}" title="${label}" aria-label="${label}"
+        ${start ? `style="left:${pct(start)}%;width:${pct(end)-pct(start)}%"` : ''}
+        onclick="${run ? 'rsOpen' : 'poOpenModal'}(this.dataset.order)">
+        ${slEsc(start ? caption : caption+' · No dates')}
+      </button>
+    </div>`;
+  };
+  return `<section class="po-style-overview" aria-label="Styles in production">
     <style>
       html.vn-on #production-content.vn-pp-on > .po-style-overview{display:none}
-      .po-style-overview th,.po-style-overview td{font-size:13px;letter-spacing:normal}
-      .po-style-overview small{display:block;font-size:12px;color:var(--muted)}
-      .po-style-overview .po-style-orders{display:flex;flex-wrap:wrap;gap:4px}
-      .po-style-overview .po-style-orders button{font-size:12px;letter-spacing:normal;text-transform:none}
+      .po-style-overview{margin:0 0 22px}
+      .po-style-overview h2{margin:0;font-size:17px;font-weight:600}
+      .po-style-overview h2 span,.po-style-caption{font-size:13px;font-weight:400;color:var(--muted)}
+      .po-style-caption{margin:3px 0 10px}
+      .po-style-scroll{--style-col:210px;overflow-x:auto;scroll-padding-inline-start:var(--style-col);border:1px solid var(--border);border-radius:var(--vn-r,12px);background:var(--bg)}
+      .po-style-sheet{min-width:590px}
+      .po-style-sheet.is-undated{min-width:0}
+      .po-style-row{display:grid;grid-template-columns:var(--style-col) minmax(0,1fr);border-top:1px solid var(--border)}
+      .po-style-name,.po-style-heading{position:sticky;left:0;z-index:3;padding:8px 10px;background:var(--bg);border-right:1px solid var(--border);font-size:14px;overflow-wrap:anywhere}
+      .po-style-name{display:flex;flex-direction:column;justify-content:center}
+      .po-style-name small{font-size:12px;color:var(--muted)}
+      .po-style-heading,.po-style-head{background:var(--bg-off);font-weight:600}
+      .po-style-head{border-top:0;min-height:34px}
+      .po-style-axis,.po-style-lanes{min-width:0;margin:0 12px}
+      .po-style-axis,.po-style-lane{position:relative}
+      .po-style-axis time{position:absolute;top:8px;font-size:12px;white-space:nowrap;transform:translateX(-50%)}
+      .po-style-axis time:first-child{transform:none}
+      .po-style-axis time:last-child{transform:translateX(-100%)}
+      .po-style-axis time::after{content:'';position:absolute;left:50%;top:19px;height:7px;border-left:1px solid var(--border-mid)}
+      .po-style-axis time:first-child::after{left:0}
+      .po-style-axis time:last-child::after{left:auto;right:0}
+      .po-style-lane{height:32px}
+      .po-style-lane:only-child{height:100%;min-height:36px}
+      .po-style-gridline,.po-style-today{position:absolute;inset-block:0;border-left:1px solid var(--border);pointer-events:none}
+      .po-style-today{border-color:var(--red)}
+      .po-style-bar{position:absolute;top:50%;transform:translateY(-50%);min-width:18px;height:24px;border:1px solid var(--ink);border-radius:5px;padding:0 5px;background:var(--ink);color:var(--bg);font:inherit;font-size:12px;line-height:1;letter-spacing:normal;text-transform:none;white-space:nowrap;text-align:left;text-overflow:ellipsis;overflow:hidden;cursor:pointer}
+      .po-style-bar.is-draft{background:var(--bg-off);color:var(--ink);border-style:dashed}
+      .po-style-bar.is-point{width:24px;transform:translate(-50%,-50%);font-size:0;background:transparent;border-color:transparent}
+      .po-style-bar.is-point::after{content:'';position:absolute;left:50%;top:50%;width:9px;height:9px;transform:translate(-50%,-50%) rotate(45deg);background:var(--ink);border:1px solid var(--ink)}
+      .po-style-bar.is-point.is-draft::after{background:var(--bg-off);border-style:dashed}
+      .po-style-bar.is-undated{position:relative;background:var(--bg);color:var(--muted);border-color:var(--border);max-width:100%}
+      .po-style-bar:hover,.po-style-bar:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+      @media(max-width:650px){.po-style-scroll{--style-col:128px}.po-style-name,.po-style-heading{font-size:13px}}
     </style>
-    <h2 style="margin:0 0 10px;font-size:17px;font-weight:600">Styles in production
-      <span style="font-size:13px;font-weight:400;color:var(--muted)">${rows.length}</span>
-    </h2>
-    ${rows.length ? `<div class="tbl-wrap"><table class="stack-tbl"><thead><tr>
-      <th scope="col">Style</th><th scope="col">Schedule</th><th scope="col">Next milestone</th><th scope="col">Nearest targets</th><th scope="col">Open runs and POs</th>
-    </tr></thead><tbody>${rows.map(g => `<tr>
-      <td data-label="Style"><strong>${slEsc(g.name)}</strong>${g.style ? `<small>${slEsc([g.style.styleId,g.style.season].filter(Boolean).join(' · '))}</small>` : ''}</td>
-      <td data-label="Schedule" style="color:${tone[g.rank]}">${tags[g.rank]}</td>
-      <td data-label="Next milestone">${g.next ? `${slEsc(g.next.label)}<small>${slEsc(veniaDate(g.next.date))}</small>` : '—'}</td>
-      <td data-label="Nearest targets">${[g.stockBy && 'In stock ' + veniaDate(g.stockBy),g.deliverBy && 'Delivery ' + veniaDate(g.deliverBy)].filter(Boolean).map(slEsc).join('<br>') || '—'}</td>
-      <td data-label="Open runs and POs"><div class="po-style-orders">${g.orders.map(({po,run}) =>
-        `<button type="button" class="btn btn-ghost btn-sm" data-order="${slEsc(po.id)}" onclick="${run ? 'rsOpen' : 'poOpenModal'}(this.dataset.order)">${slEsc(po.id)} · ${slEsc(PO_STATUSES[po.status] || 'Draft')}</button>`
-      ).join('')}</div></td>
-    </tr>`).join('')}</tbody></table></div>` : '<p style="font-size:13px;color:var(--muted)">No open runs or garment orders.</p>'}
+    <h2>Styles in production <span>${rows.length}</span></h2>
+    ${rows.length ? `<p class="po-style-caption">${dated ? 'Select a bar to open its run or PO. Dashed bars are drafts.' : 'Open a run or PO to set its dates.'}${todayLine ? ' The red line marks today.' : ''}</p>
+      <div class="po-style-scroll" tabindex="0" role="region" aria-label="Production timeline"><div class="po-style-sheet${dated ? '' : ' is-undated'}">
+        ${dated ? `<div class="po-style-row po-style-head"><div class="po-style-heading">Style</div>
+          <div class="po-style-axis">${ticks.map(date => `<time datetime="${date}" style="left:${pct(date)}%" title="${slEsc(veniaDate(date,'year'))}">${dayFormat.format(new Date(date+'T12:00:00'))}</time>`).join('')}</div></div>` : ''}
+        ${rows.map(g => `<div class="po-style-row">
+          <div class="po-style-name"><strong>${slEsc(g.name)}</strong>${g.style ? `<small>${slEsc([g.style.styleId,g.style.season].filter(Boolean).join(' · '))}</small>` : ''}</div>
+          <div class="po-style-lanes">${g.orders.map(order => drawOrder(order,g)).join('')}</div>
+        </div>`).join('')}
+      </div></div>` : '<p class="po-style-caption">No open runs or garment orders.</p>'}
   </section>`;
 }
 
@@ -25546,6 +25598,21 @@ window.rsGanttPointer=function(e){
   bar.addEventListener('pointermove',move);
   for(const name of ['pointerup','pointercancel','lostpointercapture'])bar.addEventListener(name,finish);
 };
+function rsCalendarTicks(first,last){
+  const span = Math.max(1,rsDaysBetween(first,last));
+  // Keep week marks on Mondays and use the exact bounds for both labels and bar positioning.
+  const weekStep = 7*Math.max(1,Math.ceil(span/42));
+  const edgeSpace = Math.max(4,Math.ceil(span/9));
+  const weekday = new Date(first+'T12:00:00').getDay();
+  const ticks = [first];
+  for (let offset = ((8-weekday)%7 || 7); offset < span; offset += weekStep){
+    const date = rsBack(first,-offset);
+    if (offset >= edgeSpace && span-offset >= edgeSpace) ticks.push(date);
+  }
+  if (ticks.length === 1 && span >= 8) ticks.push(rsBack(first,-Math.floor(span/2)));
+  ticks.push(last);
+  return ticks;
+}
 function rsGanttHTML(d,steps,editor,openEditors=new Set()){
   const today = rsIso(new Date());
   let previous = '';
@@ -25563,17 +25630,7 @@ function rsGanttHTML(d,steps,editor,openEditors=new Set()){
   const last = rsBack(dates.at(-1) || today,-3);
   const span = Math.max(1,rsDaysBetween(first,last));
   const pct = iso => 100*rsDaysBetween(first,iso)/span;
-  // Keep week marks on Mondays and use the exact bounds for both labels and bar positioning.
-  const weekStep = 7*Math.max(1,Math.ceil(span/42));
-  const edgeSpace = Math.max(4,Math.ceil(span/9));
-  const weekday = new Date(first+'T12:00:00').getDay();
-  const ticks = [first];
-  for (let offset = ((8-weekday)%7 || 7); offset < span; offset += weekStep){
-    const date = rsBack(first,-offset);
-    if (offset >= edgeSpace && span-offset >= edgeSpace) ticks.push(date);
-  }
-  if (ticks.length === 1 && span >= 8) ticks.push(rsBack(first,-Math.floor(span/2)));
-  ticks.push(last);
+  const ticks = rsCalendarTicks(first,last);
   const monthFormat = new Intl.DateTimeFormat('en-US',{month:'short',year:'numeric'});
   const months = [];
   const month = new Date(first+'T12:00:00');

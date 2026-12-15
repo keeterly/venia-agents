@@ -62,27 +62,31 @@ const productionContext = {
   PO_STATUSES: { draft:'Draft', placed:'Placed' },
   poOpen: p => !['received','cancelled'].includes(p.status),
   rsIsRun: p => p.kind==='restock',
-  rsRunState: p => ({next:p.next,status:''}),
-  rsDeliveryCheck: () => ({tone:'ok'}),
-  tlPlainLane: () => []
+  rsSteps: p => Object.keys(p.ms||{}).filter(k => p.stepSet?.[k] !== false),
+  tlPlainLane: p => p.exFactory ? [{to:p.exFactory}] : []
 };
 const overview = vm.runInNewContext([
-  line('function rsIso('), line('function rsCalendarIso('),
-  cut('function productionStylesHTML(', 'function renderProduction('),
+  line('function rsIso('),line('function rsBack('),line('function rsDaysBetween('),line('function rsCustomStep('),
+  cut('function rsCalendarIso(', 'window.rsStage = function'),
+  cut('function productionStyleOrder(', 'function renderProduction('),
   'productionStylesHTML'
 ].join('\n'),productionContext);
 const orders = [
   {id:'run-1',kind:'restock',styleId:'coat',season:'SS27',status:'draft'},
-  {id:'run-2',kind:'restock',styleId:'coat',season:'SS27',status:'placed',next:{label:'Cut',date:'2099-04-02'}},
-  {id:'garment-po',season:'FW27',status:'placed',items:[{styleId:'coat'},{styleId:'shirt'},{styleId:'shirt'}]},
+  {id:'run-2',kind:'restock',styleId:'coat',season:'SS27',status:'placed',inStockBy:'2099-04-12',
+    ms:{cut:{date:'2099-04-02',spanDays:2},fit:{date:'2099-01-01'}},stepSet:{fit:false}},
+  {id:'garment-po',season:'FW27',status:'placed',exFactory:'2099-04-03',items:[{styleId:'coat'},{styleId:'shirt'},{styleId:'shirt'}]},
   {id:'closed-po',status:'received',styleId:'closed'},
   {id:'fabric-po',type:'fabric',status:'placed',styleId:'closed'}
 ];
 const overviewHTML = overview(orders);
 assert.equal((overviewHTML.match(/<strong>Coat<\/strong>/g)||[]).length,1);
 assert.equal((overviewHTML.match(/data-order="garment-po"/g)||[]).length,2);
-assert.match(overviewHTML,/data-order="run-1"/);
-assert.match(overviewHTML,/Cut<small>2099-04-02/);
+assert.match(overviewHTML,/data-order="run-1" data-start="" data-end=""/);
+assert.match(overviewHTML,/data-order="run-2" data-start="2099-03-31" data-end="2099-04-12"/);
+assert.match(overviewHTML,/data-order="garment-po" data-start="2099-04-03" data-end="2099-04-03"/);
+assert.match(overviewHTML,/rsOpen\(this.dataset.order\)/);
+assert.match(overviewHTML,/poOpenModal\(this.dataset.order\)/);
 assert.doesNotMatch(overviewHTML,/Closed style|closed-po|fabric-po/);
 assert.doesNotMatch(overview(orders,'SS27'),/Shirt|garment-po/);
-console.log('PASS Production overview groups runs and garment POs by style and respects the season filter');
+console.log('PASS Production timeline groups runs and garment POs by style, uses recorded dates, and includes undated work');
