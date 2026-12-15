@@ -1213,6 +1213,8 @@
     });
     return hits;
   }
+  // Build 943: the weekly plan checks its captions with the same list.
+  VN.brandAvoidHits = (t) => safe(() => avoidHits(t), []);
   function checkBox(c){
     let box = $(':scope > .vn-br-check', c);
     if (!box) {
