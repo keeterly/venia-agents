@@ -29,6 +29,10 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 //                          are), cached for an hour and kept one row a day in
 //                          venia_instagram_insights so history outlives
 //                          Instagram's 90 days. READ ONLY like everything here.
+//   Build 937: the insights answer also carries `split` (the account's
+//                          reach by follower / non-follower and by format,
+//                          28 days) and `checkpoints` (each post's numbers on
+//                          its 2nd and 7th day). Still read only.
 //   {action:'authurl', insights:true} -> Build 922: the same authorization,
 //                          also asking for instagram_business_manage_insights
 //                          (read-only statistics; still no publishing).
@@ -301,10 +305,17 @@ async function collect(row: Record<string, unknown>, token: string) {
       if (!g.ok) notes.push("audience " + br + ": " + g.msg);
     });
     out.audience = demo;
+    // Build 937: where the reach came from. Account level only: Meta
+    // documents the follower / non-follower breakdown for the account's
+    // reach, not for one post. Each read may fail on its own; a missing
+    // number stays out (never 0) and the reason goes in notes.
+    out.split = await reachSplit(token, d28, now, notes);
   }
 
   // Each recent post, with its own numbers where the token can read them.
   const recent = media.slice(0, POSTS_READ);
+  // Build 937: once Instagram refuses `reposts`, later posts skip asking.
+  let noReposts = false;
   out.media = await pool(recent, 6, async (m) => {
     const kind = kindOf(m);
     const base: Record<string, unknown> = {
@@ -313,14 +324,18 @@ async function collect(row: Record<string, unknown>, token: string) {
       likes: num(m.like_count), comments: num(m.comments_count),
     };
     if (!hasInsights) return base;
+    // Build 937: each kind first asks with `reposts` too (Meta, Dec 2025);
+    // if Instagram refuses that set, the sets after it are the ones read
+    // before, so nothing that worked is lost.
     const sets = kind === "reel"
-      ? ["reach,views,saved,shares,total_interactions,ig_reels_avg_watch_time,reels_skip_rate", "reach,views,saved,shares,total_interactions", "reach,saved,shares"]
+      ? ["reach,views,saved,shares,reposts,total_interactions,ig_reels_avg_watch_time,reels_skip_rate", "reach,views,saved,shares,total_interactions,ig_reels_avg_watch_time,reels_skip_rate", "reach,views,saved,shares,total_interactions", "reach,saved,shares"]
       : kind === "carousel"
-        ? ["reach,views,saved,shares,total_interactions", "reach,saved,shares"]
-        : ["reach,views,saved,shares,total_interactions,follows,profile_visits", "reach,views,saved,shares,total_interactions", "reach,saved,shares"];
+        ? ["reach,views,saved,shares,reposts,total_interactions", "reach,views,saved,shares,total_interactions", "reach,saved,shares"]
+        : ["reach,views,saved,shares,reposts,total_interactions,follows,profile_visits", "reach,views,saved,shares,total_interactions,follows,profile_visits", "reach,views,saved,shares,total_interactions", "reach,saved,shares"];
     for (const metric of sets) {
+      if (noReposts && /reposts/.test(metric)) continue;
       const g = await graph("/" + m.id + "/insights", { metric }, token);
-      if (!g.ok) continue;
+      if (!g.ok) { if (/reposts/.test(metric) && !g.perm) noReposts = true; continue; }
       // deno-lint-ignore no-explicit-any
       for (const d of (g.j.data || []) as any[]) base[d.name] = one({ data: [d] });
       break;
@@ -329,8 +344,101 @@ async function collect(row: Record<string, unknown>, token: string) {
   });
   return out;
 }
+// Build 937: one breakdown answer as { dimension value(s): number }. Values
+// are matched to Meta's own dimension_keys, so the order of a combined
+// breakdown never matters.
+// deno-lint-ignore no-explicit-any
+function byKeys(j: any): { k: Record<string, string>; v: number }[] {
+  const b = (((j?.data || [])[0]?.total_value?.breakdowns) || [])[0];
+  if (!b) return [];
+  const keys: string[] = (b.dimension_keys || []).map(String);
+  // deno-lint-ignore no-explicit-any
+  return ((b.results || []) as any[]).map((r) => {
+    const k: Record<string, string> = {};
+    (r.dimension_values || []).forEach((v: unknown, i: number) => { k[keys[i] || String(i)] = String(v); });
+    return { k, v: Number(r.value) };
+  }).filter((r) => isFinite(r.v));
+}
+async function reachSplit(token: string, since: number, until: number, notes: string[]) {
+  const base = { period: "day", metric_type: "total_value", since: String(since), until: String(until) };
+  const ask = async (metric: string, breakdown: string) => {
+    const g = await graph("/me/insights", { ...base, metric, breakdown }, token);
+    if (!g.ok) { notes.push(metric + " by " + breakdown + ": " + g.msg); return null; }
+    return byKeys(g.j);
+  };
+  const [follow, format, both, fu] = await Promise.all([
+    ask("reach", "follow_type"),
+    ask("reach", "media_product_type"),
+    ask("reach", "media_product_type,follow_type"),
+    ask("follows_and_unfollows", "follow_type"),
+  ]);
+  const flat = (rows: { k: Record<string, string>; v: number }[] | null, key: string) => {
+    if (!rows || !rows.length) return null;
+    const o: Record<string, number> = {};
+    rows.forEach((r) => { const n = r.k[key]; if (n) o[n] = (o[n] || 0) + r.v; });
+    return Object.keys(o).length ? o : null;
+  };
+  let byFormat: Record<string, Record<string, number>> | null = null;
+  if (both && both.length) {
+    byFormat = {};
+    both.forEach((r) => {
+      const f = r.k.media_product_type, t = r.k.follow_type;
+      if (!f || !t) return;
+      (byFormat![f] = byFormat![f] || {})[t] = (byFormat![f][t] || 0) + r.v;
+    });
+    if (!Object.keys(byFormat).length) byFormat = null;
+  }
+  return {
+    since: new Date(since * 1000).toISOString(), until: new Date(until * 1000).toISOString(),
+    // { FOLLOWER, NON_FOLLOWER, UNKNOWN }: accounts reached, 28 days
+    reach: flat(follow, "follow_type"),
+    // { POST, CAROUSEL_CONTAINER, REEL, STORY, … }
+    reachByFormat: flat(format, "media_product_type"),
+    // { REEL: { FOLLOWER, NON_FOLLOWER }, … } where Meta allows both at once
+    reachByFormatFollow: byFormat,
+    // Kept as Meta answers it; Meta doesn't say which value means which.
+    followsRaw: fu && fu.length ? fu : null,
+  };
+}
+// Build 937: each post's numbers on its 2nd and 7th day, so a post can be
+// compared with others at the same age. Instagram gives only the numbers as
+// they stand now, so the daily row keeps them the day a post passes each
+// mark, carried forward from the row before. A reading is kept only while
+// the post is close to that age (within 2 days), so a post first seen long
+// after its 2nd day gets no day-2 number rather than a wrong one.
+const MARKS = [2, 7];
+const KEEP = ["reach", "views", "saved", "shares", "reposts", "total_interactions", "follows", "profile_visits", "likes", "comments"];
+// deno-lint-ignore no-explicit-any
+async function checkpoints(db: ReturnType<typeof admin>, data: any) {
+  const { data: rows } = await db.from("venia_instagram_insights")
+    .select("day, cp:data->checkpoints").order("day", { ascending: false }).limit(3);
+  // deno-lint-ignore no-explicit-any
+  const cp: Record<string, any> = {};
+  // oldest first, so the newest reading of the same mark wins
+  (rows || []).slice().reverse().forEach((r: Record<string, unknown>) => {
+    const c = (r.cp || {}) as Record<string, Record<string, unknown>>;
+    Object.keys(c).forEach((id) => { cp[id] = Object.assign({}, cp[id] || {}, c[id] || {}); });
+  });
+  const at = Date.parse(String(data.fetchedAt || "")) || Date.now();
+  // deno-lint-ignore no-explicit-any
+  ((data.media || []) as any[]).forEach((m) => {
+    const t = Date.parse(String(m.at || "")); if (!t) return;
+    const age = (at - t) / 86400000;
+    MARKS.forEach((n) => {
+      const key = "d" + n;
+      if (age < n || age > n + 2) return;
+      if (cp[m.id] && cp[m.id][key]) return;
+      const v: Record<string, unknown> = { day: data.day, age: Math.round(age * 10) / 10 };
+      KEEP.forEach((k) => { if (typeof m[k] === "number") v[k] = m[k]; });
+      (cp[m.id] = cp[m.id] || {})[key] = v;
+    });
+  });
+  return cp;
+}
 async function snapshot(db: ReturnType<typeof admin>, row: Record<string, unknown>, token: string) {
   const data = await collect(row, token);
+  try { (data as Record<string, unknown>).checkpoints = await checkpoints(db, data); }
+  catch (e) { (data.notes as string[]).push("checkpoints: " + String((e as Error).message)); }
   await db.from("venia_instagram_insights").upsert({
     day: data.day, ig_user_id: String(row.ig_user_id || ""), fetched_at: data.fetchedAt, data,
   });

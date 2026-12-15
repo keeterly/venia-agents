@@ -579,6 +579,16 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
           mod: 'product', run: true, open: later('rsOpen(' + q(po.id) + ')') });
       });
     }
+    // Build 938: Social plans posts in mkPosts now (the old calendar is
+    // empty), so the coming posts are listed from there too.
+    if (modOn('social')) arr(S.mkPosts).forEach(p => {
+      if (!p || ['published', 'archived'].indexOf(String(p.status || '')) >= 0 || onList['mkp|' + p.id]) return;
+      let w = ''; try { w = fn('socWhen') ? window.socWhen(p) : ''; } catch(e){ w = ''; }
+      const d = day10(w); if (!d) return;
+      const ready = p.status === 'approved' || p.status === 'scheduled';
+      put({ date: d, title: plain(p.title || 'A post'), sub: 'Social · ' + (ready ? 'Ready to post' : 'Planned post'),
+        mod: 'social', open: later("cpGoto('mk');setTimeout(function(){agNavGo('mk','social');setTimeout(function(){try{socOpenPost(" + q(p.id) + ")}catch(e){}},220)},150)") });
+    });
     if (modOn('social')) arr(S.mkCalendar).forEach(e => {
       if (String(e.status || '') === 'posted') return;
       const d = day10(e.date); if (!d) return;

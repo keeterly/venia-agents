@@ -130,6 +130,22 @@
       .map(a => ({ aid: a.id, name: a.filename || 'Photo', src: pic(a), thumb: pic(a), segs: [OWN], modified: a.createdAt || a.updatedAt || '' }));
     return own.concat(drive);
   }
+  // Build 938: which photos have already gone out, from the posts that are
+  // live (derived, nothing stored), so Choose from Photos can mark them and
+  // a weekly plan can prefer photos not posted yet. { asset id: ISO date }.
+  function postedPhotos(){
+    const out = Object.create(null);
+    (STATE.mkPosts || []).forEach(p => {
+      if (!p || p.status !== 'published') return;
+      const at = String(p.publishedAt || '');
+      const ids = (p.assetIds || []).concat(p.coverAssetId ? [p.coverAssetId] : [])
+        .concat(((p.carousel && p.carousel.slides) || []).map(s => s && s.assetId).filter(Boolean));
+      ids.forEach(a => { if (!out[a] || at > out[a]) out[a] = at; });
+    });
+    return out;
+  }
+  window.socPostedPhotos = postedPhotos;
+  const shortDay = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
   function library(id){
     const p = post(id); if (!p) return;
     try { if (typeof window.socDriveEnsure === 'function') window.socDriveEnsure(); } catch(e){}
@@ -162,8 +178,9 @@
         + '<span class="vn-sp-fimg">' + (t.cover ? '<img src="' + esc(thumb(t.cover.thumb)) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>'
         + '<span class="vn-sp-fname">' + esc(t.name) + '</span><span class="vn-sp-fn">' + t.n + ' photo' + (t.n === 1 ? '' : 's') + '</span></button>').join('') + '</div>';
       const shown = b.photos.slice(0, st.show);
+      const posted = postedPhotos();
       if (shown.length) {
-        h += '<div class="vn-sp-libg">' + shown.map(x => { const k = picked.indexOf(x.aid); return '<button type="button" class="vn-sp-libt' + (k >= 0 ? ' on' : '') + '" data-aid="' + esc(x.aid) + '" aria-label="' + esc(x.name) + '"><img src="' + esc(x.src) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="vn-sp-libn">' + (k >= 0 ? k + 1 : '') + '</span></button>'; }).join('') + '</div>';
+        h += '<div class="vn-sp-libg">' + shown.map(x => { const k = picked.indexOf(x.aid), was = posted[x.aid]; return '<button type="button" class="vn-sp-libt' + (k >= 0 ? ' on' : '') + '" data-aid="' + esc(x.aid) + '" aria-label="' + esc(x.name + (was ? ', posted ' + shortDay(was) : '')) + '"><img src="' + esc(x.src) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="vn-sp-libn">' + (k >= 0 ? k + 1 : '') + '</span>' + (was ? '<span class="vn-sp-used">Posted ' + esc(shortDay(was)) + '</span>' : '') + '</button>'; }).join('') + '</div>';
         if (b.photos.length > shown.length) h += '<div class="vn-sp-libmore"><button type="button" class="vn-sp-more" data-more="1">Show more (' + (b.photos.length - shown.length) + ' left)</button></div>';
       } else if (!b.folders.length) h += '<p class="vn-sp-libp">' + (b.search ? 'Nothing matches that.' : 'No photos in this folder.') + '</p>';
       // Build 815: the reading note goes last, so nothing above it moves when it goes.
