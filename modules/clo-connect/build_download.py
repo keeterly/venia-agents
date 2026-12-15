@@ -3,7 +3,6 @@
 import argparse
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from build_panel import build
@@ -36,23 +35,22 @@ def build_download(output, site):
     installer = (MODULE / "setup_windows.cmd").read_text(encoding="ascii")
     updater = (MODULE / "enable_test_uploads.cmd").read_text(encoding="ascii")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory() as temp:
-        panel = Path(temp) / "coreos_clo_connect.py"
-        build(panel, site)
-        # Designers only need the plugin, never the administrator SQL or CLI setup.
-        plugin = output.with_name("clo-connect-plugin.zip")
-        with ZipFile(plugin, "w", compression=ZIP_DEFLATED) as archive:
-            archive.write(panel, panel.name)
-            archive.write(MODULE / "install-plugin.txt", "Start here.txt")
-        with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
-            archive.writestr("Setup CLO Connect.cmd", installer.replace("\n", "\r\n"))
-            archive.writestr("Enable CLO test uploads.cmd", updater.replace("\n", "\r\n"))
-            archive.writestr("check-clo-connect.sql", CHECK_PROJECT)
-            archive.writestr("install-clo-connect.sql", migration.removesuffix("commit;\n") + VENIA_WORKSPACE)
-            archive.write(REPO / "supabase/migrations" / TEST_MIGRATION, "enable-test-uploads.sql")
-            archive.write(panel, panel.name)
-            function = "supabase/functions/clo-connect/index.ts"
-            archive.write(REPO / function, function)
+    panel = output.with_name("coreos_clo_connect.py")
+    build(panel, site)
+    # Designers only need the plugin, never the administrator SQL or CLI setup.
+    plugin = output.with_name("clo-connect-plugin.zip")
+    with ZipFile(plugin, "w", compression=ZIP_DEFLATED) as archive:
+        archive.write(panel, panel.name)
+        archive.write(MODULE / "install-plugin.txt", "Start here.txt")
+    with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("Setup CLO Connect.cmd", installer.replace("\n", "\r\n"))
+        archive.writestr("Enable CLO test uploads.cmd", updater.replace("\n", "\r\n"))
+        archive.writestr("check-clo-connect.sql", CHECK_PROJECT)
+        archive.writestr("install-clo-connect.sql", migration.removesuffix("commit;\n") + VENIA_WORKSPACE)
+        archive.write(REPO / "supabase/migrations" / TEST_MIGRATION, "enable-test-uploads.sql")
+        archive.write(panel, panel.name)
+        function = "supabase/functions/clo-connect/index.ts"
+        archive.write(REPO / function, function)
 
 
 if __name__ == "__main__":

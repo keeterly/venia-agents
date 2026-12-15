@@ -26,6 +26,7 @@ class PluginTests(unittest.TestCase):
         with ZipFile(folder / "clo-connect-plugin.zip") as package:
             self.assertEqual(set(package.namelist()), {"Start here.txt", "coreos_clo_connect.py"})
             code = package.read("coreos_clo_connect.py")
+        self.assertEqual((folder / "coreos_clo_connect.py").read_bytes(), code)
         self.gui = Mock()
         self.gui.AddButton.side_effect = lambda parent, label, callback: callback
         self.gui.AskConfirm.return_value = True
