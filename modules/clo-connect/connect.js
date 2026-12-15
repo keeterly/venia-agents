@@ -71,7 +71,7 @@ async function review(item) {
   const body = ui['review-body'];
   ui.review.hidden = false;
   ui['get-archive'].onclick = () => download(item, ui['get-archive']);
-  ui.stamp.textContent = new Date(item.created_at).toLocaleString() + ' · ' + item.id.slice(0, 8);
+  ui.stamp.textContent = 'From CLO · ' + when(item.created_at);   // Build 989: no code to decode
   ui['revision-title'].textContent = nameOf(item);
   body.textContent = 'Opening this version…';
   ui.review.focus({ preventScroll: true });
@@ -109,6 +109,13 @@ async function listUploads(workspace, request) {
 // Build 955: one word for one thing. Each send from CLO is a "version";
 // one with no product is "Not linked yet".
 function nameOf(row) { return row.style_id == null ? 'Not linked yet' : row.style_name; }
+// Build 988: "Dec 15, 9:22 AM", with the year only when it isn't this year.
+function when(at) {
+  const d = new Date(at), now = new Date();
+  const o = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+  if (d.getFullYear() !== now.getFullYear()) o.year = 'numeric';
+  return d.toLocaleString('en-US', o);
+}
 
 function paintUploads() {
   const term = ui['find-upload'].value.trim().toLowerCase();
@@ -123,11 +130,12 @@ function paintUploads() {
     const label = document.createElement('button');
     label.className = 'vn-row';
     const info = document.createElement('span');
+    // Build 988: a version reads as when it came from CLO, then what it is
+    // for (its product, or Not linked yet) and its size. No code to decode.
     const title = document.createElement('strong');
-    title.textContent = nameOf(row);
+    title.textContent = when(row.created_at);
     const date = document.createElement('small');
-    date.textContent = [new Date(row.created_at).toLocaleString(), row.id.slice(0, 8),
-      (row.bytes / 1048576).toFixed(1) + ' MB'].join(' · ');
+    date.textContent = [nameOf(row), (row.bytes / 1048576).toFixed(1) + ' MB'].join(' · ');
     info.append(title, date);
     const chevron = document.createElement('span');
     chevron.className = 'vn-chev';
@@ -135,11 +143,16 @@ function paintUploads() {
     chevron.setAttribute('aria-hidden', 'true');
     label.append(info, chevron);
     label.addEventListener('click', () => review(row));
-    const button = document.createElement('button');
-    button.textContent = library ? 'Get for CLO' : 'Download';
-    button.addEventListener('click', () => download(row, button));
-    button.className = 'vn-btn';
-    item.append(label, button);
+    item.append(label);
+    // Build 988: one action a row. Tapping a version opens it, with Download
+    // there; CLO's own library keeps its Get for CLO button.
+    if (library) {
+      const button = document.createElement('button');
+      button.textContent = 'Get for CLO';
+      button.addEventListener('click', () => download(row, button));
+      button.className = 'vn-btn';
+      item.append(button);
+    }
     ui.revisions.append(item);
   }
   if (!matches.length) {

@@ -169,6 +169,7 @@
     try { paintSeason(); } catch(e){ console.warn('[VN product] season', e); }
     try { if (curPage() === 'dashboard') paintLine(); } catch(e){ console.warn('[VN product] line', e); }
     try { if (curPage() === 'styles') paintStyles(); } catch(e){ console.warn('[VN product] styles', e); }
+    try { if (curPage() === 'samples') paintSamples(); } catch(e){ console.warn('[VN product] samples', e); }
     try { if (curPage() === 'dashboard' || curPage() === 'styles') paintFirst(curPage()); } catch(e){ console.warn('[VN product] first', e); }
     try { if (curPage() === 'production') paintProduction(); } catch(e){ console.warn('[VN product] production', e); }
     // Build 771: Timeline and Inventory as lists (production.js).
@@ -590,6 +591,33 @@
   function rowMargins(){
     $$('.mob-style-card .mob-margin.vn-est').forEach(el => { if (!el.classList.contains('vn-hide')) el.classList.add('vn-hide'); });
     $$('.mob-style-card .mob-margin:not(.vn-est)').forEach(el => { if (el.classList.contains('vn-hide')) el.classList.remove('vn-hide'); });
+  }
+  /* Build 990: Sample rounds. The round tabs become one "Round" pill (the
+     page's tabs are the only tabs), the count grid that said the same goes,
+     and each product is a row. The classic pills stay hidden and do the work. */
+  function paintSamples(){
+    const f = document.getElementById('samples-filters'); if (!f) return;
+    const pills = $$(':scope > .pill', f); if (!pills.length) return;
+    let b = $(':scope > .vn-smp-pill', f);
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.className = 'vn-smp-pill';
+      b.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; }
+        const counts = {}; (ST().styles || []).forEach(x => { if (x && x.status !== 'archived' && x.sample) counts[x.sample] = (counts[x.sample] || 0) + 1; });
+        VN.menu(b, [{ head: 'Round' }].concat($$(':scope > .pill', f).map(p => {
+          const lbl = (p.textContent || '').trim(), all = /^all$/i.test(lbl);
+          return { label: (all ? 'All rounds' : lbl) + (all ? '' : '  ' + (counts[lbl] || 0)), on: p.classList.contains('active'),
+            run: () => { p.click(); VN.schedule(); setTimeout(VN.schedule, 120); } };
+        })));
+        const m = $('.vn-menu'), r = b.getBoundingClientRect();
+        if (m) { m.style.right = 'auto'; m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - m.offsetWidth - 8)) + 'px'; }
+      });
+      f.insertBefore(b, f.firstChild);
+    }
+    const on = pills.find(p => p.classList.contains('active')) || pills[0];
+    const lbl = (on.textContent || '').trim(), t = /^all$/i.test(lbl) ? 'All rounds' : lbl;
+    if (b.__t !== t) { b.__t = t; b.textContent = t; b.classList.toggle('on', !/^all$/i.test(lbl)); }
   }
   function paintStyles(){
     nextColumns();
