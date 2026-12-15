@@ -719,3 +719,4 @@ export function dataURLToBlob(dataURL) {
 export function blobToDataURL(blob) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 }
+export const sbClient = () => sb;
