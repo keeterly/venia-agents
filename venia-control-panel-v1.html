@@ -24307,8 +24307,12 @@ function rsGuide(d){
 }
 window.rsGo = function(id){
   const el = document.getElementById(id); if (!el) return;
+  const editor = el.closest('.rs-g-editor');
+  if (editor && editor.hidden){
+    const button = document.getElementById(editor.getAttribute('aria-labelledby'));
+    if (button) rsGanttToggle(button);
+  }
   try { el.scrollIntoView({ block:'center', behavior:'smooth' }); } catch(e){ el.scrollIntoView(); }
-  if (/^rs-ms-/.test(id)){ const n = el.querySelector('input'); if (n) setTimeout(() => n.focus(), 250); return; }
   if (el.focus) setTimeout(() => el.focus(), 250);
 };
 // Build 696: add a BOM line's material to Sourcing (or fill in its missing
@@ -25381,6 +25385,14 @@ window.rsGanttStartDate=function(k,start){
   const el=document.getElementById('rs-ms-'+k);
   if(el && el.value && start) rsGanttDates(k,start>el.value?el.value:start,el.value);
 };
+window.rsGanttToggle = function(button){
+  const editor = document.getElementById(button.getAttribute('aria-controls'));
+  if (!editor) return;
+  editor.hidden = !editor.hidden;
+  button.setAttribute('aria-expanded', String(!editor.hidden));
+  const owner = editor.querySelector('[id^="rs-mso-"]');
+  if (owner) document.getElementById('rs-g-owner-'+editor.dataset.step).textContent = owner.value.trim() || '—';
+};
 window.rsGanttAdd=function(ev){
   ev.preventDefault();
   const d=RS_DRAFT, label=String(ev.currentTarget.querySelector('input').value||'').trim().slice(0,100);
@@ -25390,7 +25402,7 @@ window.rsGanttAdd=function(ev){
   let k; do { k='extra_'+Date.now().toString(36)+Math.random().toString(36).slice(2,8); } while(ms[k]);
   ms[k]={label,date:'',done:false};
   rsRender(d.id || null);
-  document.getElementById('rs-ms-'+k)?.focus();
+  rsGo('rs-ms-'+k);
 };
 window.rsGanttPointer=function(e){
   if(e.button!==0 || e.isPrimary===false) return;
@@ -25398,10 +25410,14 @@ window.rsGanttPointer=function(e){
   const {k,from,end,first,span}=track.dataset, width=track.getBoundingClientRect().width;
   if(!width || !bar.setPointerCapture || !rsCalendarIso(from) || !rsCalendarIso(end)) return;
   e.preventDefault();
-  const mode=e.target.dataset.edge||'move', ptr=e.pointerId, x=e.clientX, label=track.nextElementSibling;
+  const mode=e.target.dataset.edge||'move', ptr=e.pointerId, x=e.clientX;
   let range=[from,end];
   const pct=iso=>100*rsDaysBetween(first,iso)/Number(span);
-  const draw=(a,b)=>{bar.style.left=pct(a)+'%';bar.style.width=Math.max(0,pct(b)-pct(a))+'%';if(label)label.textContent=a+' to '+b;};
+  const draw=(a,b)=>{
+    bar.style.left=pct(a)+'%';
+    bar.style.width=Math.max(0,pct(b)-pct(a))+'%';
+    bar.title=a+' to '+b;
+  };
   const move=ev=>{if(ev.pointerId!==ptr)return;range=rsBarDates(from,end,mode,Math.round((ev.clientX-x)*Number(span)/width));draw(...range);};
   const finish=ev=>{
     if(ev.pointerId!==ptr)return;
@@ -25414,36 +25430,98 @@ window.rsGanttPointer=function(e){
   bar.addEventListener('pointermove',move);
   for(const name of ['pointerup','pointercancel','lostpointercapture'])bar.addEventListener(name,finish);
 };
-function rsGanttHTML(d,steps,editor){
-  const today=rsIso(new Date());
-  let prev='';
-  const rows=steps.map(row=>{
-    const k=row[0], m=(d.ms||{})[k]||{}, end=rsCalendarIso(m.date)?m.date:'', custom=rsCustomStep(d,k), from=rsBarStart(m,custom?'':prev);
-    if(end && !custom)prev=end;
-    return {row,k,end,from,base:(d.msBase||{})[k]||''};
+function rsGanttHTML(d,steps,editor,openEditors=new Set()){
+  const today = rsIso(new Date());
+  let previous = '';
+  const rows = steps.map(row => {
+    const k = row[0], m = (d.ms||{})[k] || {};
+    const end = rsCalendarIso(m.date) ? m.date : '';
+    const custom = rsCustomStep(d,k);
+    const from = rsBarStart(m,custom ? '' : previous);
+    if (end && !custom) previous = end;
+    return {row,k,m,end,from,base:(d.msBase||{})[k] || ''};
   });
-  const dates=rows.flatMap(r=>[r.from,r.end,r.base]).filter(rsCalendarIso).sort();
+  const dates = rows.flatMap(r => [r.from,r.end,r.base]).filter(rsCalendarIso).sort();
   const hasTimeline = dates.length > 0;
-  const first=rsBack(dates[0]||today,3), last=rsBack(dates.at(-1)||today,-3), span=Math.max(1,rsDaysBetween(first,last));
-  const pct=iso=>100*rsDaysBetween(first,iso)/span;
-  const months=[], day=new Date(first+'T12:00:00');day.setDate(1);
-  while(rsIso(day)<=last && months.length<240){const v=rsIso(day);if(v>=first)months.push(v);day.setMonth(day.getMonth()+1);}
-  const todayLine=today>=first && today<=last ? '<i class="rs-g-today" style="left:'+pct(today)+'%" title="Today"></i>' : '';
-  const table=rows.map(({row,k,end,from,base})=>{
-    const fields = '<div class="rs-g-row"><div class="rs-g-fields">'+editor(row)+'</div>';
-    if (!end && !rsCalendarIso(base)) return fields+'</div>';
-    const done=rsMsDone(d,k), label=slEsc(rsStepLabel(d,k));
-    return fields+'<div class="rs-g-cell">'+
-      '<div class="rs-g-track" data-k="'+k+'" data-from="'+from+'" data-end="'+end+'" data-first="'+first+'" data-span="'+span+'">'+todayLine+
-      (rsCalendarIso(base)&&base!==end?'<i class="rs-g-plan" style="left:'+pct(base)+'%" title="First plan: '+slEsc(base)+'"></i>':'')+
-      (end?'<span class="rs-g-bar'+(done?' done':'')+'" style="left:'+pct(from)+'%;width:'+(pct(end)-pct(from))+'%;background:'+(done?'var(--green)':end<today?'var(--red)':'var(--ink)')+'" '+(done?'':'onpointerdown="rsGanttPointer(event)"')+' title="'+from+' to '+end+'">'+(done?'':'<i data-edge="left"></i><i data-edge="right"></i>')+'</span>':'')+
-      '</div><small class="rs-g-range">'+(end?from+' to '+end:'')+'</small>'+
-      (end?'<label class="rs-g-start">Starts <input type="date" value="'+from+'" max="'+end+'" aria-label="Start date for '+label+'" '+(done?'disabled':'')+' onchange="rsGanttStartDate(\''+k+'\',this.value || this.defaultValue)"></label>':'')+'</div></div>';
+  const first = rsBack(dates[0] || today,3);
+  const last = rsBack(dates.at(-1) || today,-3);
+  const span = Math.max(1,rsDaysBetween(first,last));
+  const pct = iso => 100*rsDaysBetween(first,iso)/span;
+  const months = [];
+  const day = new Date(first+'T12:00:00');
+  day.setDate(1);
+  while (rsIso(day) <= last && months.length < 240){
+    const date = rsIso(day);
+    if (date >= first) months.push(date);
+    day.setMonth(day.getMonth()+1);
+  }
+  const todayLine = today >= first && today <= last
+    ? `<i class="rs-g-today" style="left:${pct(today)}%" title="Today"></i>` : '';
+  const table = rows.map(({row,k,m,end,from,base}) => {
+    const done = rsMsDone(d,k), label = slEsc(rsStepLabel(d,k));
+    const status = done ? 'Done' : end && end < today ? 'Late' : 'Open';
+    const color = done ? 'var(--green)' : status === 'Late' ? 'var(--red)' : 'var(--ink)';
+    const open = openEditors.has(k);
+    const bar = end ? `<span class="rs-g-bar${done ? ' done' : ''}" style="left:${pct(from)}%;width:${pct(end)-pct(from)}%;background:${color}" ${done ? '' : 'onpointerdown="rsGanttPointer(event)"'} title="${from} to ${end}">${done ? '' : '<i data-edge="left"></i><i data-edge="right"></i>'}</span>` : '';
+    const plan = rsCalendarIso(base) && base !== end
+      ? `<i class="rs-g-plan" style="left:${pct(base)}%" title="First plan: ${slEsc(base)}"></i>` : '';
+    const track = end || plan
+      ? `<div class="rs-g-track" data-k="${k}" data-from="${from}" data-end="${end}" data-first="${first}" data-span="${span}">${todayLine}${plan}${bar}</div>`
+      : hasTimeline ? `<div class="rs-g-axis" aria-hidden="true">${todayLine}</div>` : '';
+    const start = end ? `<label class="rs-g-start">Start date <input type="date" value="${from}" max="${end}" aria-label="Start date for ${label}" ${done ? 'disabled' : ''} onchange="rsGanttStartDate('${k}',this.value || this.defaultValue)"></label>` : '';
+    return `<div class="rs-g-row">
+      <button type="button" id="rs-g-edit-${k}" class="rs-g-name" aria-expanded="${open}" aria-controls="rs-g-editor-${k}" onclick="rsGanttToggle(this)">
+        <span class="rs-g-dot" style="color:${color};background:${status === 'Open' ? 'transparent' : color}" role="img" aria-label="${status}" title="${status}"></span>
+        <span>${label}</span>
+      </button>
+      <span class="rs-g-owner" id="rs-g-owner-${k}">${slEsc(m.owner || '—')}</span>
+      ${track}
+      <div id="rs-g-editor-${k}" class="rs-g-editor" data-step="${k}" aria-labelledby="rs-g-edit-${k}" ${open ? '' : 'hidden'}>
+        ${editor(row)}${start}
+      </div>
+    </div>`;
   }).join('');
-  return '<style>.rs-gantt{border:1px solid var(--border);overflow-x:auto}.rs-gantt .rs-g-in{min-width:650px}.rs-gantt .rs-g-row{display:grid;grid-template-columns:minmax(300px,1fr) minmax(285px,1.15fr);align-items:center;border-bottom:1px solid var(--border)}.rs-gantt .rs-g-row:last-child{border-bottom:0}.rs-gantt.is-undated .rs-g-in{min-width:0}.rs-gantt.is-undated .rs-g-row{grid-template-columns:minmax(0,1fr)}.rs-g-fields,.rs-g-cell{padding:5px 10px;min-width:0}.rs-g-fields .rs-step{border-top:0!important}.rs-g-track{height:30px;position:relative;overflow:hidden;background:var(--bg-off)}.rs-g-today,.rs-g-plan{position:absolute;top:0;bottom:0;border-left:1px solid var(--red);pointer-events:none;z-index:3}.rs-g-plan{border-left:2px dashed var(--muted)}.rs-g-bar{position:absolute;top:5px;height:20px;min-width:25px;display:flex;justify-content:space-between;border-radius:3px;cursor:grab;touch-action:none;z-index:2}.rs-g-bar.done{cursor:default}.rs-g-bar:active{cursor:grabbing}.rs-g-bar i{width:9px;flex:0 0 9px;cursor:ew-resize;background:#fff5}.rs-g-range,.rs-g-start{font-size:11px;color:var(--muted);margin:4px 8px 0 0}.rs-g-start input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--border);padding:4px;min-height:28px}.rs-g-ticks{position:relative;height:20px}.rs-g-ticks span{position:absolute;font-size:10px;white-space:nowrap}@media(max-width:680px){.rs-gantt .rs-g-in{min-width:0}.rs-gantt .rs-g-row{grid-template-columns:minmax(0,1fr)}.rs-gantt .rs-g-header{display:none}.rs-g-cell{padding-top:0;padding-bottom:8px}}</style>'+
-    '<div class="rs-gantt'+(hasTimeline?'':' is-undated')+'"><div class="rs-g-in">'+
-    (hasTimeline?'<div class="rs-g-row rs-g-header" style="background:var(--bg-off)"><div class="rs-g-fields">Milestone details</div><div class="rs-g-cell"><div class="rs-g-ticks">'+months.map(v=>'<span style="left:'+pct(v)+'%">'+new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short'})+'</span>').join('')+'</div></div></div>':'')+
-    (table||'<p style="padding:10px">No milestones on this run yet. Add one below.</p>')+'</div></div>';
+  return `<style>
+    .rs-gantt{border:1px solid var(--border);overflow-x:auto}
+    .rs-g-in{min-width:560px}
+    .rs-g-row{display:grid;grid-template-columns:minmax(160px,215px) minmax(62px,100px) minmax(0,1fr);grid-template-rows:minmax(32px,auto);border-bottom:1px solid var(--border)}
+    .rs-g-row:last-child{border-bottom:0}
+    .rs-gantt.is-undated .rs-g-in{min-width:0}
+    .rs-gantt.is-undated .rs-g-row{grid-template-columns:minmax(150px,215px) minmax(0,1fr)}
+    .rs-g-header{align-items:center;background:var(--bg-off);font-size:11px;font-weight:600}
+    .rs-g-header>span,.rs-g-owner,.rs-g-name{padding:4px 8px}
+    .rs-g-owner{align-self:center;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+    .rs-g-name{display:flex;align-items:center;gap:7px;min-width:0;min-height:0;border:0;background:none;color:var(--ink);text-align:left;font-size:11px;line-height:1.25;letter-spacing:normal;text-transform:none;cursor:pointer}
+    .rs-g-name:hover span:last-child,.rs-g-name[aria-expanded=true] span:last-child{text-decoration:underline;text-underline-offset:2px}
+    .rs-g-dot{width:8px;height:8px;flex:0 0 8px;border:1px solid currentColor;border-radius:50%}
+    .rs-g-track,.rs-g-axis,.rs-g-ticks{position:relative;margin-right:9px;min-width:0}
+    .rs-g-track,.rs-g-ticks{overflow:hidden}
+    .rs-g-ticks{height:24px}
+    .rs-g-ticks span{position:absolute;top:5px;white-space:nowrap}
+    .rs-g-today,.rs-g-plan{position:absolute;inset-block:0;border-left:1px solid var(--red);pointer-events:none;z-index:3}
+    .rs-g-plan{border-left:2px dashed var(--muted)}
+    .rs-g-bar{position:absolute;top:50%;transform:translateY(-50%);height:13px;min-width:18px;display:flex;justify-content:space-between;border-radius:1px;cursor:grab;touch-action:none;z-index:2}
+    .rs-g-bar.done{min-width:4px;cursor:default}
+    .rs-g-bar:active{cursor:grabbing}
+    .rs-g-bar i{width:5px;flex:0 0 5px;cursor:ew-resize}
+    .rs-g-bar:hover i,.rs-g-bar:active i{background:#fff6}
+    .rs-g-editor{grid-column:1/-1;padding:2px 10px 9px;background:var(--bg-off)}
+    .rs-g-editor[hidden]{display:none}
+    .rs-g-editor .rs-step{border-top:0!important}
+    .rs-g-start{font-size:11px;color:var(--muted);margin-left:26px}
+    .rs-g-start input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--border);padding:4px;min-height:28px}
+    @media(max-width:680px){
+      .rs-g-in{min-width:360px}
+      .rs-g-row{grid-template-columns:125px 55px minmax(0,1fr)}
+      .rs-g-bar{height:19px}
+    }
+  </style>
+  <div class="rs-gantt${hasTimeline ? '' : ' is-undated'}"><div class="rs-g-in">
+    <div class="rs-g-row rs-g-header"><span>Milestone</span><span>Owner</span>
+      ${hasTimeline ? `<div class="rs-g-ticks">${months.map(date => `<span style="left:${pct(date)}%">${new Date(date+'T12:00:00').toLocaleDateString('en-US',{month:'short'})}</span>`).join('')}</div>` : ''}
+    </div>
+    ${table || '<p style="padding:10px">No milestones on this run yet. Add one below.</p>'}
+  </div></div>`;
 }
 window.rsStage = function(n){
   const el = document.getElementById('rs-st-' + n); if (!el) return;
@@ -25650,6 +25728,11 @@ function rsRender(id){
   const prev = document.getElementById('rs-modal');
   const keepScroll = prev ? ((prev.querySelector('.rs-main')||{}).scrollTop || 0) : 0;
   const keepWin = prev ? (prev.dataset.run || '') : '';
+  const sameRun = keepWin === (d.id || 'new');
+  const calendarScroll = sameRun ? (prev.querySelector('.rs-gantt')?.scrollLeft || 0) : 0;
+  const openMilestones = new Set(sameRun ? Array.from(
+    prev.querySelectorAll('.rs-g-editor:not([hidden])'), el => el.dataset.step
+  ) : []);
   if (prev) prev.remove();
   const st = rsStageInfo(d, s);
   const tone = (t) => t === 'ok' ? 'var(--green)' : t === 'warn' ? 'var(--amber)' : t === 'bad' ? 'var(--red)' : 'var(--muted)';
@@ -25718,10 +25801,10 @@ function rsRender(id){
             : 'Follows the run: placing it, the cut, ex-factory and receiving move it on.' + (d.id && rsCanUnplace(d) ? ' <button type="button" onclick="rsUnplace()" style="' + rsLinkCss + '">Back to draft</button>' : '') + (d.id && !rsRecv(d) ? ' <button type="button" onclick="rsCancel(true)" style="' + rsLinkCss + '">Cancel the run</button>' : '')}</div></div>
       </div>`;
   const stage6 = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        <div style="font-size:11px;color:var(--muted)">${d.inStockBy ? 'Milestones work back from ' + slEsc(veniaDate(d.inStockBy)) + '.' : 'Set In stock by to fill the calendar, or enter milestone finish dates individually.'}</div>
+        <div style="font-size:11px;color:var(--muted)">${d.inStockBy ? 'Milestones work back from ' + slEsc(veniaDate(d.inStockBy)) + '. ' : ''}Drag bars to move or resize them. Select a milestone to edit its dates and details.</div>
         <div style="display:flex;gap:6px"><button type="button" class="btn btn-ghost btn-sm" onclick="rsFillDates(false)">Fill blank dates</button><button type="button" class="btn btn-ghost btn-sm" onclick="rsFillDates(true)" title="Re-date every milestone that isn't done">Re-date all</button></div>
       </div>
-      ${rsGanttHTML(d,activeSteps,stepRow)}
+      ${rsGanttHTML(d,activeSteps,stepRow,openMilestones)}
       <datalist id="rs-owner-list">${rsOwnerNames(d).map(n => `<option value="${slEsc(n)}">`).join('')}</datalist><details style="margin:10px 0"><summary>Add or restore milestones</summary><form onsubmit="rsGanttAdd(event)" style="display:flex;gap:8px;margin:8px 0"><input name="name" type="text" maxlength="100" required placeholder="New milestone name" aria-label="New milestone name" style="${fld}"><button type="submit" class="btn btn-ghost btn-sm">Add</button></form>${hiddenSteps.length ? hiddenSteps.map(stepRow).join('') : '<p>No hidden milestones</p>'}</details>
       <div style="font-size:10px;color:var(--muted);margin-top:6px">Drag a bar to move it, or drag either end to resize it. Type dates to be exact. Untick a milestone to exclude it from this run; restore it below. The dashed mark is the first plan, and red marks today. Save the run to keep your changes. ${rsMaker(d) === 'cmt' ? `Dates work back from the in-stock date: about a week to finish, QC and pick up, two weeks when it's dyed, and the fabric's own lead (or ${RS_FABRIC_LEAD} days).` : `Dates use the lead above, the fabric's own lead (or ${RS_FABRIC_LEAD} days) and ${rsTransit(d)} days in transit${rsIsDomestic(d) ? ' (domestic)' : ''}.`}</div>`;
   const log = (s.sampleLog || []).slice().sort((a, b) => String(b.date||'').localeCompare(String(a.date||''))).slice(0, 6);
@@ -25852,7 +25935,8 @@ function rsRender(id){
   document.body.appendChild(ov);
   openModal('rs-modal');
   const main = ov.querySelector('.rs-main');
-  if (main && keepWin === (d.id || 'new') && keepScroll) main.scrollTop = keepScroll;
+  if (main && sameRun) main.scrollTop = keepScroll;
+  if (calendarScroll) ov.querySelector('.rs-gantt').scrollLeft = calendarScroll;
   if (main) {
     const mark = () => {
       const secs = [...main.querySelectorAll('.rs-sec')]; const top = main.getBoundingClientRect().top + 40;
