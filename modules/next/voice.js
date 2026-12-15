@@ -1145,10 +1145,13 @@
   // Build 819: a live post that came from a plan opens that plan (photos,
   // captions, Open on Instagram) instead of jumping straight to Instagram.
   const planOfLive = (id) => safe(() => (STATE.mkPosts || []).find(p => p && p.status === 'published' && String(p.igMediaId || '') === String(id)), null);
+  // Build 937: how a posted tile compares with your usual, once a week old.
+  const ratioOf = (id) => safe(() => (window.VN && VN.insights && VN.insights.ratioWord) ? VN.insights.ratioWord(id) : '', '') || '';
   function liveTile(m, first){
     const when = String(m.at || '').slice(0, 10);
     const plan = m.id ? planOfLive(m.id) : null;
-    const label = [KIND_WORD[m.kind] || 'Post', when ? socShort(when) : '', String(m.caption || '').replace(/\s+/g, ' ').slice(0, 90)].filter(Boolean).join(' · ');
+    const rw = m.id ? ratioOf(m.id) : '';
+    const label = [KIND_WORD[m.kind] || 'Post', when ? socShort(when) : '', rw ? 'reached ' + rw + ' your usual' : '', String(m.caption || '').replace(/\s+/g, ' ').slice(0, 90)].filter(Boolean).join(' · ');
     const href = igLink(m.permalink);
     const tag = href ? 'a' : 'span';
     return '<' + tag + ' class="vn-mk-lt' + (first ? ' vn-mk-lt0' : '') + '"' + (href ? ' href="' + esc(href) + '" target="_blank" rel="noopener noreferrer"' : '')
@@ -1157,6 +1160,7 @@
       + (m.mediaUrl ? '<img src="' + esc(m.mediaUrl) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' : '<span class="vn-mk-lt-t">' + esc(String(m.caption || 'Posted').slice(0, 48)) + '</span>')
       + (IG_ICON[m.kind] ? '<span class="vn-mk-lt-i">' + IG_ICON[m.kind] + '</span>' : '')
       + (first ? '<span class="vn-mk-lt-p">Posted</span>' : '')
+      + (rw ? '<span class="vn-mk-lt-r" aria-hidden="true">' + esc(rw) + '</span>' : '')
       + '</' + tag + '>';
   }
   document.addEventListener('click', ev => {
@@ -1211,7 +1215,7 @@
     if (Array.isArray(live)) {
       const shown = live.filter(m => m && m.onGrid !== false && !(m.kind === 'reel' && m.sharedToFeed === false));
       const hid = live.length - shown.length;
-      const sig = shown.map(m => m.id + '|' + String(m.mediaUrl || '').length + '|' + m.kind + '|' + ((planOfLive(m.id) || {}).id || '')).join(',');
+      const sig = shown.map(m => m.id + '|' + String(m.mediaUrl || '').length + '|' + m.kind + '|' + ((planOfLive(m.id) || {}).id || '') + '|' + ratioOf(m.id)).join(',');
       const mine = $$(':scope > .vn-mk-lt', g);
       if (g.__vnLiveSig !== sig || mine.length !== shown.length) {
         dropAll(mine);
@@ -1356,9 +1360,15 @@
       ub.addEventListener('click', () => { if (socUnmarkPosted(p.id)) socSheetClose('soc-post-modal'); });
       body.appendChild(ub);
     }
-    const sig = id + '|' + JSON.stringify(st);
+    // Build 937: a posted post shows how it did (day 2, day 7, now), from
+    // the numbers Social › Insights reads. Read only.
+    const ig = p.status === 'published' && p.igMediaId ? String(p.igMediaId) : '';
+    if (ig) safe(() => VN.insights && VN.insights.ensure && VN.insights.ensure(), null);
+    const res = ig ? (safe(() => VN.insights && VN.insights.postResultHtml ? VN.insights.postResultHtml(ig) : '', '') || '') : '';
+    const sig = id + '|' + JSON.stringify(st) + '|' + res;
     if (old && old.__sig === sig && old === body.firstElementChild) return;
     if (old) old.remove();
+    const oldRes = $(':scope > .vn-ins-pr', body); if (oldRes) oldRes.remove();
     const el = document.createElement('div');
     el.innerHTML = nextPanel({ text: st.text, sub: st.sub, label: st.label, run: st.act ? 1 : 0, late: st.late }, 'vn-mk-sheetnext');
     const panel = el.firstElementChild; panel.__sig = sig;
@@ -1370,7 +1380,10 @@
       else { const f2 = document.getElementById(st.act === 'cap' ? 'soc-p-cap' : 'soc-p-date'); if (f2) { f2.scrollIntoView({ block: 'center', behavior: 'smooth' }); try { f2.focus({ preventScroll: true }); } catch(e){} } }
     });
     body.insertBefore(panel, body.firstChild);
+    if (res) panel.insertAdjacentHTML('afterend', res);
   }
+  // Build 937: when Insights' numbers arrive, an open sheet and the grid show them.
+  window.addEventListener('vn:insights', () => { try { socSheets(); } catch(e){} try { VN.schedule(); } catch(e){} });
   (function keepOpenId(){
     if (typeof window.socOpenPost !== 'function') { setTimeout(keepOpenId, 800); return; }
     if (window.socOpenPost.__vn817) return;
