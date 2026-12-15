@@ -1,12 +1,12 @@
 # Publish from CLO to coreOS
 
-CLO Connect opens a native tool window in CLO. A designer signs in through the usual coreOS browser session, chooses an authorized workspace and existing Product style, reviews the archive in CLO and confirms publication. coreOS lists the resulting immutable revision with a private download, both in CLO Connect and through **CLO revisions** in the Product style editor.
+CLO Connect opens a native tool window in CLO. A designer signs in through the usual coreOS browser session, chooses an authorized workspace, reviews the archive in CLO and confirms publication. Deploy Previews use a private test destination with no Product style ID. Live publishing requires an explicit `clo-connect-live` entitlement and a Product style. Live revisions appear in CLO Connect and in **CLO revisions** within the Product style editor.
 
 ## Connect to the existing VENIA OS Supabase project
 
-1. Confirm the project shown in Supabase matches the project URL in VENIA OS’s cloud settings. In that project, apply [the CLO Connect migration](../../supabase/migrations/20261215_clo_connect_publish.sql) once. It adds private storage, device approval and revision records alongside the existing Product schema.
+1. Confirm the project shown in Supabase matches the project URL in VENIA OS’s cloud settings. In that project, apply [the CLO Connect migration](../../supabase/migrations/20261215_clo_connect_publish.sql), followed by [the test uploads migration](../../supabase/migrations/20261215b_clo_connect_test_uploads.sql). On a project already using CLO Connect, run **Enable CLO test uploads.cmd** from the Windows ZIP to apply the latter migration.
 2. Deploy the [CLO Connect Edge Function](../../supabase/functions/clo-connect/index.ts) to that same project. It uses Supabase's built-in server credentials. Disable the gateway's legacy JWT check for this function. The function authenticates the desktop's random device credential and checks the browser-approved workspace, style and Product access on each request.
-3. Enable the module by setting the VENIA workspace's `venia_entitlements` row for `clo-connect` to `on` or an active `trial`. The module requires an active tenant and Product access. Product editors and workspace owners or admins can publish. Authorized Product viewers can download published revisions while the module is enabled. Use a clearly labeled test Product style for acceptance checks.
+3. Enable the module by setting the VENIA workspace's `venia_entitlements` row for `clo-connect` to `on` or an active `trial`. The module requires an active tenant and Product access. Product editors and workspace owners or admins can publish. Authorized Product viewers can download revisions while the module is enabled.
 4. Build the standalone panel for the browser deployment and the Supabase project. In CLO, open a saved test garment. From **Edit → Python Script**, open the generated file and click **Run Script**.
 
 ```sh
@@ -29,10 +29,10 @@ select
 
 ## Publish a test revision
 
-1. Click **Connect** in CLO. Match the confirmation code in the browser, select the workspace and Product style, and click **Approve in coreOS**.
+1. Click **Connect** in CLO. Match the confirmation code in the Deploy Preview, select the workspace and click **Approve test upload**.
 2. Return to CLO, click **Check connection**, then **Prepare package**. Read the file list and any findings. CLO needs to produce a native ZPRJ before the package can be published.
 3. Click **Publish** and confirm the destination. Click **Check upload** to see the receipt. If the upload is interrupted, use **Publish** again while the connection and prepared package are still open.
-4. Click **View revisions**, then download the revision ZIP in coreOS. The ZIP contains the native project, available CAD and visual derivatives, captured structured evidence and a manifest with file hashes and probe findings.
+4. Click **View revisions**, then download the ZIP under **Test uploads**. The ZIP contains the native project, available CAD and visual derivatives, captured structured evidence and a manifest with file hashes and probe findings.
 
 ## Acceptance checks
 

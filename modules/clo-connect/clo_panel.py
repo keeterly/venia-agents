@@ -195,7 +195,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             if result.get("state") == "approved":
                 state["destination"] = result
                 show("Connected. Prepare a package from the open CLO project.")
-                gui_api.SetWidgetValue(details, "Workspace: " + result["workspaceName"] + "\nStyle: " + result["style"])
+                gui_api.SetWidgetValue(details, "Workspace: " + result["workspaceName"] + "\nDestination: " + result["style"])
             else:
                 show(STATE_MESSAGES.get(result.get("state"), "Start a new connection in CLO."))
         except Exception as error:
@@ -212,7 +212,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                 suffix = Path(item["path"]).suffix.lstrip(".").upper()
                 sizes[suffix] = sizes.get(suffix, 0) + 1
             target = state["destination"]
-            lines = ["Workspace: " + target["workspaceName"], "Style: " + target["style"],
+            lines = ["Workspace: " + target["workspaceName"], "Destination: " + target["style"],
                      "Package: " + ", ".join("%s × %d" % entry for entry in sorted(sizes.items())),
                      "Total: %.1f MiB" % (archive.stat().st_size / (1024 * 1024))]
             if "DXF" in sizes:

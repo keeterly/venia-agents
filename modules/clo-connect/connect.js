@@ -1,8 +1,10 @@
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',
-  'style', 'approve', 'refresh', 'filtered', 'all-revisions', 'revisions'].map(id => [id, element(id)]));
+  'style', 'style-fields', 'test-destination', 'approve', 'refresh', 'filtered', 'all-revisions',
+  'revisions-heading', 'revisions'].map(id => [id, element(id)]));
 const device = location.hash.slice(1);
 const pairing = /^[a-f0-9]{64}$/.test(device);
+const testOnly = /^deploy-preview-\d+--[^.]+\.netlify\.app$/i.test(location.hostname);
 const bucket = 'venia-clo-connect';
 const requestedWorkspace = new URLSearchParams(location.search).get('workspace');
 const requestedStyle = new URLSearchParams(location.search).get('style');
@@ -51,16 +53,17 @@ async function loadWorkspace() {
   if (!workspace) return;
   status('Loading workspace…');
   const canPair = pairing && !connected && workspace.can_publish;
-  const filter = workspace.id === requestedWorkspace && requestedStyle;
+  const filter = !testOnly && workspace.id === requestedWorkspace && requestedStyle;
   ui.filtered.hidden = !filter;
   ui['all-revisions'].href = '?workspace=' + encodeURIComponent(workspace.id);
   try {
     let query = sb.from('venia_clo_revisions').select('id,style_id,style_name,object_path,created_at')
       .eq('workspace_id', workspace.id);
+    query = testOnly ? query.is('style_id', null) : query.not('style_id', 'is', null);
     if (filter) query = query.eq('style_id', requestedStyle);
     const [revisions, targets] = await Promise.all([
       query.order('created_at', { ascending: false }).limit(50),
-      canPair ? sb.rpc('venia_clo_styles', { t: workspace.id }) : Promise.resolve({ data: [] }),
+      canPair && !testOnly ? sb.rpc('venia_clo_styles', { t: workspace.id }) : Promise.resolve({ data: [] }),
     ]);
     if (request !== loading) return;
     const rows = value(revisions);
@@ -79,12 +82,13 @@ async function loadWorkspace() {
     }
     if (!rows.length) {
       const empty = document.createElement('li');
-      empty.textContent = 'No CLO revisions yet.';
+      empty.textContent = testOnly ? 'No test uploads yet.' : 'No CLO revisions yet.';
       ui.revisions.append(empty);
     }
     styles = value(targets).map(row => ({ id: row.id, label: [row.code, row.name].filter(Boolean).join(' · ') }));
     ui.search.value = '';
-    filterStyles();
+    if (testOnly) ui.approve.disabled = !canPair;
+    else filterStyles();
     ui.pair.hidden = !canPair;
     status(connected ? 'Approved. Return to CLO and click Check connection.' :
       pairing && !canPair ? 'You need Product publishing access in this workspace.' : '');
@@ -99,26 +103,36 @@ ui.search.addEventListener('input', filterStyles);
 ui.style.addEventListener('change', () => { ui.approve.disabled = !ui.style.value; });
 ui.pair.addEventListener('submit', async event => {
   event.preventDefault();
-  if (connected || !pairing || !ui.style.value) return;
+  if (connected || !pairing || ui.pair.hidden || ui.approve.disabled || (!testOnly && !ui.style.value)) return;
   const workspace = ui.company.value;
   const style = ui.style.value;
   ui.approve.disabled = true;
   ui.company.disabled = true;
   try {
-    value(await sb.rpc('venia_clo_approve', { device, workspace, style }));
+    value(await (testOnly
+      ? sb.rpc('venia_clo_approve_test', { device, workspace })
+      : sb.rpc('venia_clo_approve', { device, workspace, style })));
     connected = true;
     ui.pair.hidden = true;
     history.replaceState(null, '', location.pathname + '?workspace=' + encodeURIComponent(workspace));
     status('Approved. Return to CLO and click Check connection.');
   } catch (error) {
-    status(error.message || 'Could not approve this connection.');
+    status(testOnly && error.code === 'PGRST202'
+      ? 'Enable test uploads from the Windows setup ZIP, then refresh this page.'
+      : error.message || 'Could not approve this connection.');
   } finally {
-    ui.approve.disabled = !ui.style.value;
+    ui.approve.disabled = connected || (!testOnly && !ui.style.value);
     ui.company.disabled = false;
   }
 });
 
 async function start() {
+  ui['style-fields'].hidden = testOnly;
+  ui['test-destination'].hidden = !testOnly;
+  if (testOnly) {
+    ui['revisions-heading'].textContent = 'Test uploads';
+    ui.approve.textContent = 'Approve test upload';
+  }
   const url = localStorage.getItem('venia-sb-url');
   const key = localStorage.getItem('venia-sb-key');
   if (!window.supabase || !url || !key) {

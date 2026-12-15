@@ -35,11 +35,13 @@ findstr /C:"clo_active" "%CLO_STATUS%" >nul
 if errorlevel 1 goto failed
 
 :deploy
+call "%~dp0Enable CLO test uploads.cmd" /quiet
+if errorlevel 1 goto failed
 call %CLO_CLI% functions deploy clo-connect --project-ref %CLO_PROJECT% --use-api --no-verify-jwt --yes
 if errorlevel 1 goto failed
 echo.
 echo Setup succeeded. In CLO run coreos_clo_connect.py from this folder.
-echo Approve the connection in the VENIA OS Deploy Preview and use a test Product style.
+echo Approve the private test upload in the VENIA OS Deploy Preview.
 del /q "%CLO_STATUS%" >nul 2>nul
 popd
 pause

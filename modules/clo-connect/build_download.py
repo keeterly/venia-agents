@@ -12,6 +12,7 @@ from clo_panel import SITE
 MODULE = Path(__file__).resolve().parent
 REPO = MODULE.parents[1]
 MIGRATION = "20261215_clo_connect_publish.sql"
+TEST_MIGRATION = "20261215b_clo_connect_test_uploads.sql"
 VENIA_WORKSPACE = """insert into public.venia_entitlements (tenant_id, module, status)
 values ('main', 'clo-connect', 'on')
 on conflict (tenant_id, module) do nothing;
@@ -33,14 +34,17 @@ def build_download(output, site):
     if not migration.endswith("commit;\n"):
         raise ValueError("Expected the CLO migration to end with a transaction commit.")
     installer = (MODULE / "setup_windows.cmd").read_text(encoding="ascii")
+    updater = (MODULE / "enable_test_uploads.cmd").read_text(encoding="ascii")
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as temp:
         panel = Path(temp) / "coreos_clo_connect.py"
         build(panel, site)
         with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
             archive.writestr("Setup CLO Connect.cmd", installer.replace("\n", "\r\n"))
+            archive.writestr("Enable CLO test uploads.cmd", updater.replace("\n", "\r\n"))
             archive.writestr("check-clo-connect.sql", CHECK_PROJECT)
             archive.writestr("install-clo-connect.sql", migration.removesuffix("commit;\n") + VENIA_WORKSPACE)
+            archive.write(REPO / "supabase/migrations" / TEST_MIGRATION, "enable-test-uploads.sql")
             archive.write(panel, panel.name)
             function = "supabase/functions/clo-connect/index.ts"
             archive.write(REPO / function, function)
