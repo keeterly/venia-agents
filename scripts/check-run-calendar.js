@@ -1,0 +1,32 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const src=fs.readFileSync('venia-control-panel-v1.html','utf8');
+const cut=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i);assert.ok(i>=0 && j>i,a);return src.slice(i,j);};
+const line=prefix=>src.split('\n').find(l=>l.startsWith(prefix));
+const d={id:'run',ms:{proto:{date:'2027-03-10'},extra_qa:{label:'Final QC',date:'2027-03-18',spanDays:2}},msBase:{proto:'2027-03-09'}};
+const dateInput={value:d.ms.proto.date};
+const c={window:{},Date,RS_DRAFT:d,document:{getElementById:()=>dateInput},rsMsDone:()=>false,rsStepOn:()=>true,
+  rsStepLabel:(d,k)=>d.ms[k].label || k,slEsc:s=>String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'),
+  rsReadForm:()=>{d.ms.proto.date=dateInput.value;},rsRender:()=>{},showToast:s=>{throw Error(s);}};
+const fn=vm.runInNewContext([
+  line('function rsIso('),line('function rsBack('),line('function rsDaysBetween('),line('function rsCustomStep('),
+  cut('function rsCalendarIso(', 'window.rsStage = function'),
+  '({rsBarStart,rsBarDates,rsGanttDates,rsGanttHTML})'
+].join('\n'),c);
+const dates=(...args)=>Array.from(fn.rsBarDates(...args));
+assert.deepEqual(dates('2027-03-12','2027-03-16','move',2),['2027-03-14','2027-03-18']);
+assert.deepEqual(dates('2027-03-12','2027-03-16','left',8),['2027-03-16','2027-03-16']);
+assert.deepEqual(dates('2027-03-12','2027-03-16','right',-8),['2027-03-12','2027-03-12']);
+assert.equal(fn.rsBarStart(d.ms.extra_qa,'2027-03-10'),'2027-03-16');
+fn.rsGanttDates('proto','2027-03-10','2027-03-14');
+assert.equal(d.ms.proto.date,'2027-03-14');
+assert.equal(d.ms.proto.spanDays,4);
+assert.equal(d.ms.extra_qa.date,'2027-03-18');
+assert.equal(d.msBase.proto,'2027-03-09');
+const html=fn.rsGanttHTML(d,[['proto'],['extra_qa']],([k])=>'<input id="control-'+k+'">');
+assert.equal((html.match(/id="control-proto"/g)||[]).length,1);
+assert.match(html,/First plan: 2027-03-09/);
+assert.match(html,/Start date for Final QC/);
+assert.match(html,/data-edge="left".*data-edge="right"/);
+console.log('PASS run calendar: move, both resize edges, DST, exact dates, baseline and shared milestone rows');

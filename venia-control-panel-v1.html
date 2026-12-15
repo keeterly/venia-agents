@@ -4482,11 +4482,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=933';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=935';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=933'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=935'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4620,8 +4620,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=933">
-<script src="/modules/goods/goods.js?b=933" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=935">
+<script src="/modules/goods/goods.js?b=935" defer></script>
 </head>
 <body>
 <script>
@@ -4779,7 +4779,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '933';
+  const BUILD = '935';
   const BUILD_DATE = '2026.12.14';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -23521,7 +23521,7 @@ function rsPathLabel(po){ return { first:'FIRST RUN', restock:'RESTOCK', change:
 function rsStepLabel(po, k){
   if (k === 'costing' && rsPath(po) === 'restock') return rsHasEarlierRun(po) ? 'Confirm last run\'s price' : 'Confirm the price';
   if (k === 'fabricOrd' && rsMaker(po) === 'cmt') return 'Fabric bought';
-  return RS_MS_LBL[k];
+  return RS_MS_LBL[k] || (rsCustomStep(po,k) ? po.ms[k].label : k);
 }
 // A style that has been made (stock, a received PO, or live) restocks; any
 // other style starts with a first run. The card shows this as a suggestion.
@@ -23550,7 +23550,10 @@ function rsAutoOn(po, k){
   if (k === 'marker' && rsMaker(po) === 'cmt' && (po.work||[]).some(w => w.step === 'marker' && w.vendorId)) return 'Marker maker on the work orders';
   return '';
 }
+function rsCustomStep(po,k){ return /^extra_[a-z0-9]+$/.test(k) && !!(po && po.ms && po.ms[k] && typeof po.ms[k].label === 'string' && po.ms[k].label); }
+function rsCalendarSteps(po){ return RS_STEPS.concat(Object.keys((po && po.ms) || {}).filter(k => rsCustomStep(po,k)).map(k => [k,po.ms[k].label,'Custom',{},null])); }
 function rsStepDefault(po, k){
+  if(rsCustomStep(po,k)) return true;
   if (k === 'approval') return !!(po.ms && po.ms.approval);
   const who = (RS_STEPS.find(r => r[0] === k) || [])[4];
   if (who && who !== rsMaker(po)) return false;
@@ -23566,7 +23569,7 @@ function rsStepOn(po, k){
   if (po.stepSet && Object.prototype.hasOwnProperty.call(po.stepSet, k)) return !!po.stepSet[k];
   return rsStepDefault(po, k);
 }
-function rsSteps(po){ return RS_STEPS.filter(r => rsStepOn(po, r[0])).map(r => r[0]); }
+function rsSteps(po){ return rsCalendarSteps(po).filter(r => rsStepOn(po, r[0])).map(r => r[0]); }
 // Steps the rest of the OS already knows are done: a sample round approved
 // in the style's sample log, a tech pack revision issued, every BOM line
 // sourced. Never stored, so un-approving a sample un-ticks the step.
@@ -24343,8 +24346,9 @@ window.rsSaveMat = function(i){
 function rsLineKey(l){ return (l.matId || '') + '|' + String(l.matName||'').trim().toLowerCase(); }
 function rsNextMs(po){
   const ms = po.ms || {};
-  for (const k of rsSteps(po)){ const m = ms[k]; if (m && m.date && !rsMsDone(po, k)) return { k, l: rsStepLabel(po, k), date: m.date }; }
-  return null;
+  const open=rsSteps(po).filter(k=>ms[k] && ms[k].date && !rsMsDone(po,k));
+  const k=open.reduce((a,b)=>!a || ms[b].date<ms[a].date ? b : a,null);
+  return k ? {k,l:rsStepLabel(po,k),date:ms[k].date} : null;
 }
 function rsTitle(po){ const s = rsStyle(po); return (s ? s.name : 'Production run'); }
 function rsKindWord(po){ return { first:'first run', restock:'restock', change:'restock' }[rsPath(po)]; }
@@ -24585,7 +24589,7 @@ function rsReadForm(){
     const n = v('rs-bn-'+i); if (n !== undefined && !l.matId) l.matName = n.trim();
   });
   const clamped = []; // Build 746: done today, not on a day still ahead
-  RS_MS.forEach(([k]) => {
+  rsCalendarSteps(d).forEach(([k]) => {
     // Only a tick the person changed counts: a rule that flipped since the
     // card was drawn (dye set to "Not dyed") must not be pinned by the old box.
     const tEl = document.getElementById('rs-on-'+k);
@@ -24599,7 +24603,7 @@ function rsReadForm(){
     const oEl = document.getElementById('rs-mso-'+k), nEl = document.getElementById('rs-msn-'+k);
     const owner = oEl ? oEl.value.trim() : (((d.ms||{})[k]||{}).owner || '');
     const note = nEl ? nEl.value.trim() : (((d.ms||{})[k]||{}).note || '');
-    if (dEl.value || (cEl && cEl.checked) || owner || note){
+    if (dEl.value || (cEl && cEl.checked) || owner || note || rsCustomStep(d,k)){
       const was = (d.ms||{})[k] || {};
       const doneNow = !!(cEl && cEl.checked);
       const dated = msDoneDate(was, dEl.value||'', doneNow);
@@ -25317,7 +25321,7 @@ function rsRunState(po){
     if (rsMsDone(po, k)) return;
     const past = m.date < today, soon = !past && (new Date(m.date + 'T12:00:00') - now) < 14 * 864e5;
     if (past) status = 'late'; else if (soon && status !== 'late') status = 'risk';
-    if (!next) next = { k, label: rsStepLabel(po, k), date: m.date, owner: m.owner || '' };
+    if (!next || m.date < next.date) next = { k, label: rsStepLabel(po, k), date: m.date, owner: m.owner || '' };
   });
   return { status, next };
 }
@@ -25350,39 +25354,88 @@ function rsStageInfo(d, s){
 }
 // The time and action calendar as bars: each milestone runs from the one
 // before it to its own date; a dashed tick marks the first plan when it moved.
-function rsGanttHTML(d){
-  const keys = rsSteps(d).filter(k => ((d.ms||{})[k]||{}).date);
-  if (!keys.length) return `<div style="font-size:11px;color:var(--muted);padding:12px;border:1px dashed var(--border)">Set the in-stock date and tap Fill blank dates to lay out the calendar.</div>`;
-  const today = rsIso(new Date());
-  const dates = keys.map(k => d.ms[k].date).concat(Object.values(d.msBase||{}));
-  let a = dates.reduce((x, y) => y < x ? y : x), b = dates.reduce((x, y) => y > x ? y : x);
-  a = rsBack(a, 3); b = rsBack(b, -3);
-  const span = Math.max(1, rsDaysBetween(a, b));
-  const pct = (iso) => Math.max(0, Math.min(100, rsDaysBetween(a, iso) / span * 100));
-  const months = []; { const c = new Date(a + 'T12:00:00'); c.setDate(1); while (rsIso(c) <= b){ const iso = rsIso(c); if (iso >= a) months.push(iso); c.setMonth(c.getMonth() + 1); } }
-  let prev = null;
-  const rows = keys.map(k => {
-    const m = d.ms[k]; const done = rsMsDone(d, k); const late = !done && m.date < today;
-    const from = prev && prev < m.date ? prev : rsBack(m.date, 2); prev = m.date;
-    const base = (d.msBase||{})[k];
-    const col = done ? 'var(--green)' : late ? 'var(--red)' : 'var(--ink)';
-    return `<div class="rs-g-row" style="align-items:center;border-top:1px solid var(--border);min-height:30px">
-      <div style="padding:4px 8px;font-size:11px;display:flex;gap:6px;align-items:center;min-width:0"><span style="width:8px;height:8px;border-radius:50%;flex:0 0 8px;border:1px solid ${done ? 'var(--green)' : late ? 'var(--red)' : 'var(--muted)'};background:${done ? 'var(--green)' : late ? 'var(--red)' : 'transparent'}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${slEsc(rsStepLabel(d, k))}</span></div>
-      <div style="padding:4px 8px;font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${slEsc(m.owner || '—')}</div>
-      <div style="position:relative;height:20px;margin-right:8px">
-        ${base && base !== m.date ? `<span title="Planned ${slEsc(base)}" style="position:absolute;top:2px;height:16px;left:calc(${pct(base)}% - 1px);border-left:2px dashed var(--muted)"></span>` : ''}
-        <span title="${slEsc(m.date)}" style="position:absolute;top:5px;height:10px;left:${pct(from)}%;width:max(4px,${pct(m.date) - pct(from)}%);background:${col};opacity:${done ? .7 : .85}"></span>
-      </div></div>`;
+function rsCalendarIso(v){ return typeof v==='string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(new Date(v+'T12:00:00').getTime()); }
+function rsBarStart(m,prev){
+  if(!rsCalendarIso(m.date)) return '';
+  return Number.isFinite(m.spanDays) && m.spanDays>=0 ? rsBack(m.date,Math.min(3660,Math.round(m.spanDays))) : prev && prev<m.date ? prev : rsBack(m.date,2);
+}
+function rsBarDates(start,end,mode,days){
+  const from=rsBack(start,-days), to=rsBack(end,-days);
+  return mode==='left' ? [from>end?end:from,end] : mode==='right' ? [start,to<start?start:to] : [from,to];
+}
+function rsGanttDates(k,start,end){
+  const d=RS_DRAFT, el=document.getElementById('rs-ms-'+k);
+  if(!d || !el || el.disabled || !rsStepOn(d,k) || rsMsDone(d,k) || !rsCalendarIso(start) || !rsCalendarIso(end) || start>end) return;
+  const span=rsDaysBetween(start,end);
+  if(span>3660) return showToast('Use a date range of ten years or less');
+  el.value=end;
+  rsReadForm();
+  if(d.ms && d.ms[k] && d.ms[k].date) d.ms[k].spanDays=span;
+  rsRender(d.id || null);
+}
+window.rsGanttStartDate=function(k,start){
+  const el=document.getElementById('rs-ms-'+k);
+  if(el && el.value && start) rsGanttDates(k,start>el.value?el.value:start,el.value);
+};
+window.rsGanttAdd=function(ev){
+  ev.preventDefault();
+  const d=RS_DRAFT, label=String(ev.currentTarget.querySelector('input').value||'').trim().slice(0,100);
+  if(!d || !label) return;
+  rsReadForm();
+  const ms=d.ms || (d.ms={});
+  let k; do { k='extra_'+Date.now().toString(36)+Math.random().toString(36).slice(2,8); } while(ms[k]);
+  ms[k]={label,date:'',done:false};
+  rsRender(d.id || null);
+  document.getElementById('rs-ms-'+k)?.focus();
+};
+window.rsGanttPointer=function(e){
+  if(e.button!==0 || e.isPrimary===false) return;
+  const bar=e.currentTarget, track=bar.parentElement;
+  const {k,from,end,first,span}=track.dataset, width=track.getBoundingClientRect().width;
+  if(!width || !bar.setPointerCapture || !rsCalendarIso(from) || !rsCalendarIso(end)) return;
+  e.preventDefault();
+  const mode=e.target.dataset.edge||'move', ptr=e.pointerId, x=e.clientX, label=track.nextElementSibling;
+  let range=[from,end];
+  const pct=iso=>100*rsDaysBetween(first,iso)/Number(span);
+  const draw=(a,b)=>{bar.style.left=pct(a)+'%';bar.style.width=Math.max(0,pct(b)-pct(a))+'%';if(label)label.textContent=a+' to '+b;};
+  const move=ev=>{if(ev.pointerId!==ptr)return;range=rsBarDates(from,end,mode,Math.round((ev.clientX-x)*Number(span)/width));draw(...range);};
+  const finish=ev=>{
+    if(ev.pointerId!==ptr)return;
+    for(const name of ['pointerup','pointercancel','lostpointercapture'])bar.removeEventListener(name,finish);
+    bar.removeEventListener('pointermove',move);
+    draw(from,end);
+    if(ev.type==='pointerup' && (range[0]!==from || range[1]!==end) && bar.isConnected)rsGanttDates(k,...range);
+  };
+  try{bar.setPointerCapture(ptr);}catch(_){return;}
+  bar.addEventListener('pointermove',move);
+  for(const name of ['pointerup','pointercancel','lostpointercapture'])bar.addEventListener(name,finish);
+};
+function rsGanttHTML(d,steps,editor){
+  const today=rsIso(new Date());
+  let prev='';
+  const rows=steps.map(row=>{
+    const k=row[0], m=(d.ms||{})[k]||{}, end=rsCalendarIso(m.date)?m.date:'', custom=rsCustomStep(d,k), from=rsBarStart(m,custom?'':prev);
+    if(end && !custom)prev=end;
+    return {row,k,end,from,base:(d.msBase||{})[k]||''};
+  });
+  const dates=rows.flatMap(r=>[r.from,r.end,r.base]).filter(rsCalendarIso).sort();
+  const first=rsBack(dates[0]||today,3), last=rsBack(dates.at(-1)||today,-3), span=Math.max(1,rsDaysBetween(first,last));
+  const pct=iso=>100*rsDaysBetween(first,iso)/span;
+  const months=[], day=new Date(first+'T12:00:00');day.setDate(1);
+  while(rsIso(day)<=last && months.length<240){const v=rsIso(day);if(v>=first)months.push(v);day.setMonth(day.getMonth()+1);}
+  const todayLine=today>=first && today<=last ? '<i class="rs-g-today" style="left:'+pct(today)+'%" title="Today"></i>' : '';
+  const table=rows.map(({row,k,end,from,base})=>{
+    const done=rsMsDone(d,k), label=slEsc(rsStepLabel(d,k));
+    return '<div class="rs-g-row"><div class="rs-g-fields">'+editor(row)+'</div><div class="rs-g-cell">'+
+      '<div class="rs-g-track" data-k="'+k+'" data-from="'+from+'" data-end="'+end+'" data-first="'+first+'" data-span="'+span+'">'+todayLine+
+      (rsCalendarIso(base)&&base!==end?'<i class="rs-g-plan" style="left:'+pct(base)+'%" title="First plan: '+slEsc(base)+'"></i>':'')+
+      (end?'<span class="rs-g-bar'+(done?' done':'')+'" style="left:'+pct(from)+'%;width:'+(pct(end)-pct(from))+'%;background:'+(done?'var(--green)':end<today?'var(--red)':'var(--ink)')+'" '+(done?'':'onpointerdown="rsGanttPointer(event)"')+' title="'+from+' to '+end+'">'+(done?'':'<i data-edge="left"></i><i data-edge="right"></i>')+'</span>':'<span class="rs-g-range">Set a finish date</span>')+
+      '</div><small class="rs-g-range">'+(end?from+' to '+end:'')+'</small>'+
+      (end?'<label class="rs-g-start">Starts <input type="date" value="'+from+'" max="'+end+'" aria-label="Start date for '+label+'" '+(done?'disabled':'')+' onchange="rsGanttStartDate(\''+k+'\',this.value || this.defaultValue)"></label>':'')+'</div></div>';
   }).join('');
-  const todayLine = today >= a && today <= b ? `<span style="position:absolute;top:0;bottom:0;left:calc(${pct(today)}% );border-left:1px solid var(--red)" title="Today"></span>` : '';
-  return `<style>.rs-gantt{overflow-x:auto;border:1px solid var(--border);-webkit-overflow-scrolling:touch}.rs-gantt .rs-g-in{min-width:620px;position:relative}.rs-gantt .rs-g-row{display:grid!important;grid-template-columns:170px 90px minmax(0,1fr)!important}</style><div class="rs-gantt"><div class="rs-g-in">
-    <div class="rs-g-row" style="background:var(--bg-off);font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:600;min-height:26px;align-items:center">
-      <div style="padding:4px 8px">Milestone</div><div style="padding:4px 8px">Owner</div>
-      <div style="position:relative;height:26px;margin-right:8px">${months.map(iso => `<span style="position:absolute;top:6px;left:${pct(iso)}%;white-space:nowrap">${new Date(iso + 'T12:00:00').toLocaleString('en-US', { month: 'short' })}</span>`).join('')}</div>
-    </div>
-    <div style="position:relative">${rows}<div style="position:absolute;top:0;bottom:0;left:260px;right:8px;pointer-events:none">${todayLine}</div></div>
-  </div></div>
-  <div style="font-size:10px;color:var(--muted);margin-top:6px">Bar = when the step runs · dashed line = the first plan, when a date moved · red line = today.</div>`;
+  return '<style>.rs-gantt{border:1px solid var(--border);overflow-x:auto}.rs-gantt .rs-g-in{min-width:650px}.rs-gantt .rs-g-row{display:grid;grid-template-columns:minmax(300px,1fr) minmax(285px,1.15fr);align-items:center;border-bottom:1px solid var(--border)}.rs-gantt .rs-g-row:last-child{border-bottom:0}.rs-g-fields,.rs-g-cell{padding:5px 10px;min-width:0}.rs-g-fields .rs-step{border-top:0!important}.rs-g-track{height:30px;position:relative;overflow:hidden;background:var(--bg-off)}.rs-g-today,.rs-g-plan{position:absolute;top:0;bottom:0;border-left:1px solid var(--red);pointer-events:none;z-index:3}.rs-g-plan{border-left:2px dashed var(--muted)}.rs-g-bar{position:absolute;top:5px;height:20px;min-width:25px;display:flex;justify-content:space-between;border-radius:3px;cursor:grab;touch-action:none;z-index:2}.rs-g-bar.done{cursor:default}.rs-g-bar:active{cursor:grabbing}.rs-g-bar i{width:9px;flex:0 0 9px;cursor:ew-resize;background:#fff5}.rs-g-range,.rs-g-start{font-size:11px;color:var(--muted);margin:4px 8px 0 0}.rs-g-start input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--border);padding:4px;min-height:28px}.rs-g-ticks{position:relative;height:20px}.rs-g-ticks span{position:absolute;font-size:10px;white-space:nowrap}@media(max-width:680px){.rs-gantt .rs-g-in{min-width:0}.rs-gantt .rs-g-row{grid-template-columns:minmax(0,1fr)}.rs-gantt .rs-g-header{display:none}.rs-g-cell{padding-top:0;padding-bottom:8px}}</style>'+
+    '<div class="rs-gantt"><div class="rs-g-in"><div class="rs-g-row rs-g-header" style="background:var(--bg-off)"><div class="rs-g-fields">Milestone details</div><div class="rs-g-cell"><div class="rs-g-ticks">'+months.map(v=>'<span style="left:'+pct(v)+'%">'+new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short'})+'</span>').join('')+'</div></div></div>'+
+    (table||'<p style="padding:10px">No milestones on this run yet. Add one below.</p>')+'</div></div>';
 }
 window.rsStage = function(n){
   const el = document.getElementById('rs-st-' + n); if (!el) return;
@@ -25501,7 +25554,6 @@ function rsRender(id){
   const today = rsIso(new Date());
   // Steps by phase: a tick to use the step, its date and done. Off steps stay
   // listed (greyed) so any of them can be added back.
-  const phases = ['Develop','Commit','Make','Land'];
   const blocked = rsBlockedSteps(Object.assign({}, d, { units }));
   const stepRow = (row) => {
     const k = row[0];
@@ -25518,15 +25570,14 @@ function rsRender(id){
       <input id="rs-on-${k}" data-on="${on?'1':'0'}" type="checkbox" style="width:16px;height:16px;min-height:0;flex:0 0 16px;margin:0" ${on?'checked':''} ${k==='approval'?'disabled':''} onchange="rsRefresh()" aria-label="Use ${slEsc(rsStepLabel(d,k))}" title="${on?'Switch this step off':'Add this step back'}">
       <div style="min-width:0;flex:1 1 180px"><div style="font-size:12px;color:${late?'var(--red)':'var(--ink)'}">${slEsc(rsStepLabel(d,k))}${late?' · late':''}</div>${why?`<div style="font-size:10px;color:${derived?'var(--green)':blk?'var(--amber)':'var(--muted)'}">${slEsc(why)}</div>`:''}</div>
       ${on ? `<input id="rs-mso-${k}" type="text" value="${slEsc(m.owner||'')}" list="rs-owner-list" placeholder="Owner" aria-label="Owner of ${slEsc(rsStepLabel(d,k))}" style="${fld};width:120px;flex:0 1 120px;padding:4px;min-height:32px;margin-left:auto">` : ''}
-      <input id="rs-ms-${k}" type="date" value="${slEsc(m.date||'')}" style="${fld};width:150px;flex:0 0 150px;padding:4px;min-height:32px;${on?'':'margin-left:auto;'}${late?'border-color:var(--red)':''}" ${on?'':'disabled'}>
+      <input id="rs-ms-${k}" type="date" aria-label="Finish date for ${slEsc(rsStepLabel(d,k))}" onchange="rsRefresh()" value="${slEsc(m.date||'')}" style="${fld};width:150px;flex:0 0 150px;padding:4px;min-height:32px;${on?'':'margin-left:auto;'}${late?'border-color:var(--red)':''}" ${on?'':'disabled'}>
       <label style="font-size:10px;color:var(--muted);display:flex;gap:4px;align-items:center;cursor:pointer;flex:0 0 58px"><input id="rs-msd-${k}" type="checkbox" style="width:14px;height:14px;min-height:0;margin:0" ${done?'checked':''} ${on && !derived?'':'disabled'} onchange="rsRefresh()"> done</label>
       ${on ? `<input id="rs-msn-${k}" type="text" value="${slEsc(m.note||'')}" placeholder="Note" aria-label="Note on ${slEsc(rsStepLabel(d,k))}" style="${fld};flex:1 1 100%;padding:4px;min-height:30px;margin-left:26px;font-size:11px">${(d.msBase||{})[k] && m.date && (d.msBase||{})[k] !== m.date ? `<div style="flex:1 1 100%;margin-left:26px;font-size:10px;color:${m.date > d.msBase[k] ? 'var(--amber)' : 'var(--muted)'}">Planned ${slEsc(veniaDate(d.msBase[k]))} · ${m.date > d.msBase[k] ? 'moved ' + rsDaysBetween(d.msBase[k], m.date) + ' days later' : 'moved earlier'}</div>` : ''}` : ''}
     </div>`;
   };
-  const msCells = phases.map(ph => {
-    const rows = RS_STEPS.filter(r => r[2] === ph && (!r[4] || r[4] === rsMaker(d))).map(stepRow).join('');
-    return rows ? `<div style="margin-bottom:8px"><div style="font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);font-weight:700;margin:6px 0 2px">${ph}</div>${rows}</div>` : '';
-  }).join('');
+  const calendarSteps=rsCalendarSteps(d).filter(r=>(!r[4] || r[4]===rsMaker(d)) && (r[0]!=='approval' || (d.ms||{}).approval));
+  const activeSteps=calendarSteps.filter(r=>rsStepOn(d,r[0]));
+  const hiddenSteps=calendarSteps.filter(r=>!rsStepOn(d,r[0]));
   const sug = rsSuggestPath(s);
   const pathBtns = Object.entries(RS_PATHS).map(([p, label]) => {
     const sel = rsPath(d) === p;
@@ -25658,13 +25709,13 @@ function rsRender(id){
           <div style="font-size:10px;color:var(--muted);margin-top:3px;line-height:1.5">${rsStatusFor(d) === 'cancelled' ? 'Cancelled. <button type="button" onclick="rsCancel(false)" style="' + rsLinkCss + '">Reopen</button>'
             : 'Follows the run: placing it, the cut, ex-factory and receiving move it on.' + (d.id && rsCanUnplace(d) ? ' <button type="button" onclick="rsUnplace()" style="' + rsLinkCss + '">Back to draft</button>' : '') + (d.id && !rsRecv(d) ? ' <button type="button" onclick="rsCancel(true)" style="' + rsLinkCss + '">Cancel the run</button>' : '')}</div></div>
       </div>`;
-  const stage6 = `${rsGanttHTML(d)}
+  const stage6 = `${rsGanttHTML(d,activeSteps,stepRow)}
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 6px">
         <div style="${lbl};margin:0">Milestones · worked back from the in-stock date</div>
         <div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="rsFillDates(false)">Fill blank dates</button><button class="btn btn-ghost btn-sm" onclick="rsFillDates(true)" title="Re-date every milestone that isn't done">Re-date all</button></div>
       </div>
-      <datalist id="rs-owner-list">${rsOwnerNames(d).map(n => `<option value="${slEsc(n)}">`).join('')}</datalist><div>${msCells}</div>
-      <div style="font-size:10px;color:var(--muted);margin-top:6px">Tick a step to use it, untick to leave it out. Give each one an owner and a note. The first dates you save are kept as the plan, so a slip shows against it. ${rsMaker(d) === 'cmt' ? `Dates work back from the in-stock date: about a week to finish, QC and pick up, two weeks when it's dyed, and the fabric's own lead (or ${RS_FABRIC_LEAD} days).` : `Dates use the lead above, the fabric's own lead (or ${RS_FABRIC_LEAD} days) and ${rsTransit(d)} days in transit${rsIsDomestic(d) ? ' (domestic)' : ''}.`}</div>`;
+      <datalist id="rs-owner-list">${rsOwnerNames(d).map(n => `<option value="${slEsc(n)}">`).join('')}</datalist><details style="margin:10px 0"><summary>Add or restore milestones</summary><form onsubmit="rsGanttAdd(event)" style="display:flex;gap:8px;margin:8px 0"><input name="name" type="text" maxlength="100" required placeholder="New milestone name" aria-label="New milestone name" style="${fld}"><button type="submit" class="btn btn-ghost btn-sm">Add</button></form>${hiddenSteps.length ? hiddenSteps.map(stepRow).join('') : '<p>No hidden milestones</p>'}</details>
+      <div style="font-size:10px;color:var(--muted);margin-top:6px">Drag a bar to move it, or drag either end to resize it. Type dates to be exact. Untick a milestone to exclude it from this run; restore it below. The dashed mark is the first plan, and red marks today. Save the run to keep your changes. ${rsMaker(d) === 'cmt' ? `Dates work back from the in-stock date: about a week to finish, QC and pick up, two weeks when it's dyed, and the fabric's own lead (or ${RS_FABRIC_LEAD} days).` : `Dates use the lead above, the fabric's own lead (or ${RS_FABRIC_LEAD} days) and ${rsTransit(d)} days in transit${rsIsDomestic(d) ? ' (domestic)' : ''}.`}</div>`;
   const log = (s.sampleLog || []).slice().sort((a, b) => String(b.date||'').localeCompare(String(a.date||''))).slice(0, 6);
   const smpSteps = ['proto','fit','pp','top'].filter(k => rsStepOn(d, k));
   const stage7 = `${smpSteps.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${smpSteps.map(k => { const dn = rsMsDone(d, k); const m = (d.ms||{})[k] || {}; return `<span style="font-size:11px;padding:4px 8px;border:1px solid ${dn ? 'var(--green)' : 'var(--border)'};color:${dn ? 'var(--green)' : 'var(--ink)'}">${slEsc(rsStepLabel(d, k))}${dn ? ' ✓' : m.date ? ' · ' + slEsc(veniaDate(m.date)) : ''}</span>`; }).join('')}</div>` : `<div style="font-size:11px;color:var(--muted);margin-bottom:10px">No sample approvals on this ${rsKindWord(d)}. Add Proto, Fit, PP or TOP in the calendar if you need one.</div>`}
@@ -25819,7 +25870,7 @@ function rsRunsCalHTML(runs, plain){
     let prev = null;
     const segs = keys.map(k => {
       const d = ms[k].date, done = rsMsDone(po, k), late = !done && d < today;
-      const from = prev && prev < d ? prev : rsBack(d, 2); prev = d;
+      const custom=rsCustomStep(po,k); const from=rsBarStart(ms[k],custom?'':prev); if(!custom) prev=d;
       return { k, from, to: d, done, late, label: rsStepLabel(po, k) };
     });
     const next = segs.find(x => !x.done);
