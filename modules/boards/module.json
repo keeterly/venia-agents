@@ -1,9 +1,9 @@
 {
   "id": "boards",
   "module": "boards",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "label": "Boards",
-  "summary": "Its own module (Build 849): infinite whiteboards and moodboards to sketch, collect and group images, notes, links, to-dos and columns, with comments, @ mentions and live editing together. A Brainstorm goal can link to a board; nothing is copied between them. A board can be made into a Concept in Brand (Build 908): \"Make a concept\" in its menu, and a ◆ beside the title once it is one.",
+  "summary": "Its own module (Build 849): infinite whiteboards and moodboards to sketch, collect and group images, notes, links, to-dos and columns, with comments, @ mentions and live editing together. A Brainstorm goal can link to a board; nothing is copied between them. A board can be made into a Concept in Brand (Build 908): \"Make a concept\" in its menu, and a ◆ beside the title once it is one. Builds 963-966: materials land as square swatch tiles (Add photo for a material with none), 3D views come in from CLO versions, any photo can be used as a swatch, and ✦ Render makes a sketch in a swatch's fabric with Google's Gemini image model, within a monthly spending limit.",
   "screens": [
     {
       "id": "boards",
@@ -24,7 +24,9 @@
       "venia_board_mentions",
       "venia_board_pins",
       "venia_board_shares",
-      "venia_board_links"
+      "venia_board_links",
+      "venia_board_renders",
+      "venia_board_render_cap"
     ],
     "buckets": [
       "venia-boards"
@@ -34,13 +36,16 @@
       "venia_boards_people()",
       "venia_board_role(text)",
       "venia_board_of_object(text)",
-      "venia_boards_guard_sharing()"
+      "venia_boards_guard_sharing()",
+      "venia_board_render_month()",
+      "venia_board_render_set_cap(numeric)"
     ],
     "migrations": [
       "supabase/migrations/20261118_venia_boards.sql",
       "supabase/migrations/20261118_venia_boards_purged.sql",
       "supabase/migrations/20261118_venia_boards_round1.sql",
-      "supabase/migrations/20261119_venia_board_sharing.sql"
+      "supabase/migrations/20261119_venia_board_sharing.sql",
+      "supabase/migrations/20261215c_venia_board_renders.sql"
     ],
     "indexedDB": [
       "venia-boards"
@@ -48,7 +53,8 @@
     "edgeFunctions": [
       "boards-purge",
       "boards-link",
-      "board-view"
+      "board-view",
+      "board-render"
     ],
     "realtime": [
       "private channels 'board:<id>' (policies on realtime.messages; per board since 0.13.0)"
@@ -80,7 +86,11 @@
     "otherModules": [
       "product (only while Product is on): styles and photos handed over by VENIA OS through sessionStorage 'boards:import'; Boards never reads Product's data itself",
       "sales (only while Sales, Product and Boards are on): a line sheet handed over the same way, made into slides; Boards keeps no Sales data beyond what is drawn on the board",
-      "brand (Build 908): reads venia_concepts for the concept made from the open board (id, name, status), to show ◆ beside the title; never writes it"
+      "brand (Build 908): reads venia_concepts for the concept made from the open board (id, name, status), to show ◆ beside the title; never writes it",
+      "clo-connect (Build 964, only while CLO Connect is on): VENIA OS lists 3D versions and reads the pictures inside one; Boards keeps copies of the views it places and the version's id; it never reads CLO's tables or files itself"
+    ],
+    "external": [
+      "Google Gemini API (Build 965) through the board-render edge function only; key in that function's secrets (GEMINI_API_KEY)"
     ]
   },
   "hostContract": {
@@ -99,7 +109,11 @@
       "boards:save-material": "{req, name, notes, image|source, board} — make a NEW draft material (or link to one with the same name, unchanged)",
       "boards:linesheet-board": "{key, boardId, title} — a line sheet was made into this board; Sales keeps the link to open it again (Build 658)",
       "boards:make-concept": "{boardId} — make a Concept in Brand from this board (Build 908); VENIA OS reads the board and drafts it",
-      "boards:open-concept": "{id} — open that concept in Brand (Build 908)"
+      "boards:open-concept": "{id} — open that concept in Brand (Build 908)",
+      "boards:material-photo": "{req, materialId, image} — a swatch photo for a material that has none (Build 963); never replaces a photo",
+      "boards:clo-list": "{req} — the 3D versions this person can see (Build 964); answered only while CLO Connect is on",
+      "boards:clo-views": "{req, revisionId} — the pictures inside one 3D version (schematic views, CLO snapshot) as Blobs",
+      "boards:open-clo": "{revisionId} — open that 3D version in Product > 3D"
     },
     "fromHost": {
       "boards:style-info": "{styles:[{styleId,name,colors,retail,status,…}], missing:[ids]}",
@@ -111,7 +125,10 @@
       "boards:save-material": "{req, ok, id, name, existing?, photo} or {ok:false, message}",
       "boards:signed-in": "the site signed in or out: look again",
       "#/import": "opens the Add to a board sheet for what the shell left in sessionStorage boards:import {source, title, items:[{styleId?, name, image, colors, retail, status, category, delivery}]}. A line sheet (Build 658) adds {layout:'linesheet', sheet:{key, name, season, currency, delivery, frozen, perPage, cols}, linkedDefault} and items carry code, sizes and wholesale: each page lands as an A4 landscape slide",
-      "boards:concepts": "a concept was made or changed: look again for the open board's concept (Build 908)"
+      "boards:concepts": "a concept was made or changed: look again for the open board's concept (Build 908)",
+      "boards:material-photo": "{req, ok, item?, message?}",
+      "boards:clo-list": "{req, on, items:[{revisionId, styleId, name, code, at, bytes, newest, image}]}",
+      "boards:clo-views": "{req, on, ok, revisionId, styleId, name, at, views:[{name, schematic, garment, blob}]} or {ok:false, message}"
     },
     "host": {
       "today": "Today shows your unseen rows in venia_board_mentions under 'Mentioned on Boards'; opening one calls veniaOpenBoards(boardId, commentId), i.e. /boards#/b/<id>/c/<commentId>"
@@ -126,6 +143,7 @@
   },
   "accepts": [
     "style, photo, material (from Product) onto a board",
-    "line sheet (from Sales) as A4 landscape slides (Build 658)"
+    "line sheet (from Sales) as A4 landscape slides (Build 658)",
+    "3D views from a CLO version (Build 964)"
   ]
 }

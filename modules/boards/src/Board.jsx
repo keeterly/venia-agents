@@ -9,7 +9,7 @@ import { inHost, tellHost, askHost, vnLook } from './host.js';
 import { go, NewBoard, LEGACY_ID } from './App.jsx';
 import { NOTE_COLOURS, note, boardCard, paletteRow, frameAround, legacyCardElements, countItems, loadLibrary, saveLibrary } from './elements.js';
 import { arrange, selectionUnits } from './layout.js';
-import { prepareImage, fetchImage, looksLikeImageUrl, extractPalette, readableOn } from './images.js';
+import { prepareImage, fetchImage, looksLikeImageUrl, extractPalette, readableOn, squareCrop } from './images.js';
 import { todoCard, linkCard, cardWords, isCardUrl, makeRenderCard, hostOf, isRich, richFrom, focusRichNow, RICH_EDIT, RICH_EDITING } from './cards.jsx';
 import { parasFromText, allHave, setAll, plainOf } from './rich.js';
 import { flattenCards } from './export.js';
@@ -25,6 +25,7 @@ import { NameBox } from './namebox.jsx';
 import { pendingKey, styleCaption, groupName, materialCaption, lineSheetCaption } from './importer.jsx';
 import { useProductLink, ProductPicker } from './product.jsx';
 import { SharePanel } from './share.jsx';
+import { RenderSheet, renderInputs } from './render.jsx';
 
 const BG = '#F7F6F2';
 
@@ -150,6 +151,7 @@ export default function Board({ boardId, commentId, find }) {
   const [presenting, setPresenting] = useState(null);   // slide to start at, or null
   const productLink = useProductLink();                   // Product and Boards both on
   const [pickingVenia, setPickingVenia] = useState(false);
+  const [rendering, setRendering] = useState(null);    // Build 965: the render sheet's inputs
   const [sel, setSel] = useState({ count: 0, oneImage: null, busy: false, notes: false });
   const [panel, setPanel] = useState(null);       // 'note' | 'arrange' | 'board' | 'link'
   const [tools, setTools] = useState(false);       // phone: the Add sheet is open
@@ -915,7 +917,15 @@ export default function Board({ boardId, commentId, find }) {
     const pushOk = imgs.length === 1 && tops.every(e => e.type === 'image' || e.type === 'text' || (e.customData && e.customData.kind === 'note') || drawnOn(e, imgs[0]));
     const cd0 = pushOk ? (imgs[0].customData || {}) : {};
     const push = pushOk ? imgs[0].id + '|' + (cd0.styleId ? 's' : '') + (cd0.materialId ? 'm' : '') : '';
-    setSel(s => (s.count === picked.length && s.oneImage === oneImage && s.busy === busy && s.notes === notes && s.units === units && s.card === card && s.style === style && s.push === push) ? s : { count: picked.length, oneImage, busy, notes, units, card, style, push });
+    // Builds 963-965: a CLO view opens its 3D version; one photo can be used
+    // as a swatch; a sketch with a swatch (selected, or joined by an arrow) can
+    // be rendered; a render can be made again.
+    const one = tops.length === 1 ? tops[0] : null, cd1 = (one && one.customData) || {};
+    const clo = one && one.type === 'image' && cd1.kind === 'clo' && cd1.revisionId ? cd1.revisionId : '';
+    const swatchable = one && one.type === 'image' && cd1.kind !== 'material' ? (cd1.swatch ? 'on' : 'off') : '';
+    const ri = renderInputs(elements, picked);
+    const render = ri ? (ri.again ? 'again' : 'ok') : '';
+    setSel(s => (s.count === picked.length && s.oneImage === oneImage && s.busy === busy && s.notes === notes && s.units === units && s.card === card && s.style === style && s.push === push && s.clo === clo && s.swatchable === swatchable && s.render === render) ? s : { count: picked.length, oneImage, busy, notes, units, card, style, push, clo, swatchable, render });
     // picking a drawing tool by its key shows the drawing tools, so it's never a hidden mode
     const tool = appState.activeTool && appState.activeTool.type;
     if (tool && !['selection', 'hand', 'laser'].includes(tool) && !R.current.drawingOn && !R.current.photoDraw) { R.current.drawingOn = true; setDrawing(true); }
@@ -1043,6 +1053,7 @@ export default function Board({ boardId, commentId, find }) {
   // opens. Used by Send to Board (from Product) and Add from VENIA (from here).
   function placeJob(job) {
     if (job.layout === 'linesheet') { placeLineSheet(job); return; }
+    if (job.layout === 'clo') { placeClo(job.clo || {}); return; }
     (async () => {
       const items = job.items.slice(0, 300);
       setBusy(items.length > 1 ? `Adding ${items.length} to the board…` : 'Adding it to the board…');
@@ -1055,6 +1066,8 @@ export default function Board({ boardId, commentId, find }) {
             const i = next++; const it = items[i];
             if (!it.image) continue;
             try { const blob = await fetchImage(it.image); if (blob) pics[i] = await prepareImage(blob); } catch (e) {}
+            // Build 963: a material lands as a square swatch tile.
+            if (pics[i] && it.materialId) { try { pics[i] = (await squareCrop(pics[i].dataURL)) || pics[i]; } catch (e) {} }
           }
         }));
         const CW = 260, IH = 320, CAP = 64, G = 28, P = 32, COLS = 4;
@@ -1075,7 +1088,7 @@ export default function Board({ boardId, commentId, find }) {
             const it = items[i];
             const cx = sx + P + (k % cols) * (CW + G), cy = y0 + P + Math.floor(k / cols) * (IH + CAP + G);
             const tag = { styleId: it.styleId || undefined, materialId: it.materialId || undefined, linked: !!(job.linked && (it.styleId || it.materialId)) || undefined };
-            const words = it.styleId ? styleCaption(it) : it.materialId ? materialCaption(it) : (it.name || '');
+            const words = it.styleId ? styleCaption(it) : it.materialId ? materialCaption(it) + (it.colors ? '\n' + it.colors : '') : (it.name || '');
             const g = 'g' + Math.random().toString(36).slice(2, 10);
             const fid = frame ? { frameId: frame.id } : {};
             const img = pics[i];
@@ -1085,7 +1098,7 @@ export default function Board({ boardId, commentId, find }) {
               const sc = Math.min(CW / img.width, IH / img.height);
               const w = Math.round(img.width * sc), h = Math.round(img.height * sc);
               const [pic] = convertToExcalidrawElements([{ type: 'image', fileId: id, x: cx + (CW - w) / 2, y: cy + (IH - h), width: w, height: h,
-                customData: { kind: it.materialId ? 'material' : 'style', source: it.image, ...tag } }]);
+                customData: { kind: it.materialId ? 'material' : 'style', source: it.image, ...(it.materialId ? { swatch: true, name: it.name || '' } : {}), ...tag } }]);
               const [cap] = convertToExcalidrawElements([{ type: 'text', x: cx, y: cy + IH + 12, text: words,
                 fontSize: 18, fontFamily: FONT_FAMILY.Helvetica, strokeColor: '#111111', customData: { kind: it.materialId ? 'material-caption' : 'style-caption', ...tag } }]);
               add.push({ ...pic, groupIds: [g], ...fid }, ...(cap.text ? [{ ...cap, groupIds: [g], ...fid }] : []));
@@ -1104,6 +1117,50 @@ export default function Board({ boardId, commentId, find }) {
         setStatus(failed ? failed + (failed === 1 ? ' photo' : ' photos') + ' couldn\u2019t be loaded, so ' + (failed === 1 ? 'it is' : 'they are') + ' a note' : (job.linked ? 'Added. The cards stay in step with Product' : 'Added'));
         save();
       } catch (e) { setStatus('Couldn\u2019t add them all: ' + (e.message || e)); }
+      finally { setBusy(''); }
+    })();
+  }
+
+  // CLO views (Build 964): the pictures picked from one 3D version, in a row
+  // inside a section named for the product, each with its view under it.
+  // They are copies (a sent version never changes) that keep the version's
+  // id, so Open in 3D finds it again.
+  function placeClo(clo) {
+    (async () => {
+      const views = (clo.views || []).slice(0, 24);
+      if (!views.length) return;
+      setBusy(views.length > 1 ? `Adding ${views.length} views…` : 'Adding the view…');
+      try {
+        const pics = [];
+        for (const v of views) { try { pics.push(await prepareImage(v.blob)); } catch (e) { pics.push(null); } }
+        const IH = 460, G = 28, P = 32, CAP = 44;
+        const sizes = pics.map(p => p ? { w: Math.round(p.width * IH / p.height), h: IH } : null);
+        const live = api.getSceneElements();
+        let x0 = 0, y0 = 0;
+        if (live.length) { x0 = Math.max(...live.map(e => e.x + (e.width || 0))) + 160; y0 = Math.min(...live.map(e => e.y)); }
+        const inner = sizes.reduce((a, s) => a + (s ? s.w : 0), 0) + G * Math.max(0, sizes.filter(Boolean).length - 1);
+        let when = '';
+        try { when = new Date(clo.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch (e) {}
+        const [frame] = convertToExcalidrawElements([{ type: 'frame', x: x0 || 0.5, y: y0 || 0.5, width: P * 2 + inner, height: P * 2 + IH + CAP, name: (clo.name || '3D') + ' · 3D' + (when ? ' · ' + when : ''), children: [] }]);
+        const add = [frame], files = [];
+        let x = x0 + P;
+        views.forEach((v, i) => {
+          const pic = pics[i], sz = sizes[i]; if (!pic) return;
+          const id = uid('f');
+          files.push({ id, dataURL: pic.dataURL, mimeType: pic.mimeType, created: Date.now() });
+          const tag = { kind: 'clo', revisionId: clo.revisionId, styleId: clo.styleId || undefined, view: v.label, name: clo.name || '' };
+          const g = 'g' + Math.random().toString(36).slice(2, 10);
+          const [im] = convertToExcalidrawElements([{ type: 'image', fileId: id, x, y: y0 + P, width: sz.w, height: sz.h, customData: tag }]);
+          const [cap] = convertToExcalidrawElements([{ type: 'text', x, y: y0 + P + IH + 10, text: v.label, fontSize: 16, fontFamily: FONT_FAMILY.Helvetica, strokeColor: '#6f6a62', customData: { kind: 'clo-caption', revisionId: clo.revisionId } }]);
+          add.push({ ...im, groupIds: [g], frameId: frame.id }, { ...cap, groupIds: [g], frameId: frame.id });
+          x += sz.w + G;
+        });
+        if (files.length) api.addFiles(files);
+        api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted(), ...add], appState: { selectedElementIds: {} }, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+        try { api.scrollToContent(add, { fitToViewport: true, viewportZoomFactor: 0.9, animate: true }); } catch (e) {}
+        setStatus(files.length < views.length ? 'Some views couldn’t be read, so they were left out' : 'Added. Select one and choose Open in 3D to see the version');
+        save();
+      } catch (e) { setStatus('Couldn’t add the views: ' + (e.message || e)); }
       finally { setBusy(''); }
     })();
   }
@@ -1665,6 +1722,67 @@ export default function Board({ boardId, commentId, find }) {
         : (kind === 'style' ? 'Draft style “' + r.name + '”' + (r.code ? ' (' + r.code + ')' : '') + ' is in the line list' : 'Draft material “' + r.name + '” is in Materials')
           + (r.photo === false ? '. The photo couldn’t be saved with it' : ''));
     } finally { setBusy(''); }
+  }
+
+  // ── Swatches and renders (Builds 963-965) ─────────────────────────────
+  // Any one photo can be used as a swatch for rendering, without making it a
+  // material in Product; materials are swatches already.
+  function toggleSwatch() {
+    const st = api.getAppState();
+    const ids = new Set(Object.keys(st.selectedElementIds || {}).filter(k => st.selectedElementIds[k]));
+    const img = api.getSceneElements().find(e => ids.has(e.id) && e.type === 'image' && !e.containerId);
+    if (!img) return;
+    const on = !(img.customData && img.customData.swatch);
+    const next = api.getSceneElementsIncludingDeleted().map(e => e.id === img.id ? newElementWith(e, { customData: { ...(e.customData || {}), swatch: on || undefined } }) : e);
+    api.updateScene({ elements: next, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+    save();
+    setStatus(on ? 'This photo is a swatch now: select it with a sketch, then Render' : 'No longer a swatch');
+  }
+  function openRender() {
+    const st = api.getAppState();
+    const all = api.getSceneElements();
+    const picked = all.filter(e => st.selectedElementIds && st.selectedElementIds[e.id]);
+    const ri = renderInputs(all, picked);
+    if (ri) setRendering(ri);
+  }
+  // The pictures that came back go to the right of the sketch, as tall as it,
+  // with a dashed line back to it and a caption naming the fabric.
+  async function placeRenders(res) {
+    setRendering(null);
+    try {
+      const pics = [];
+      for (const im of res.images || []) {
+        try { pics.push(await prepareImage(dataURLToBlob('data:' + im.mime + ';base64,' + im.data))); } catch (e) {}
+      }
+      if (!pics.length) { setStatus('No picture came back'); return; }
+      const sk = res.sketch;
+      const minX = Math.min(...sk.map(e => e.x)), minY = Math.min(...sk.map(e => e.y));
+      const maxX = Math.max(...sk.map(e => e.x + (e.width || 0))), maxY = Math.max(...sk.map(e => e.y + (e.height || 0)));
+      const H = Math.max(360, Math.min(900, maxY - minY || 480));
+      let x = maxX + 120;
+      const words = 'Render · ' + (res.recipe.swatchNames || []).filter(Boolean).join(' + ') + (res.recipe.sketchName ? ' on ' + res.recipe.sketchName : '');
+      const add = [], files = [];
+      pics.forEach((p, i) => {
+        const id = uid('f');
+        files.push({ id, dataURL: p.dataURL, mimeType: p.mimeType, created: Date.now() });
+        const w = Math.round(p.width * H / p.height);
+        const g = 'g' + Math.random().toString(36).slice(2, 10);
+        const [im] = convertToExcalidrawElements([{ type: 'image', fileId: id, x, y: minY, width: w, height: H,
+          customData: { kind: 'render', name: (res.recipe.swatchNames || [])[0] || 'Render', recipe: res.recipe, version: i + 1 } }]);
+        const [cap] = convertToExcalidrawElements([{ type: 'text', x, y: minY + H + 10, text: words + ' · ' + (i + 1),
+          fontSize: 16, fontFamily: FONT_FAMILY.Helvetica, strokeColor: '#6f6a62', customData: { kind: 'render-caption' } }]);
+        add.push({ ...im, groupIds: [g] }, { ...cap, groupIds: [g] });
+        x += w + 28;
+      });
+      const [line] = convertToExcalidrawElements([{ type: 'line', x: maxX + 12, y: minY + H / 2, points: [[0, 0], [96, 0]],
+        strokeColor: '#b5b0a6', strokeWidth: 1, strokeStyle: 'dashed', roughness: 0, customData: { kind: 'render-line' } }]);
+      add.push(line);
+      api.addFiles(files);
+      api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted(), ...add], appState: { selectedElementIds: {} }, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+      try { api.scrollToContent([...sk, ...add], { fitToViewport: true, viewportZoomFactor: 0.9, animate: true }); } catch (e) {}
+      setStatus(pics.length === 1 ? 'One version came back. Select it and choose Render again for more' : 'Two versions are beside the sketch. Delete what you don’t like');
+      save();
+    } catch (e) { setStatus('Couldn’t place the renders: ' + (e.message || e)); }
   }
 
   // Delete what's selected, with an Undo. A section takes what's in it along.
@@ -2395,6 +2513,9 @@ export default function Board({ boardId, commentId, find }) {
               {sel.card && <button className="selbar-open" onClick={() => openCard(sel.card)} title="Open this board (or double-click it)"><Ico d="M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6" />Open</button>}
               {sel.card && <button onClick={copyLink} title="Copy a link to this board: paste it on any board to show the same board there (copy or duplicate makes a separate board)"><Ico d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />Copy link</button>}
               {sel.style && inHost && <button className="selbar-open" onClick={() => tellHost('boards:open-style', { styleId: sel.style })} title="Open this style in the line list"><Ico d="M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6" />Open style</button>}
+              {sel.clo && inHost && <button className="selbar-open" onClick={() => tellHost('boards:open-clo', { revisionId: sel.clo })} title="Open this 3D version in Product"><Ico d="M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6" />Open in 3D</button>}
+              {sel.render && store.canEdit && store.mode === 'cloud' && <button className="selbar-render" onClick={openRender} title={sel.render === 'again' ? 'Make more versions from the same sketch and swatch' : 'Render the sketch in this fabric'}><span className="rn-star">✦</span>{sel.render === 'again' ? 'Render again' : 'Render'}</button>}
+              {sel.swatchable && store.canEdit && <button onClick={toggleSwatch} title={sel.swatchable === 'on' ? 'Stop using this photo as a swatch' : 'Use this photo as a fabric swatch for rendering'}><Ico d="M4 4h16v16H4z M4 4l16 16 M12 4l8 8 M4 12l8 8" />{sel.swatchable === 'on' ? 'Not a swatch' : 'Use as swatch'}</button>}
               {productLink && store.canEdit && sel.push && !/m$/.test(sel.push) && <button onClick={() => pushToProduct('material')} title="Make a draft material in Product from this photo (and any notes with it)"><Ico d="M4 4h16v16H4z M4 9h16 M9 4v16" />Save as material</button>}
               {productLink && store.canEdit && sel.push && !/\|s/.test(sel.push) && <button onClick={() => pushToProduct('style')} title="Make a draft style in Product from this sketch (and any notes with it)"><Ico d="M12 3l3 3h4v4l-7 11L5 10V6h4z" />Create style</button>}
               <button onClick={() => setMoving(true)} title="Move to another board"><Ico d="M4 7h7l2 2h7v10H4z M12 14h6 M15 11l3 3-3 3" />Move</button>
@@ -2468,6 +2589,7 @@ export default function Board({ boardId, commentId, find }) {
         onPick={(b) => { setMoving(false); moveTo(b.id, selectionNow(), { title: b.title, flyTo: trail.length && b.id === trail[trail.length - 1].id ? backRect() : null }); }} />}
       {presenting !== null && api && <Presenter api={api} start={presenting} onClose={() => setPresenting(null)} />}
       {pickingVenia && api && <ProductPicker onClose={() => setPickingVenia(false)} onAdd={(job) => { setPickingVenia(false); placeJob(job); }} />}
+      {rendering && api && <RenderSheet api={api} inputs={rendering} boardId={boardId} onClose={() => setRendering(null)} onDone={placeRenders} />}
       {panel === 'newboard' && <NewBoard parentId={boardId} onClose={() => setPanel(null)} onCreated={placeNewKid} />}
     </div>
   );

@@ -97,3 +97,27 @@ export function readableOn(hex) {
   const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#111111' : '#ffffff';
 }
+
+// Build 963: a swatch tile is square, cut from the middle of the photo, so a
+// row of swatches reads as fabric, not as a set of differently shaped photos.
+export async function squareCrop(dataURL, size = 640) {
+  const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = dataURL; });
+  const s = Math.min(im.naturalWidth, im.naturalHeight);
+  if (!s) return null;
+  const out = Math.min(size, s);
+  const cv = document.createElement('canvas'); cv.width = out; cv.height = out;
+  cv.getContext('2d').drawImage(im, (im.naturalWidth - s) / 2, (im.naturalHeight - s) / 2, s, s, 0, 0, out, out);
+  return { dataURL: cv.toDataURL('image/jpeg', 0.88), mimeType: 'image/jpeg', width: out, height: out };
+}
+
+// Build 965: a picture made small enough to send for a render (long side
+// `side` px, JPEG), as base64 without the data: prefix.
+export async function forRender(src, side = 1280) {
+  const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  const sc = Math.min(1, side / Math.max(im.naturalWidth, im.naturalHeight));
+  const w = Math.max(1, Math.round(im.naturalWidth * sc)), h = Math.max(1, Math.round(im.naturalHeight * sc));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(im, 0, 0, w, h);
+  const url = cv.toDataURL('image/jpeg', 0.88);
+  return { mime: 'image/jpeg', data: url.slice(url.indexOf(',') + 1), width: w, height: h };
+}
