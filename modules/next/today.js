@@ -585,7 +585,8 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       if (!p || ['published', 'archived'].indexOf(String(p.status || '')) >= 0 || onList['mkp|' + p.id]) return;
       let w = ''; try { w = fn('socWhen') ? window.socWhen(p) : ''; } catch(e){ w = ''; }
       const d = day10(w); if (!d) return;
-      const ready = p.status === 'approved' || p.status === 'scheduled';
+      // Build 948: ready means it has a photo and a caption, not an approval step.
+      let ready = false; try { ready = !!(fn('socThumb') && window.socThumb(p)) && !!String(((fn('socVariant') && window.socVariant(p)) || {}).caption || '').trim(); } catch(e){}
       put({ date: d, title: plain(p.title || 'A post'), sub: 'Social · ' + (ready ? 'Ready to post' : 'Planned post'),
         mod: 'social', open: later("cpGoto('mk');setTimeout(function(){agNavGo('mk','social');setTimeout(function(){try{socOpenPost(" + q(p.id) + ")}catch(e){}},220)},150)") });
     });

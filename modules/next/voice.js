@@ -860,7 +860,8 @@
       const when = gap.d ? 'Goes out ' + socDay(gap.d) + (relDay(gap.d) ? ', ' + relDay(gap.d) : '') : 'No date yet';
       const rest = gap.n.slice(1).filter(x => x.k !== 'issue').map(x => x.w);
       const sub = when + (rest.length ? '. Also needs ' + andList(rest) : '') + '.';
-      if (f && f.k === 'photo') return { text: 'Add a photo to ' + nm, sub, label: 'Add photo', run: () => socReplaceOpen(id) };
+      // Build 948: Add photo does what the post's own Add photo does: open it and pick from the device.
+      if (f && f.k === 'photo') return { text: 'Add a photo to ' + nm, sub, label: 'Add photo', run: () => { socOpenPost(id); const api = window.__vnSocPhotosApi; if (api && api.pickFiles) api.pickFiles(id); else socReplaceOpen(id); } };
       if (f && f.k === 'caption') return { text: 'Write the caption for ' + nm, sub, label: 'Write caption', run: () => openCap(id) };
       if (f && f.k === 'date') return { text: 'Pick a date for ' + nm, sub: 'It holds a place on the grid but has no day yet.', label: 'Open', run: () => socOpenPost(id) };
       if (f && f.k === 'issue') return { text: 'Check ' + nm + ' before it goes out', sub: f.w, label: 'Open', run: () => socOpenPost(id) };
@@ -884,7 +885,7 @@
   }
   function postRow(x){
     const p = x.p, pic = picOf(p);
-    const note = x.late ? 'Was due, not marked as posted' : x.n.length ? needsLine(x.n) + (x.clash ? '. Same day as another post' : '') : x.clash ? 'Same day as another post' : p.status === 'approved' ? 'Ready, approved' : 'Ready';
+    const note = x.late ? 'Was due, not marked as posted' : x.n.length ? needsLine(x.n) + (x.clash ? '. Same day as another post' : '') : x.clash ? 'Same day as another post' : 'Ready';
     const meta = [KIND[p.kind] || 'Post', PLAT[platOf(p)] || cap(platOf(p))].join(' · ');
     const rt = x.d ? socDay(x.d) : 'No date', rs = x.d ? relDay(x.d) : '';
     return '<div class="vn-row vn-mk-row" role="button" tabindex="0" data-id="' + esc(p.id) + '">'
@@ -1116,6 +1117,17 @@
         const p = id && socPosts().find(q => q.id === id);
         if (p && !key) key = whenOf(p);
         const x = id && m[id];
+        // Build 948: each row shows its picture, and its state in plain words.
+        if (p) {
+          const pic = picOf(p);
+          let th = $(':scope > .vn-mk-agth', b);
+          if (!th) { th = document.createElement('span'); th.className = 'vn-mk-agth'; b.insertBefore(th, b.firstChild); }
+          const want = pic ? '<img src="' + esc(pic) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i>No photo</i>';
+          if (th.__h !== want) { th.__h = want; th.innerHTML = want; }
+          const chips = $$(':scope > .soc-chip', b), st = chips[chips.length - 1];
+          const word = p.status === 'published' ? 'Posted' : p.status === 'proposed' ? 'Suggested' : x && x.n.length ? 'Planned' : 'Ready';
+          if (st && st !== chips[0] && st.textContent !== word) st.textContent = word;
+        }
         const w = x && trouble(x) ? (x.late ? 'Was due, not marked as posted' : x.n.length ? needsLine(x.n) : 'Same day as another post') : '';
         let s = $(':scope > .vn-mk-miss', b);
         if (!w) { if (s) s.remove(); return; }
@@ -1338,7 +1350,8 @@
     else if (f && f.k === 'issue') st = { text: 'Check before it goes out', sub: f.w };
     else if (x.late) st = { text: 'This was planned for ' + socDay(x.d), sub: 'If it went out, mark it posted. If not, pick a new day and Save.', label: 'Mark posted', act: 'posted', late: true };
     else if (x.clash) st = { text: 'Another post is planned for ' + socDay(x.d), sub: 'Pick another day if you meant one post a day.', label: 'Pick a date', act: 'date' };
-    else st = { text: 'Ready for ' + when, sub: 'It has a photo, a caption and a date.' };
+    // Build 947: a ready post's main button is Ready to post.
+    else st = { text: 'Ready for ' + when, sub: 'It has a photo, a caption and a date.', label: 'Ready to post', act: 'ready' };
     // the classic "Blocked: No asset assigned" box says the same thing
     // Build 817: the panel above says it is posted; the classic note about it goes.
     const pubNote = $$(':scope > .soc-empty', body).find(b => /^This post is already published/.test(txt(b)));
@@ -1375,6 +1388,7 @@
     panel.addEventListener('click', ev => {
       if (!ev.target.closest('[data-act="next"]')) return;
       if (st.act === 'posted') { const w = liveOf(p.id); if (socMarkPosted(p.id, w && w.live)) socSheetClose('soc-post-modal'); }
+      else if (st.act === 'ready') { const api = window.__vnSocPhotosApi; if (api && api.readyToPost) api.readyToPost(p.id); }
       else if (st.act === 'ig') { if (p.igPermalink) window.open(p.igPermalink, '_blank', 'noopener'); }
       else if (st.act === 'photo') { const b = $$('#soc-post-modal button').find(q => /^socReplaceOpen\(/.test(q.getAttribute('onclick') || '')); if (b) b.click(); }
       else { const f2 = document.getElementById(st.act === 'cap' ? 'soc-p-cap' : 'soc-p-date'); if (f2) { f2.scrollIntoView({ block: 'center', behavior: 'smooth' }); try { f2.focus({ preventScroll: true }); } catch(e){} } }

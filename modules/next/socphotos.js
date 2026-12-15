@@ -75,11 +75,13 @@
   }
 
   /* ── uploading from the device ──────────────────────────────────────── */
-  function pickFiles(id){
+  // Build 945: onFiles, when given, receives the chosen files instead (a new
+  // post is made only once there are files, so a cancelled picker makes nothing).
+  function pickFiles(id, onFiles){
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'image/*,video/*'; inp.multiple = true;
     inp.style.display = 'none'; document.body.appendChild(inp);
-    inp.addEventListener('change', () => { upload(id, inp.files); inp.remove(); });
+    inp.addEventListener('change', () => { const fs = Array.from(inp.files || []); inp.remove(); if (!fs.length) return; if (onFiles) onFiles(fs); else upload(id, fs); });
     inp.click();
   }
   /* Build 942: a video goes up as it is, beside a still taken from it that
@@ -206,10 +208,14 @@
   }
   window.socPostedPhotos = postedPhotos;
   const shortDay = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
-  function library(id){
-    const p = post(id); if (!p) return;
+  // Build 945: with no post id and opts.onPick, the chosen photos go to
+  // onPick(ids, newRecords) instead, so a new post can start from them.
+  function library(id, opts){
+    opts = opts || {};
+    const p = id ? post(id) : null; if (id && !p) return;
+    if (!id && typeof opts.onPick !== 'function') return;
     try { if (typeof window.socDriveEnsure === 'function') window.socDriveEnsure(); } catch(e){}
-    const have = new Set(p.assetIds || []);
+    const have = new Set((p && p.assetIds) || []);
     const picked = [];
     const saved = typeof window.socDriveViewState === 'function' ? window.socDriveViewState() : { path: [], sort: 'new' };
     const st = { path: saved.path, sort: saved.sort, q: '', show: LIB_STEP };
@@ -266,7 +272,7 @@
     const remember = () => { try { if (typeof window.socDriveRemember === 'function' && (!st.path.length || st.path[0] !== OWN)) window.socDriveRemember(st.path, st.sort); } catch(e){} };
     const add = () => {
       if (!picked.length) { toast('Tap the photos to add'); return; }
-      const q = post(id); if (!q) return;
+      const q = id ? post(id) : null; if (id && !q) return;
       const added = [];
       picked.forEach(a => {
         if (asset(a)) return;
@@ -275,6 +281,11 @@
         if (r) added.push(r);
       });
       const okIds = new Set(added.map(r => r.id));
+      if (!id) {
+        const x = $('.vn-sheet-wrap .vn-sheet-x'); if (x) x.click();
+        opts.onPick(picked.filter(a => asset(a) || okIds.has(a)), added);
+        return;
+      }
       const ids = (q.assetIds || []).filter(a => asset(a)).concat(picked.filter(a => asset(a) || okIds.has(a)));
       if (setPhotos(id, ids, 'Add ' + plural(picked.length, 'photo'), added)) {
         const x = $('.vn-sheet-wrap .vn-sheet-x'); if (x) x.click();
@@ -390,6 +401,8 @@
       if (!done || !files.length) { toast('Still getting the photos ready'); return; }
       // Both start inside the tap, which is what iPhone needs for each.
       const copied = copy();
+      // Build 947: coming back after this, Social reads Instagram again so the post marks itself posted.
+      if (!kit) try { window.__vnSharedAt = Date.now(); } catch(e){}
       if (canShareFiles(files)) {
         navigator.share({ files }).then(() => copied.then(ok => toast(kit ? 'Shared' : ok ? 'Caption copied. Paste it in Instagram.' : 'Shared. Copy the caption from here.')))
           .catch(e => { if (!e || e.name !== 'AbortError') toast('Sharing didn’t work: ' + ((e && e.message) || 'try again')); });
@@ -723,5 +736,5 @@
     new MutationObserver(paintAll).observe(H, { attributes: true, attributeFilter: ['class'] });
     hook();
   })();
-  window.__vnSocPhotosApi = { setPhotos, upload, preview, library, blobOf, readyToPost };
+  window.__vnSocPhotosApi = { setPhotos, upload, preview, library, blobOf, readyToPost, pickFiles };
 })();
