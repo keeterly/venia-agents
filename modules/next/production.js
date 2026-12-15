@@ -128,7 +128,8 @@
     const col = x.po.colour || (x.s && x.s.colors) || '';
     const one = noSea(x.po) ? 'No season' + (x.po.oneOff && x.po.oneOff.who ? ', for ' + x.po.oneOff.who : '') : '';
     const sea = allSea() && !noSea(x.po) ? String(x.po.season || '').trim() : '';
-    const sub = [one, col, x.units + ' unit' + (x.units === 1 ? '' : 's'), forTxt || '', x.who, sea || code].filter(Boolean).join(' · ');
+    let word = ''; try { word = window.rsStateWord ? window.rsStateWord(x.po) : ''; } catch(e){}
+    const sub = [word, one, col, x.units + ' unit' + (x.units === 1 ? '' : 's'), forTxt || '', x.who, sea || code].filter(Boolean).join(' · ');
     // Build 820: one next step per run; the rest to settle is on its run page.
     const why = st === 'bad' ? (x.dc.short || ST_L.bad) : '';
     return '<button type="button" class="vn-row vn-pp-run vn-g-row" data-run="' + esc(x.po.id) + '"><span class="vn-pp-dot ' + st + '" aria-hidden="true"></span>'
@@ -397,7 +398,7 @@
     const o = d.orders.list.find(x => x.kind + ':' + x.id === key); if (!o) return;
     const row = (it, n) => {
       const s = it.sid ? (ST().styles || []).find(x => x && x.id === it.sid) : null;
-      const st = it.st === 'run' ? (it.placed ? 'Being made' : 'On a draft run') : ST_PIECE[it.st];
+      const st = it.st === 'run' ? (it.placed ? 'Being made' : 'On a run getting ready') : ST_PIECE[it.st];
       const btn = it.st === 'none' ? '<button type="button" class="vn-btn vn-pp-mini" data-st="' + esc(it.sid) + '" data-q="' + it.qty + '" data-n="' + n + '">Start</button>'
         : it.st === 'run' ? '<button type="button" class="vn-btn vn-pp-mini" data-orun="' + esc(it.run) + '">Open run</button>' : '';
       // Build 928: a wholesale or private line can be filled from stock
@@ -471,8 +472,8 @@
     const was = (os && os.name) || String(it.name || '').replace(/^\S+-\S+-\S+\s+/, '') || 'old product', now = ns.name || 'the new product';
     const runHas = oldRun ? ((((oldRun.items || [])[0]) || {}).qty || oldRun.units || 0) : 0;
     if (!oldRun || !(runHas > 0) || !(qty > 0)) { done('That piece is now ' + now); return; }
-    if ((oldRun.status || 'draft') !== 'draft') { done('That piece is now ' + now + '. The run for ' + was + ' is placed with the factory, so change it on its run page.'); return; }
-    const b = VN.sheet('Move its units too?', '<div class="vn-pp-ps"><p class="vn-pp-psub">' + esc('The draft run for ' + was + ' was counting ' + plural2(Math.min(qty, runHas), 'unit') + ' for this order. Move ' + (Math.min(qty, runHas) === 1 ? 'it' : 'them') + ' to ' + now + '?') + '</p>'
+    if ((oldRun.status || 'draft') !== 'draft') { done('That piece is now ' + now + '. The run for ' + was + ' is confirmed, so change it on its run page.'); return; }
+    const b = VN.sheet('Move its units too?', '<div class="vn-pp-ps"><p class="vn-pp-psub">' + esc('The run getting ready for ' + was + ' was counting ' + plural2(Math.min(qty, runHas), 'unit') + ' for this order. Move ' + (Math.min(qty, runHas) === 1 ? 'it' : 'them') + ' to ' + now + '?') + '</p>'
       + '<div class="vn-pp-acts"><button type="button" class="vn-btn" data-mv="1">' + esc('Move ' + plural2(Math.min(qty, runHas), 'unit')) + '</button><button type="button" class="vn-btn" data-mv="0">Leave the runs</button></div></div>');
     (b.closest('.vn-sheet') || b).addEventListener('click', ev => {
       const t = ev.target.closest('[data-mv]'); if (!t) return;
@@ -481,7 +482,7 @@
       const res = fn('ppMoveRunUnits') ? window.ppMoveRunUnits(oldRun.id, sid, qty, it.sizes || null) : null;
       memo = null; VN.schedule();
       if (!res) { done('That piece is now ' + now + '. The units couldn’t be moved; change the runs on their pages.'); return; }
-      done('Moved ' + plural2(res.moved, 'unit') + ' to ' + now + (res.placed && res.placed.length ? ' (its run is placed, so add them there by hand)' : res.created && res.created.length ? ', in a new draft run' : ''));
+      done('Moved ' + plural2(res.moved, 'unit') + ' to ' + now + (res.placed && res.placed.length ? ' (its run is confirmed, so add them there by hand)' : res.created && res.created.length ? ', in a new run getting ready' : ''));
     });
   }
   // Sales' order sheet: each piece, with "Change product".
@@ -625,7 +626,7 @@
   function infoSheet(){
     VN.sheet('How Making works', '<div class="vn-pp-info-b"><p><b>Make</b> is what buyers ordered (wholesale and private orders, shipped ones included) plus <b>Extra</b>, what you want on top for stock.</p>'
       + '<p>What is already on a run, in stock or shipped counts against it. What is left is <b>not started</b>. Shopify orders not yet sent show as not started when their product has no run and not enough stock.</p>'
-      + '<p><b>Start production</b> adds the units to the product\u2019s draft run, or drafts a new one. Nothing goes to a factory until you place the run on its page.</p>'
+      + '<p><b>Start production</b> adds the units to the product\u2019s run that\u2019s getting ready, or starts a new one. When you\u2019ve agreed it with the factory or your LA makers, tap <b>Confirm the run</b> on its page. Nothing is sent from here, and Money only counts what you pay.</p>'
       + '<p>Each run says who it is for and its next step: factory, fabric or dates.</p></div>');
   }
   /* Build 831: one fabric total. The sheet lists what Sourcing lists, and
@@ -640,7 +641,7 @@
     const row = r => {
       const bits = ['Needs ' + ft.num(r.need) + ' ' + u(r)];
       if (r.onHand > 0) bits.push(ft.num(r.onHand) + ' in stock');
-      if (r.oo && r.oo.qty > 0) bits.push(ft.num(r.oo.qty) + ' on order' + (r.oo.draft > 0 ? ' (' + ft.num(r.oo.draft) + ' draft)' : ''));
+      if (r.oo && r.oo.qty > 0) bits.push(ft.num(r.oo.qty) + ' on order' + (r.oo.draft > 0 ? ' (' + ft.num(r.oo.draft) + ' getting ready)' : ''));
       const m = mine[r.m.id];
       const sea = m ? d.sea + ' runs: ' + m.runs.map(x => x.name + ' ' + x.qty + ' ' + u(r)).join(', ') : '';
       return '<div class="vn-row vn-pp-fabr"><span class="vn-pp-sn"><b>' + esc(r.m.name || '') + '</b><small>' + esc(bits.join(' · ')) + '</small>'
@@ -679,7 +680,7 @@
       + (run && want !== has && (run.status || 'draft') === 'draft' ? '<button type="button" class="vn-btn" data-pa="update">Update run to ' + want + '</button>' : '')
       + '<button type="button" class="vn-btn" data-pa="hold">' + (s.ppHold ? 'Release' : 'Hold') + '</button>'
       + '</div>'
-      + (run && want !== has && (run.status || 'draft') !== 'draft' ? '<p class="vn-pp-fnote">The run is placed at ' + has + '; the plan says ' + want + '. Open the run to change it, and tell the factory.</p>' : '')
+      + (run && want !== has && (run.status || 'draft') !== 'draft' ? '<p class="vn-pp-fnote">The run is confirmed at ' + has + '; the plan says ' + want + '. Open the run to change it, and tell the factory.</p>' : '')
       + '</div>';
     const canStart = !run && r.toPlan > 0 && !s.ppHold;
     const b = VN.sheet(s.name || 'Product', body, canStart ? { action: { label: 'Start production', run: () => { try { VN.closeSheet(); } catch(e){} setTimeout(() => startSheet({ season: rsea, sid: id }), 80); } } } : null);
@@ -715,10 +716,10 @@
   }
   function joinNote(st, sea, q){
     const run = fn('ppRunFor') ? window.ppRunFor(st.id, sea) : null;
-    if (!run) return q > 0 ? 'New draft run' : '';
+    if (!run) return q > 0 ? 'New run, getting ready' : '';
     const has = ((run.items || [])[0] || {}).qty || run.units || 0;
-    if ((run.status || 'draft') !== 'draft') return 'Its run is placed with the factory: it opens, to change by hand';
-    return q > 0 ? 'Joins its draft run: ' + has + ' → ' + (has + q) : 'Has a draft run of ' + has;
+    if ((run.status || 'draft') !== 'draft') return 'Its run is confirmed: it opens, to change by hand';
+    return q > 0 ? 'Joins its run getting ready: ' + has + ' → ' + (has + q) : 'Has a run of ' + has + ' getting ready';
   }
   function startBody(){
     const sea = START.season;
@@ -741,7 +742,7 @@
     return '<p class="vn-pp-psub">' + esc(sea || 'No season') + ' · <button type="button" class="vn-link" data-a="st-sea">Change season</button></p>'
       + (shown.length ? '<div class="vn-list">' + shown.map(row).join('') + '</div>' : '<div class="vn-pp-empty">Nothing waiting in the plan. Find a product below.</div>')
       + '<input type="search" class="vn-pp-oneq vn-pp-stsearch" placeholder="Add another product" aria-label="Add another product" autocomplete="off" value="' + esc(START.q) + '">'
-      + '<p class="vn-pp-fnote">New runs start as drafts. Nothing goes to a factory until you place a run on its page.</p>';
+      + '<p class="vn-pp-fnote">New runs start as Getting ready. Confirm each one on its page once it\u2019s agreed with whoever makes it.</p>';
   }
   function startSheet(o){
     o = o || {};
@@ -764,9 +765,9 @@
       memo = null; VN.schedule();
       if (!res) return;
       const bits = [];
-      if (res.created.length) bits.push('Started ' + plural2(res.created.length, 'draft run'));
-      if (res.added.length) bits.push('Added to ' + plural2(res.added.length, 'draft run'));
-      if (res.placed.length) bits.push(plural2(res.placed.length, 'placed run') + ' to change by hand');
+      if (res.created.length) bits.push(plural2(res.created.length, 'new run') + ' getting ready');
+      if (res.added.length) bits.push('Added to ' + plural2(res.added.length, 'run'));
+      if (res.placed.length) bits.push(plural2(res.placed.length, 'confirmed run') + ' to change by hand');
       try { window.showToast(bits.join(', ') || 'Nothing started', 'success'); } catch(e){}
       const open = res.placed[0] || (res.created.length + res.added.length === 1 ? (res.created[0] || res.added[0]) : '');
       if (open) setTimeout(() => call('rsOpen', open), 150);

@@ -23715,7 +23715,7 @@ const RS_STEPS = [
   ['sourced','Fabric and trims sourced','Develop',   { first:'on',  restock:'off', change:'on'  }],
   ['costing','Costing approved','Commit',            { first:'on',  restock:'on',  change:'on'  }],
   ['pattern','Pattern final and graded','Commit',    { first:'on',  restock:'off', change:'opt' }, 'cmt'],
-  ['poPlaced','Quantity and PO placed','Commit',     { first:'on',  restock:'on',  change:'on'  }, 'factory'],
+  ['poPlaced','Run confirmed','Commit',     { first:'on',  restock:'on',  change:'on'  }, 'factory'],
   ['trimsOrd','Trims and labels bought','Commit',    { first:'on',  restock:'on',  change:'on'  }, 'cmt'],
   ['fabricOrd','Fabric ordered','Commit',            { first:'on',  restock:'on',  change:'on'  }],
   ['fabricIn','Fabric in','Commit',                  { first:'on',  restock:'on',  change:'on'  }, 'factory'],
@@ -23739,6 +23739,19 @@ const RS_STEPS = [
 // it: buys fabric and trims, a cutter, sewing contractors, a finisher).
 const RS_MAKERS = { factory: 'One factory', cmt: 'We run it (LA)' };
 function rsMaker(po){ return (po && po.maker === 'cmt') ? 'cmt' : 'factory'; }
+// Build 980: a product says it's dyed by its dye technique, dye house or a
+// dye cost. Anything else starts as not dyed, so a restock isn't held up by
+// a dye question nobody needs to answer.
+function rsStyleDyed(s){ return !!(s && ((s.dyeTech && s.dyeTech !== 'none') || String(s.dyeHouse || '').trim() || Number(s.dyeCost) > 0)); }
+function rsNeedsDye(po){ return !(po && po.dyeHouse) && rsStyleDyed(rsStyle(po)); }
+// Build 980: when the run was confirmed. Older runs were confirmed by ticking
+// the "Quantity and PO placed" step, which kept that step's date only.
+function rsPlacedDate(po){ return (po && (po.placedAt || (po.ms && po.ms.poPlaced && po.ms.poPlaced.done && po.ms.poPlaced.date))) || ''; }
+// Build 980: the words a run's state is said in. A run is getting ready until
+// you confirm it with whoever makes it; then confirmed, in production, and so on.
+const RS_STATE_WORDS = { draft:'Getting ready', placed:'Confirmed' };
+function rsStateWord(po){ const k = rsStatusFor(po); return RS_STATE_WORDS[k] || PO_STATUSES[k] || 'Getting ready'; }
+window.rsStateWord = rsStateWord;
 // Work orders on the LA route: one per vendor per step. Marker is a flat fee;
 // the rest are paid per piece that passes QC.
 const RS_WORK_STEPS = { marker:'Marker', cut:'Cut', sew:'Sew', dye:'Dye / wash', finish:'Finish' };
@@ -23795,7 +23808,7 @@ function rsSuggestPath(s){
 function rsAutoOff(po, k){
   const s = rsStyle(po);
   if (k === 'sizerun' && s && !rsSizesFor(s).length) return 'One size';
-  if (k === 'dye' && po.dyeHouse === 'none') return 'Not dyed';
+  if (k === 'dye' && (po.dyeHouse === 'none' || (!po.dyeHouse && !rsStyleDyed(s)))) return 'Not dyed';
   if (k === 'trimsOrd' && !(po.bom||[]).some(l => !rsIsFabricLine(l))) return 'No trims on the BOM';
   if (k === 'fabricOrd' || k === 'fabricIn'){
     const fab = (po.bom||[]).filter(rsIsFabricLine);
@@ -23867,7 +23880,7 @@ function rsDerivedDone(po, k){
   const got = rsRecv(po), want = rsOrdered(po);
   if (got > 0 && want > 0 && got >= want) return 'All ' + got + ' received';
   if (got > 0 && k !== 'instock') return 'Units received';
-  if (k === 'poPlaced' && po && po.placedAt) return 'Placed ' + veniaDate(po.placedAt);
+  if (k === 'poPlaced' && po && po.placedAt) return 'Confirmed ' + veniaDate(po.placedAt);
   const s = rsStyle(po); if (!s) return '';
   const log = s.sampleLog || [];
   const ok = (e) => ['approved','pass'].includes(String(e.result||'').toLowerCase());
@@ -24506,7 +24519,7 @@ function rsMissing(po){
     const trims = (po.bom||[]).filter(l => !rsIsFabricLine(l)).filter(l => !trimLinked.has(rsLineKey(l))).length;
     if (trims) out.push(trims + ' trim' + (trims>1?'s':'') + ' not ordered');
   }
-  if (!po.dyeHouse) out.push('no dye decision');
+  if (rsNeedsDye(po)) out.push('no dye decision');
   const bom = po.bom || [];
   if (!bom.length) out.push('no BOM');
   const noUse = bom.filter(l => !(parseFloat(l.qty) > 0)).length;
@@ -24541,7 +24554,7 @@ function rsGuide(d){
   }
   if (!((d.qty || d.units) > 0)) add('Enter how many to make', 'rs-qty');
   if (!d.inStockBy) add('Set the date it should be in stock', 'rs-instock');
-  if (!d.dyeHouse) add('Decide the dye: not dyed, the factory, or a dye house', 'rs-dye');
+  if (rsNeedsDye(d)) add('Decide who dyes it: the factory or a dye house', 'rs-dye');
   const bom = d.bom || [];
   if (!bom.length) add('Add the fabric to the BOM', 'rs-bom');
   const ordered = new Set(d.fabricPoIds||[]);
@@ -24562,7 +24575,7 @@ function rsGuide(d){
     if (noRate.length) add('Add the rate for ' + noRate.length + ' work order' + (noRate.length>1?'s':''), 'rs-wrate-' + noRate[0].id);
   }
   if (!out.length && !d.id) add('Save the run', 'rs-save');
-  else if (!out.length && d.id && !rsPlaced(d) && d.status !== 'cancelled') add(cmt ? 'Start the run in LA' : 'Place the run with ' + (d.vendor || 'the factory'), '@place');
+  else if (!out.length && d.id && !rsPlaced(d) && d.status !== 'cancelled') add(cmt ? 'Confirm the run with your LA makers' : 'Confirm the run with ' + (d.vendor || 'the factory'), '@place');
   return out;
 }
 window.rsGo = function(id){
@@ -24760,7 +24773,7 @@ function rsNewDraft(s, path){
     // Build 720: the style's lead (weeks), else its factory's (days, as the
     // Sourcing form takes it), else the default.
     inStockBy: '', leadDays: styleLeadDays(s) || (parseInt((rsVendor({ vendorId: s.vendorId, vendor: s.vendor })||{}).lead,10) || 0) || RS_DEFAULT_LEAD,
-    vendor: s.vendor || '', vendorId: s.vendorId || '', dyeHouse: '',
+    vendor: s.vendor || '', vendorId: s.vendorId || '', dyeHouse: rsStyleDyed(s) ? '' : 'none',
     cost: styleMakerCost(s).v || 0,
     bom: rsBomFromStyle(s), bomShared: true, fabricPoIds: [], ms: {},
     season: String(s.season||'').trim(), currency: 'USD', depositPct: 30, status: 'draft', notes: '',
@@ -25105,27 +25118,38 @@ window.rsPlace = async function(){
   if (!(units > 0)){ showToast('Enter how many to make first'); rsGo('rs-qty'); return; }
   if (!d.inStockBy){ showToast('Set the in-stock date first'); rsGo('rs-instock'); return; }
   const open = rsGuide(d).filter(x => x.go !== '@place' && x.go !== 'rs-save').map(x => x.text);
-  const money = d.cost > 0 ? slMoneyC('USD', units * d.cost) + ' at ' + slMoneyC('USD', d.cost) + ' a unit' : 'no unit cost yet';
-  const head = cmt ? 'Start making ' + units + ' ' + rsTitle(d) + ' in LA?' : 'Place ' + units + ' ' + rsTitle(d) + ' with ' + d.vendor + '?';
-  const body = [money + ', in stock by ' + veniaDate(d.inStockBy) + '.',
-    cmt ? 'The run leaves draft, so its work orders and bills count in Money.' : 'The run leaves draft, so its deposit and balance count as owed in Money.',
-    'Nothing is sent to ' + (cmt ? 'anyone' : 'the factory') + ' from here.',
+  // Build 980: one word for both routes, and no money in it. Confirming says
+  // you've agreed the run with whoever makes it; what it costs is an
+  // estimate here, and Money counts only what you actually pay.
+  const est = d.cost > 0 ? 'About ' + slMoneyC('USD', units * d.cost) + ' estimated' : 'No cost estimate yet';
+  const head = 'Confirm ' + units + ' ' + rsTitle(d) + (cmt ? ' with your LA makers?' : ' with ' + d.vendor + '?');
+  const body = ['In stock by ' + veniaDate(d.inStockBy) + '. ' + est + '.',
+    'It moves from Getting ready to Confirmed, and today\'s calendar becomes the plan it\'s tracked against.',
+    'Nothing is sent to ' + (cmt ? 'anyone' : 'the factory') + ', and Money doesn\'t change: it counts what you pay.',
     open.length ? 'Still open: ' + open.join('; ') + '.' : ''].filter(Boolean).join('\n');
-  if (!(await veniaConfirm(head + '\n' + body, { ok: cmt ? 'Start the run' : 'Place the run' }))) return;
+  if (!(await veniaConfirm(head + '\n' + body, { ok: 'Confirm the run' }))) return;
   d.placedAt = rsIso(new Date());
   d.ms = d.ms || {};
   if (rsStepOn(d, 'poPlaced')) d.ms.poPlaced = Object.assign({}, d.ms.poPlaced || {}, { date: (d.ms.poPlaced && d.ms.poPlaced.date) || d.placedAt, done: true });
   const id = rsCommit();
-  try { logActivity((cmt ? 'Run started in LA ' : 'Run placed with ' + d.vendor + ' ') + id + ' — ' + rsTitle(d) + ' · ' + units + ' units'); } catch(e){}
+  try { logActivity('Run confirmed ' + (cmt ? 'with LA makers ' : 'with ' + d.vendor + ' ') + id + ' — ' + rsTitle(d) + ' · ' + units + ' units'); } catch(e){}
   try { renderProduction(); } catch(e){}
   try { buildTodayFocus(); } catch(e){}
   rsRender(id);
-  showToast(cmt ? 'Run started' : 'Run placed with ' + d.vendor, 'success');
+  showToast('Run confirmed' + (cmt ? '' : ' with ' + d.vendor), 'success');
+};
+// Build 980: ticking "Quantity and PO placed" on a run that isn't confirmed
+// opens the same Confirm the run check, so there is one way to confirm.
+window.rsMsTick = function(k, el){
+  const d = RS_DRAFT;
+  if (k === 'poPlaced' && el && el.checked && d && d.id && !rsPlaced(d) && d.status !== 'cancelled'){ el.checked = false; rsPlace(); return; }
+  rsRefresh();
+  const again = el && document.getElementById(el.id); if (again) again.focus({ preventScroll: true });
 };
 window.rsUnplace = async function(){
   rsReadForm();
   const d = RS_DRAFT; if (!d || !rsCanUnplace(d)) return;
-  if (!(await veniaConfirm('Move this run back to draft?\nIts deposit and balance stop counting as owed until you place it again.', { ok: 'Back to draft' }))) return;
+  if (!(await veniaConfirm('Move this run back to Getting ready?\nIt stays as it is; you can confirm it again.', { ok: 'Back to getting ready' }))) return;
   delete d.placedAt;
   if (d.ms && d.ms.poPlaced) d.ms.poPlaced = Object.assign({}, d.ms.poPlaced, { done: false });
   d.status = 'draft';
@@ -25803,7 +25827,7 @@ function rsGanttHTML(d,steps,editor,openEditors=new Set()){
       </button>
       <span class="rs-g-owner" id="rs-g-owner-${k}">${slEsc(m.owner || '—')}</span>
       <label class="rs-g-done"${automatic ? ' title="'+slEsc(automatic)+'"' : ''}>
-        <input id="rs-msd-${k}" type="checkbox" aria-label="Done: ${label}" ${done ? 'checked' : ''} ${automatic ? 'disabled' : ''} onchange="rsRefresh(); document.getElementById(this.id)?.focus({preventScroll:true})">
+        <input id="rs-msd-${k}" type="checkbox" aria-label="Done: ${label}" ${done ? 'checked' : ''} ${automatic ? 'disabled' : ''} onchange="rsMsTick('${k}', this)">
       </label>
       <span class="rs-g-date">${from ? `<time datetime="${from}" title="${from}">${shortDate(from)}</time>` : '—'}</span>
       <span class="rs-g-date">
@@ -25922,8 +25946,9 @@ function rsRender(id){
   const others = vendorsLive(d.dyeHouse);
   const factoryOpts = `<option value="">— pick a factory —</option>` + factories.map(v =>
     `<option value="${slEsc(v.id)}" ${d.vendorId===v.id || (!d.vendorId && d.vendor && d.vendor===v.name)?'selected':''}>${slEsc(v.name)}${v.country?' · '+slEsc(v.country):''}</option>`).join('');
-  const dyeOpts = `<option value="" ${!d.dyeHouse?'selected':''}>— decide —</option>`
-    + `<option value="none" ${d.dyeHouse==='none'?'selected':''}>Not dyed</option>`
+  const dyeNo = d.dyeHouse === 'none' || (!d.dyeHouse && !rsStyleDyed(s));
+  const dyeOpts = (dyeNo ? '' : `<option value="" ${!d.dyeHouse?'selected':''}>— decide —</option>`)
+    + `<option value="none" ${dyeNo?'selected':''}>Not dyed</option>`
     + `<option value="factory" ${d.dyeHouse==='factory'?'selected':''}>Factory dyes it</option>`
     + others.map(v => `<option value="${slEsc(v.id)}" ${d.dyeHouse===v.id?'selected':''}>${slEsc(v.name)}</option>`).join('');
   const matOpts = (sel) => `<option value="">— type a name or pick —</option>` + (STATE.materials||[]).map(m =>
@@ -26156,9 +26181,9 @@ function rsRender(id){
         <div><div style="${lbl}">Delivery date</div><input id="rs-deliver" type="date" style="${fld}" value="${slEsc(d.deliverBy||'')}" onchange="rsRefresh()" title="When the buyer expects it. Leave blank for stock">${d.plan ? '<div style="font-size:10px;color:var(--muted);margin-top:3px">From the first order it serves</div>' : ''}</div>
         <div><label for="rs-instock" style="display:block;${lbl}">In stock by</label><input id="rs-instock" type="date" style="${fld}" value="${slEsc(d.inStockBy||'')}" onchange="rsRefresh()">${d.deliverBy && d.inStockBy ? `<div style="font-size:10px;color:${d.inStockBy > d.deliverBy ? 'var(--red)' : 'var(--muted)'};margin-top:3px">${d.inStockBy > d.deliverBy ? 'After the delivery date' : rsDaysBetween(d.inStockBy, d.deliverBy) + ' days before delivery'}</div>` : ''}</div>
         <div><div style="${lbl}">Production lead · days</div><input id="rs-lead" type="number" min="1" style="${fld}" value="${slEsc(d.leadDays||RS_DEFAULT_LEAD)}">${leadNote}</div>
-        <div id="rs-status-box"><div style="${lbl}">Status</div><div style="${fld};display:flex;align-items:center;gap:8px;color:${PO_STATUS_COLORS[rsStatusFor(d)]||'var(--ink)'};font-weight:600">${slEsc(PO_STATUSES[rsStatusFor(d)]||'Draft')}${d.placedAt && rsStatusFor(d) !== 'cancelled' ? `<span style="font-weight:400;color:var(--muted);font-size:11px">since ${slEsc(veniaDate(d.placedAt))}</span>` : ''}</div>
+        <div id="rs-status-box"><div style="${lbl}">Status</div><div style="${fld};display:flex;align-items:center;gap:8px;color:${PO_STATUS_COLORS[rsStatusFor(d)]||'var(--ink)'};font-weight:600">${slEsc(rsStateWord(d))}${rsPlacedDate(d) && rsStatusFor(d) !== 'cancelled' ? `<span style="font-weight:400;color:var(--muted);font-size:11px">confirmed ${slEsc(veniaDate(rsPlacedDate(d)))}</span>` : ''}</div>
           <div style="font-size:10px;color:var(--muted);margin-top:3px;line-height:1.5">${rsStatusFor(d) === 'cancelled' ? 'Cancelled. <button type="button" onclick="rsCancel(false)" style="' + rsLinkCss + '">Reopen</button>'
-            : 'Follows the run: placing it, the cut, ex-factory and receiving move it on.' + (d.id && rsCanUnplace(d) ? ' <button type="button" onclick="rsUnplace()" style="' + rsLinkCss + '">Back to draft</button>' : '') + (d.id && !rsRecv(d) ? ' <button type="button" onclick="rsCancel(true)" style="' + rsLinkCss + '">Cancel the run</button>' : '')}</div></div>
+            : 'Follows the run: confirming it, the cut, ex-factory and receiving move it on.' + (d.id && rsCanUnplace(d) ? ' <button type="button" onclick="rsUnplace()" style="' + rsLinkCss + '">Back to getting ready</button>' : '') + (d.id && !rsRecv(d) ? ' <button type="button" onclick="rsCancel(true)" style="' + rsLinkCss + '">Cancel the run</button>' : '')}</div></div>
       </div>`;
   const stage6 = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <div style="font-size:13px;color:var(--muted)">${d.inStockBy ? 'Milestones work back from ' + slEsc(veniaDate(d.inStockBy)) + '. ' : 'Set In stock by to fill the calendar, or enter dates individually. '}Drag bars to move or resize them. Select a milestone to edit its dates and details.</div>
@@ -26183,7 +26208,7 @@ function rsRender(id){
   const recv = ((d.items||[])[0] || {}).receivedQty || 0;
   const landKeys = rsSteps(d).filter(k => ['exf','arrived','pickup','instock'].includes(k));
   const stage9 = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${landKeys.map(k => { const dn = rsMsDone(d, k); const m = (d.ms||{})[k] || {}; return `<span style="font-size:11px;padding:4px 8px;border:1px solid ${dn ? 'var(--green)' : 'var(--border)'};color:${dn ? 'var(--green)' : 'var(--ink)'}">${slEsc(rsStepLabel(d, k))}${dn ? ' ✓' : m.date ? ' · ' + slEsc(veniaDate(m.date)) : ''}</span>`; }).join('')}</div>
-      <div style="font-size:12px;margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${recv ? `<b>${recv}</b> of ${units} received` : 'Nothing received yet.'}</span>${d.id && rsPlaced(d) && recv < units ? `<button type="button" id="rs-receive" class="btn btn-ghost btn-sm" onclick="rsReceive()">${recv ? 'Receive more' : 'Receive units'}</button>` : (d.id && !rsPlaced(d) && d.status !== 'cancelled' ? '<span style="font-size:10px;color:var(--muted)">Place the run to receive into it.</span>' : '')}</div>
+      <div style="font-size:12px;margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${recv ? `<b>${recv}</b> of ${units} received` : 'Nothing received yet.'}</span>${d.id && rsPlaced(d) && recv < units ? `<button type="button" id="rs-receive" class="btn btn-ghost btn-sm" onclick="rsReceive()">${recv ? 'Receive more' : 'Receive units'}</button>` : (d.id && !rsPlaced(d) && d.status !== 'cancelled' ? '<span style="font-size:10px;color:var(--muted)">Confirm the run to receive into it.</span>' : '')}</div>
       ${(() => { const sp = poList().find(p => p.id === d.id); if (!sp || !recv) return ''; const pushed = poShopPushed(sp), pend = poShopPending(sp);
         return `<div style="font-size:12px;margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${pushed ? `<b>${pushed}</b> added to Shopify stock` : 'Not in Shopify stock yet.'}${pend && pushed ? ` · ${pend} still to add` : ''}</span>${pend ? `<button type="button" class="btn btn-ghost btn-sm" onclick="poShopStock('${slEsc(d.id)}')">Add ${pend} to Shopify stock</button>` : ''}</div>`; })()}
       <div><div style="${lbl}">Notes</div><textarea id="rs-notes" rows="2" style="${fld};font-family:inherit;resize:vertical" placeholder="Packing, labels, shipping terms…">${slEsc(d.notes||'')}</textarea></div>
@@ -26255,7 +26280,7 @@ function rsRender(id){
   <div class="modal rs-page" role="dialog" aria-label="Production run · ${slEsc(s.name||'')}">
     <div class="rs-page-head">
       <div style="min-width:0">
-        <div style="font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);font-weight:600">Production · ${slEsc(RS_PATHS[rsPath(d)])}${d.id ? ' · ' + slEsc(d.id) : ' · not saved yet'}</div>
+        <div style="font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);font-weight:600">Production · ${slEsc(d.id ? rsStateWord(d) : 'Not saved yet')} · ${slEsc(RS_PATHS[rsPath(d)])}</div>
         <div class="modal-title" style="margin-top:2px">${slEsc(s.name||'')}</div>
         <div style="font-size:12px;margin-top:5px">${styleVersionHTML(s, d.colour, { empty: true, px: 14 })}</div>
         <div style="display:flex;flex-wrap:wrap;gap:4px 16px;font-size:11px;color:var(--muted);margin-top:4px">
@@ -26269,7 +26294,7 @@ function rsRender(id){
         <span style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;font-weight:700;padding:4px 8px;border:1px solid ${pill[1]};color:${pill[1]}">${pill[0]}</span>
         ${d.id ? `<button class="btn btn-ghost btn-sm" onclick="rsDelete()">Delete</button>` : ''}
         <button class="btn btn-ghost btn-sm" onclick="closeModal('rs-modal')">Close</button>
-        ${d.id && !rsPlaced(d) && d.status !== 'cancelled' ? `<button id="rs-place" class="btn btn-primary btn-sm" onclick="rsPlace()">${rsMaker(d) === 'cmt' ? 'Start the run' : 'Place the run'}</button>` : ''}
+        ${d.id && !rsPlaced(d) && d.status !== 'cancelled' ? `<button id="rs-place" class="btn btn-primary btn-sm" onclick="rsPlace()">Confirm the run</button>` : ''}
         <button id="rs-save" class="btn btn-gold btn-sm" onclick="rsSave(false)">Save</button>
       </div>
     </div>
