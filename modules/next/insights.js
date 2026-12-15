@@ -43,6 +43,7 @@
   }
   const pct = (x, d) => isNum(x) ? (x * 100).toFixed(d == null ? (x < 0.1 ? 1 : 0) : d).replace(/\.0$/, '') + '%' : '–';
   const times = (r) => (r >= 10 ? Math.round(r) : r.toFixed(1).replace(/\.0$/, '')) + '×';
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   function median(a){
     const v = a.filter(isNum).sort((x, y) => x - y);
     if (!v.length) return null;
@@ -322,6 +323,46 @@
       : r.rows.length === 1 && r.age < 2 ? '<p class="vn-sub">Day 2 numbers show once it’s two days old.</p>' : '';
     return '<div class="vn-ins-pr"><div class="vn-ins-prh">How it did</div>' + r.rows.map(line).join('') + early + '</div>';
   }
+  /* ── Build 941: what you're testing ──────────────────────────────────
+     Posts planned here that went out carry a series, partners or a trial
+     mark (postplus.js). Each such post a week or more old is set against
+     the usual reach for its format (the median of the other posts of that
+     format), and each group shows the median of those, with how many posts
+     it rests on. A post younger than a week is counted as still growing. */
+  function tests(){
+    if (!D || !D.hasInsights || !(window.VN && typeof VN.postTags === 'function')) return null;
+    const tags = VN.postTags(); if (!tags.length) return { groups: [], tagged: 0 };
+    const G = {};
+    const add = (key, word, x) => { const g = G[key] = G[key] || { key, word, r: [], young: 0 }; if (x.young) g.young++; else if (isNum(x.r)) g.r.push(x.r); };
+    let tagged = 0;
+    tags.forEach(t => {
+      if (!t.series && !t.partners.length && !t.trial) return;
+      const m = kindOfMedia(t.igId); if (!m) return;
+      tagged++;
+      const age = (Date.now() - Date.parse(m.at)) / 864e5;
+      const u = age >= 7 ? usual(m, 'now') : null;
+      const x = age < 7 ? { young: true } : { r: u && isNum(m.reach) && u.med ? m.reach / u.med : null };
+      if (t.series) add('s:' + t.series.toLowerCase(), t.series, x);
+      if (t.partners.length) add('partners', 'With partners', x);
+      if (t.trial) add('trial', 'Trial reels', x);
+    });
+    const groups = Object.keys(G).map(k => { const g = G[k]; return Object.assign(g, { n: g.r.length, med: g.r.length ? median(g.r) : null }); })
+      .sort((a, b) => (b.n - a.n) || String(a.word).localeCompare(String(b.word)));
+    return { groups, tagged };
+  }
+  function testsHtml(){
+    const T = tests(); if (!T) return '';
+    if (!T.groups.length) return '<div class="vn-h2">What you’re testing</div><p class="vn-sub">Give posts a series, partners or the trial reel mark on each post’s sheet. Once they’ve been out a week, each shows here against your usual reach.</p>';
+    return '<div class="vn-h2">What you’re testing</div><div class="vn-list">' + T.groups.map(g => {
+      const fig = g.n >= 2 ? times(g.med) + ' your usual reach' : g.n === 1 ? times(g.med) + ' your usual, from 1 post' : 'Not a week old yet';
+      const sub = [plural(g.n, 'post') + ' compared', g.young ? g.young + ' still growing' : ''].filter(Boolean).join(' · ');
+      return '<div class="vn-row vn-ins-static"><span>' + esc(g.word) + '<small>' + esc(sub) + '</small></span><span class="vn-rt">' + esc(fig) + '</span></div>';
+    }).join('') + '</div><p class="vn-sub vn-ins-note">Reach against the median of your other posts of the same format. Two or three posts is a hint, not proof.</p>';
+  }
+  function testsLine(){
+    const T = tests(); if (!T || !T.groups.length) return '';
+    return '\n• What is being tested (reach vs usual for the format, posts a week or more old): ' + T.groups.map(g => g.word + ' ' + (isNum(g.med) ? times(g.med) : 'n/a') + ' (' + plural(g.n, 'post') + (g.young ? ', ' + g.young + ' still growing' : '') + ')').join('; ');
+  }
   // A small figure for a posted tile: how it compares, once a week old.
   function ratioWord(igId){
     const r = postResult(igId); if (!r || r.none) return '';
@@ -465,6 +506,7 @@
     h += '<div class="vn-ins-two"><div><div class="vn-h2">Best time to post</div>' + (A.best && A.best.cells.some(c => isNum(c.s)) ? heat() : '<p class="vn-sub">Not enough posts yet to tell.</p>') + '</div>'
       + '<div><div class="vn-h2">Last 28 days</div>' + totalsHtml() + '</div></div>';
     h += '<div class="vn-h2">What works</div>' + worksHtml();
+    h += testsHtml();
     h += audienceHtml();
     return h;
   }
@@ -577,6 +619,7 @@
       const top = (l, f) => l.slice(0, 3).map(r => (f ? f(r.k) : r.k) + ' ' + pct(r.p, 0)).join(', ');
       L.push('• Followers: ages ' + top(A.audience.age.slice().sort((a, b) => b.p - a.p)) + '; cities ' + top(A.audience.city) + '; countries ' + top(A.audience.country, country));
     }
+    const tl = testsLine(); if (tl) L.push(tl.slice(1));
     if (A.allSugg.length) L.push('• Suggestions: ' + A.allSugg.map(s => s.title + ' (' + s.why + ')').join(' | '));
     return '\n' + L.join('\n') + '\n';
   }
