@@ -39640,16 +39640,7 @@ function buildTodayFocus() {
     const bal = Math.round((po.total||0)-dep);
     const payDays = (d) => Math.round((new Date(d + 'T00:00:00') - midnight) / 86400000);
     const act = "cpGoto('plm');setTimeout(function(){goTo('production',document.querySelector('[data-page=production]'))},150)";
-    if (po.depositDue && !po.depositPaidAt) {
-      const dd = payDays(po.depositDue);
-      if (dd < 0) items.push({key:'po|'+po.id+'|dep', pri:'high', text:`Factory deposit ${-dd}d overdue — ${po.id} (${po.vendor}) ${veniaMoney(dep, { cents: 'auto' })}`, act});
-      else if (dd <= 7) items.push({key:'po|'+po.id+'|dep', pri:'med', text:`Factory deposit due in ${dd}d — ${po.id} (${po.vendor}) ${veniaMoney(dep, { cents: 'auto' })}`, act});
-    }
-    if (po.balanceDue && !po.balancePaidAt) {
-      const bd = payDays(po.balanceDue);
-      if (bd < 0) items.push({key:'po|'+po.id+'|bal', pri:'high', text:`Factory balance ${-bd}d overdue — ${po.id} (${po.vendor}) ${veniaMoney(bal, { cents: 'auto' })}`, act});
-      else if (bd <= 7) items.push({key:'po|'+po.id+'|bal', pri:'med', text:`Factory balance due in ${bd}d — ${po.id} (${po.vendor}) ${veniaMoney(bal, { cents: 'auto' })}`, act});
-    }
+    // Build 982: no deposit or balance reminders from runs; Money has the payments.
     if (po.exFactory && ['placed','production'].includes(po.status)) {
       const xd = payDays(po.exFactory);
       if (xd >= 0 && xd <= 7) items.push({key:'po|'+po.id+'|exf', pri:'med', text:`PO ${po.id} ships ex-factory in ${xd}d — ${po.units||0} units (${po.vendor})`, act});
@@ -45601,7 +45592,7 @@ function agentFinActionSpec() { return agentSpecChunks([
   },
   // Same again: the payment schedule lives on the PO, and POs are Product's.
   { m:'product', t: ''
-    + '\nACTION — set_po_terms: set the PAYMENT SCHEDULE on a factory or fabric purchase order (Money → Plan drives the 90-day cash calendar from exactly these fields). Starting the run (the PO) is create_run below; placing it with the factory is the founder\'s tap on the run page. The deposit split, the dates it falls due, and recording what has been paid are yours.\n'
+    + '\nACTION — set_po_terms: set the PAYMENT SCHEDULE on a factory or fabric purchase order (production record only: since Build 982 runs and POs do not count in Money, which works from real bank payments linked to runs). Starting the run is create_run below; confirming it with the factory is the founder\'s tap, Confirm the run, on the run page. The deposit split, the dates it falls due, and recording what has been paid are yours.\n'
     + '```venia:action\n'
     + '{"type":"set_po_terms","items":[{"po":"PO-ABC","depositPct":50,"depositDue":"2026-09-15","balanceDue":"2026-11-30","exFactory":"2026-11-15","depositPaid":"2026-09-14","units":[{"style":"VN-101","qty":60}]}]}\n'
     + '```\n'
@@ -45804,7 +45795,6 @@ function veniaOpsContext(){
     if (pos.length) parts.push('Open production POs:\n' + pos.slice(0,12).map(po =>
       '• ' + po.id + ' — ' + (po.vendor||'?') + ' | ' + (po.units||0) + 'u | ' + money(po.currency, po.total||0)
       + ' | ' + (po.status||'draft') + (po.exFactory ? ' | ex-factory ' + po.exFactory : '')
-      + (!po.depositPaidAt && (po.total||0) > 0 ? ' | deposit unpaid' : '')
     ).join('\n') + more(pos, 12));
     const ords = (S.slOrders || []).filter(o => o.status !== 'cancelled'
       && (o.status !== 'delivered' || (o.payment && o.payment.invoiceId && ['paid','void','uncollectible'].indexOf(o.payment.status) < 0)));
@@ -62621,7 +62611,7 @@ function finBalanceSheet(opts){
              leaseSplit: r.leaseSplit || null,
              current: !!asAt && !r.stated };
   });
-  liabilities.push({ label: 'Committed to factories, unpaid', amount: d.poCommitted || 0,
+  if ((d.poCommitted || 0) > 0) liabilities.push({ label: 'Committed to factories, unpaid', amount: d.poCommitted || 0,
     note: 'open purchase orders', current: !!asAt });
 
   const assetsTotal = assets.reduce(function(t, r){ return t + r.amount; }, 0);
@@ -63958,10 +63948,9 @@ function finPLStatement(opts){
       + 'styles are costed, and that fall is the statement getting more accurate, not the business '
       + 'getting worse.');
   }
-  notes.push('Purchase orders paid to factories ($' + Math.round(d.poPaidYtd || 0).toLocaleString()
-    + ' in the period) are not an expense line here: their cost reaches this statement through '
-    + 'cost of goods sold as the units they produced are sold. $'
-    + Math.round(d.poCommitted || 0).toLocaleString() + ' is committed on open orders and not yet paid.');
+  notes.push('Payments to factories and mills ($' + Math.round(d.poPaidYtd || 0).toLocaleString()
+    + ' in the period, from bank payments linked to production) are not an expense line here: their cost reaches this statement through '
+    + 'cost of goods sold as the units they produced are sold.');
 
   return {
     entity: 'VENIA Collection',
@@ -64028,7 +64017,6 @@ function finPLStatement(opts){
       { label: 'Wholesale collected in period', amount: d.wsCollectedYtd || 0 },
       { label: 'Accounts receivable outstanding', amount: (d.arOpen || []).reduce(function(t, a){ return t + (a.open || 0); }, 0) },
       { label: 'Paid to factories in period', amount: d.poPaidYtd || 0 },
-      { label: 'Committed to factories, unpaid', amount: d.poCommitted || 0 },
       // The counterweight to the two lines above: what that money turned into
       // and has not yet become an expense.
       { label: 'Inventory on hand at landed cost', amount: (inv && inv.value) || 0 },
@@ -65149,20 +65137,11 @@ function cmdMoneyData(opts) {
   // Production cash (POs): what's been paid to factories this year and what's
   // still committed. Cash-flow lines — NOT subtracted from operating, because
   // COGS above already carries landed cost against units sold.
-  let poPaidYtd = 0, poCommitted = 0;
-  try {
-    (VeniaOS.get('product.pos')||[]).forEach(po => {
-      const dep = Math.round((po.total||0)*((po.depositPct!=null?po.depositPct:30)/100));
-      const bal = Math.round((po.total||0)-dep);
-      if (po.depositPaidAt && po.depositPaidAt >= jan1iso) poPaidYtd += dep;
-      if (po.balancePaidAt && po.balancePaidAt >= jan1iso) poPaidYtd += bal;
-      // Build 719: a draft run or PO isn't committed until it is placed.
-      if (!['received','cancelled','draft'].includes(po.status)) {
-        if (!po.depositPaidAt) poCommitted += dep;
-        if (!po.balancePaidAt) poCommitted += bal;
-      }
-    });
-  } catch(e){}
+  // Build 982: production orders don't post into Money. What was paid for
+  // production is the bank payments linked to a run or an order (Build 983);
+  // nothing is "committed" before it's paid, because prices still move.
+  let poPaidYtd = 0; const poCommitted = 0;
+  try { if (typeof finProdPaidSince === 'function') poPaidYtd = finProdPaidSince(jan1iso); } catch(e){}
   // SEASON ECONOMICS. A fashion house does not run on a calendar year — it
   // runs on collections. "Did AW26 pay for itself" is the question that
   // decides what SS27 is allowed to cost, and nothing here could answer it:
@@ -65332,11 +65311,10 @@ window.cmdRenderMoney = function() {
       ${line('Accepted, not yet ordered', d.pipeAccepted, 'one tap from an order')}
     </div>
     </section>
-    ${(d.poPaidYtd || d.poCommitted) ? `<section>
+    ${d.poPaidYtd ? `<section>
     <div class="ag-sec-head"><h2 class="ag-sec-title">Production cash — factories</h2><div class="ag-sec-actions"><button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="cpGoto('plm');setTimeout(function(){goTo('production',document.querySelector('[data-page=production]'))},150)">POs →</button></div></div>
     <div class="money-block">
-      ${line('Paid to factories YTD', d.poPaidYtd, 'deposits + balances')}
-      ${line('Committed, not yet paid', d.poCommitted, 'open POs')}
+      ${line('Paid for production YTD', d.poPaidYtd, 'bank payments linked to runs and orders')}
     </div></section>` : ''}
     </div>
     ${d.seasonRows.length ? `<div class="ag-sec-head"><h2 class="ag-sec-title">By season</h2><div class="ag-sec-actions" style="font-size:10px;color:var(--muted)">a collection is the unit that pays for itself</div></div>
@@ -65387,7 +65365,7 @@ function veniaFinanceContext(){
     ).join('\n') + (d.arOpen.length>12 ? '\n…+' + (d.arOpen.length-12) + ' more' : ''));
     else parts.push('AR: no open invoices.');
     parts.push('Pipeline (not yet revenue): quotes out ' + money(d.pipeSent) + ', accepted-not-yet-ordered ' + money(d.pipeAccepted));
-    if (d.poPaidYtd || d.poCommitted) parts.push('Production cash: paid to factories YTD ' + money(d.poPaidYtd) + ', committed on open POs ' + money(d.poCommitted));
+    if (d.poPaidYtd) parts.push('Production cash: paid for production YTD ' + money(d.poPaidYtd) + ' (bank payments linked to runs and orders)');
     // Margin ladder — every live style with a price, worst wholesale margin first.
     const lad = (STATE.styles||[]).filter(s => s.status !== 'archived' && (s.retail || s.wholesale)).map(s => {
       const lc = (typeof landedCost === 'function' ? landedCost(s) : 0) || 0;
@@ -65580,7 +65558,7 @@ function cfoCalPanelHtml(money){
               ${['Week','In','Out','Cash'].map((h,i)=>`<th style="padding:5px 8px;text-align:${i?'right':'left'};font-size:9px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted)">${h}</th>`).join('')}
             </tr></thead><tbody>${wkRows}</tbody></table></div>
           ${dated ? `<div class="micro-label" style="margin:14px 0 4px">Dated items</div>${dated}` : ''}
-          <div style="font-size:9.5px;color:var(--muted);margin-top:10px;line-height:1.6">Rolls forward from ${money(cc.startCash)} actual cash. Includes committed obligations (PO deposits, invoice due dates), expected items (orders that will invoice), and estimates (recurring costs, DTC run rate) — the agent is told never to present an estimate as a commitment.${cc.drafts && cc.drafts.n ? ' ' + cc.drafts.n + ' draft run' + (cc.drafts.n > 1 ? 's or POs' : ' or PO') + ' worth ' + money(cc.drafts.total) + ' left out until placed.' : ''}</div>
+          <div style="font-size:9.5px;color:var(--muted);margin-top:10px;line-height:1.6">Rolls forward from ${money(cc.startCash)} actual cash. Includes dated items (invoice due dates, bills), expected items (orders that will invoice), and estimates (recurring costs, DTC run rate) — the agent is told never to present an estimate as a commitment.${cc.drafts && cc.drafts.n ? ' ' + cc.drafts.n + ' draft run' + (cc.drafts.n > 1 ? 's or POs' : ' or PO') + ' worth ' + money(cc.drafts.total) + ' left out until placed.' : ''}</div>
         </div>`;
     }
   } catch(e){}
@@ -65747,7 +65725,7 @@ window.cmdRenderCfo = function(){
   const stats = `<div class="ag-stats">
     ${cashTile}
     <div class="ag-stat"><div class="ag-stat-l">AR outstanding</div><div class="ag-stat-v"${overdue?' style="color:var(--amber)"':''}>${money(arOut)}</div><div class="ag-stat-s">${d.arOpen.length ? d.arOpen.length + ' open' + (overdue ? ' · ' + overdue + ' overdue' : '') : 'no open invoices'}</div></div>
-    <div class="ag-stat"><div class="ag-stat-l">Committed to factories</div><div class="ag-stat-v">${money(d.poCommitted)}</div><div class="ag-stat-s">open POs, not yet paid</div></div>
+    <div class="ag-stat"><div class="ag-stat-l">Production spend YTD</div><div class="ag-stat-v">${money(d.mfgViaCogs || 0)}</div><div class="ag-stat-s">fabric and making, from the bank</div></div>
     <div class="ag-stat"><div class="ag-stat-l">${d.costKnown === false ? 'Operating YTD, before COGS' : 'Operating YTD'}</div><div class="ag-stat-v" style="color:${d.costKnown === false ? 'var(--ink)' : d.operating<0?'var(--red)':'var(--green)'}">${money(d.operating)}</div><div class="ag-stat-s">on ${money(d.revYtd)} revenue${d.costKnown === false ? ' · no cost of goods without Product' : ''}${d.opexUncat ? ' · ' + money(d.opexUncat) + ' unfiled' : ''}</div></div>
   </div>
 `;
@@ -65872,11 +65850,9 @@ function veniaFinOpsContext(){
     // Factory obligations, in operational terms (the calendar has the dates).
     const pos = (S.pos || []).filter(po => po && ['received','cancelled'].indexOf(po.status) < 0);
     if (pos.length) parts.push('OPEN PRODUCTION POs (' + pos.length + '):\n' + pos.slice(0, 12).map(po => {
-      const dep = Math.round((po.total||0) * ((po.depositPct != null ? po.depositPct : 30) / 100));
       return '• ' + po.id + ' — ' + (po.vendor||'?') + ' | ' + (po.units||0) + 'u | ' + money(po.total||0)
         + ' | ' + (po.status||'draft') + (po.exFactory ? ' | ex-factory ' + po.exFactory : '')
-        + ' | deposit ' + money(dep) + (po.depositPaidAt ? ' PAID' : ' unpaid')
-        + (po.balancePaidAt ? ', balance paid' : ', balance ' + money((po.total||0) - dep) + ' outstanding');
+        + ' (estimate, not owed in Money)';
     }).join('\n') + more(pos, 12));
     // Vendor terms — lead time and MOQ decide when cash must move.
     const vs = (S.vendors || []).filter(v => v && v.name);
@@ -65935,25 +65911,12 @@ function finCashCalendar(days){
       out.events.push({ date: iso(d), dir, amount: Math.abs(amount), label: String(label||'').slice(0,60), kind, certainty });
     };
 
-    // ── OUT: factory obligations with real dates on them ──────────────────
+    // ── OUT: production ───────────────────────────────────────────────────
+    // Build 982: runs and fabric or trim orders no longer count here. Prices
+    // and quantities move until the goods are made, so what a run is
+    // expected to cost isn't money going out. The bank lines are: what was
+    // actually paid shows in the history this forecast is estimated from.
     out.drafts = { n: 0, total: 0 };
-    (VeniaOS.get('product.pos')||[]).filter(po => po && ['received','cancelled'].indexOf(po.status) < 0).forEach(po => {
-      // LA runs (Build 678): their draft bills are what goes out, per vendor.
-      if (po.kind === 'restock' && po.maker === 'cmt') {
-        (po.bills||[]).filter(b => !b.paidAt).forEach(b => push(b.due, 'out', b.amount, 'Bill — ' + (b.vendor||'vendor') + ' · ' + (b.desc||''), 'po', 'expected'));
-        return;
-      }
-      const total = po.total || 0; if (!total) return;
-      // Build 727: a draft isn't placed, so nothing is owed yet (as Owed and
-      // Money's committed figure say). It's counted apart, not rolled in.
-      if (po.status === 'draft'){ out.drafts.n++; out.drafts.total += total; return; }
-      const dep = Math.round(total * ((po.depositPct != null ? po.depositPct : 30) / 100));
-      const bal = Math.round(total - dep);
-      if (po.depositDue && !po.depositPaidAt) push(po.depositDue, 'out', dep, 'PO ' + (po.id||'') + ' deposit — ' + (po.vendor||'factory'), 'po', 'committed');
-      if (po.balanceDue && !po.balancePaidAt) push(po.balanceDue, 'out', bal, 'PO ' + (po.id||'') + ' balance — ' + (po.vendor||'factory'), 'po', 'committed');
-      // Balance usually falls due around ex-factory when no explicit date is set.
-      if (!po.balanceDue && po.exFactory && !po.balancePaidAt) push(po.exFactory, 'out', bal, 'PO ' + (po.id||'') + ' balance (at ex-factory) — ' + (po.vendor||'factory'), 'po', 'expected');
-    });
 
     // ── IN: receivables with a due date, and orders that will invoice ─────
     const orders = (VeniaOS.get('sales.orders') || []).filter(o => o && o.status !== 'cancelled');
