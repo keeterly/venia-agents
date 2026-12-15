@@ -192,6 +192,7 @@ self.addEventListener('fetch', (e) => {
   // then show the sign-in page instead of VENIA OS.
   if (url.pathname === '/mcp' || url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/.well-known/')) return;
   if (url.origin !== self.location.origin) return;        // don't cache APIs or fonts
+  if (url.pathname.startsWith('/modules/clo-connect/')) return; // live pairing and private revisions
 
   // App shell: network-first so updates land when online, cache when offline.
   if (req.mode === 'navigate') {
