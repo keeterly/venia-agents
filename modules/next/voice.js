@@ -148,7 +148,7 @@
   }
   /* One next step for the list: the call to make first. Each button opens
      the classic sheet or form (prOpenDetail, openPrCart) on a tap. */
-  let prNext = null, prAutoAll = false;
+  let prNext = null, prAutoAll = false, prOpts = [];
   function nextPull(all){
     const act = all.filter(p => p.status === 'active').sort(byDue);
     const late = act.filter(isLate)[0];
@@ -202,8 +202,12 @@
     // Build 824: with nothing out, the list opens on everything lent (once a visit).
     if (!out && !late && !drafts && f === 'active' && all.length && !prAutoAll) { prAutoAll = true; setTimeout(() => setPullFilter(c, 'all'), 0); }
     let h = (prNext ? nextPanel(prNext) : '') + outHead(all);
-    h += '<div class="vn-pr-filter" role="tablist">' + opts.map(o => '<button type="button" role="tab" aria-selected="' + (o[0] === f) + '" class="' + (o[0] === f ? 'on' : '') + '" data-f="' + o[0] + '">'
-      + esc(o[1]) + (o[0] === 'all' ? '' : ' <span>' + o[2] + '</span>') + '</button>').join('') + '</div>';
+    // Build 975: the page's tabs are the only tabs. Which sends show is one
+    // pill under the line that says what is out, opening a short menu.
+    const fo = opts.find(o => o[0] === f) || opts[opts.length - 1];
+    h += '<div class="vn-pr-fbar"><button type="button" class="vn-pr-fpill' + (fo[0] === 'all' ? '' : ' on') + '" data-fmenu="1" aria-haspopup="menu">'
+      + esc(fo[0] === 'all' ? 'All sends' : fo[1]) + ' <span>' + fo[2] + '</span></button></div>';
+    prOpts = opts.map(o => ({ label: (o[0] === 'all' ? 'All sends' : o[1]) + '  ' + o[2], on: o[0] === f, k: o[0] }));
     const cards = $$('#ag-pr-pulls-list .pr-pull-card', c);
     const rows = cards.map(card => {
       const id = (/prOpenDetail\('([^']+)'\)/.exec(card.getAttribute('onclick') || '') || [])[1];
@@ -273,6 +277,11 @@
         else if (k === 'cov' && has('openCoverageModal')) openCoverageModal();
         VN.schedule(); return;
       }
+      const fm = ev.target.closest('[data-fmenu]');
+      if (fm) { ev.stopPropagation(); if (document.querySelector('.vn-menu')) { document.querySelectorAll('.vn-menu').forEach(m => m.remove()); return; }
+        VN.menu(fm, prOpts.map(o => ({ label: o.label, on: o.on, run: () => setPullFilter(c, o.k) })));
+        const m = document.querySelector('.vn-menu'), r = fm.getBoundingClientRect(); if (m) { m.style.right = 'auto'; m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - m.offsetWidth - 8)) + 'px'; }
+        return; }
       const f = ev.target.closest('[data-f]'); if (f) { setPullFilter(c, f.dataset.f); return; }
       const t = ev.target.closest('[data-tool]');
       if (t) {
@@ -900,7 +909,7 @@
       + '<li><b>Add a post</b><span>A title and a day. The photo and caption can come later.</span></li>'
       + '<li><b>Bring in photos</b><span>From your product photos or a link to an image.</span></li>'
       + '<li><b>Check what is missing</b><span>Each post shows whether it still needs a photo, a caption or a date.</span></li>'
-      + '</ol><div class="vn-pr-start-b"><button type="button" class="vn-pri" data-act="new">+ New post</button>'
+      + '</ol><div class="vn-pr-start-b"><button type="button" class="vn-pr-ghost" data-act="new">+ New post</button>'
       + '<button type="button" class="vn-pr-ghost" data-act="import">Import photos</button></div></div>';
   }
   function paneHTML(pl, v){

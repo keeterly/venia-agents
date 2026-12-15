@@ -156,8 +156,8 @@
     page.classList.add('vn-cx-clo');
     const styles = (ST().styles || []).filter(s => s && s.status !== 'archived');
     const linked = styles.filter(s => s.cloFile), rest = styles.filter(s => !s.cloFile);
-    head(page, 'clo3d', 'CLO3D', linked.length ? linked.length + ' of ' + styles.length + ' products linked to a CLO3D file' : 'No product is linked to a CLO3D file yet',
-      { title: 'CLO3D', html: '<p class="vn-body">Link a product to its CLO3D project file (.zprj), named like <b>stylename_v3.zprj</b>, from “…” on its row.</p>'
+    head(page, 'clo3d', '3D', linked.length ? linked.length + ' of ' + styles.length + ' products linked to a CLO3D file' : 'No product is linked to a CLO3D file yet',
+      { title: '3D', html: '<p class="vn-body">Link a product to its CLO3D project file (.zprj), named like <b>stylename_v3.zprj</b>, from “…” on its row.</p>'
         + '<p class="vn-body">Add a render picture the same way. A file moves from Draft render to In review to Approved, and approved renders go into the tech pack alongside the materials and measurements.</p>' }, null);
     let box = $(':scope > .vn-cx-clolist', page);
     if (!box) { box = document.createElement('div'); box.className = 'vn-cx-clolist'; page.appendChild(box); }
