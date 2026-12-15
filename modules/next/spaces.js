@@ -140,26 +140,38 @@
     const g = plainSt(lbl('google'));
     // (the same readers setGooglePaint uses for the card's account line)
     const gLive = safe(() => (window.googleScopesGranted ? window.googleScopesGranted() : []).length > 0, false);
-    if (g.tone === 'ok' && !gLive) { g.w = 'Not signed in on this device'; g.tone = 'warn'; }
-    out.push({ k: 'google', name: 'Google', what: 'Drive, Calendar and Gmail', st: g,
-      fix: g.tone === 'ok' ? 'Open' : g.w === 'Not connected' ? 'Set up' : 'Sign in',
-      btn: g.tone === 'warn' ? cardBtn('google', /setGoogleConnect\(false\)/) : null });
+    // Build 967: the business's Google (set up once) and this device's
+    // sign-in are two rows, so "Connected" never hides a device that isn't.
+    out.push({ k: 'google', part: 'biz', name: 'Google', what: 'Drive, Calendar and email for the business', st: g,
+      fix: g.tone === 'ok' ? 'Open' : 'Set up' });
+    if (g.tone === 'ok') out.push({ k: 'gdev', part: 'device', name: 'Google', what: 'Drive, Calendar and email on this device',
+      st: gLive ? { w: 'Signed in', tone: 'ok' } : { w: 'Not signed in', tone: 'warn' },
+      fix: gLive ? 'Open' : 'Sign in', btn: gLive ? null : cardBtn('google', /setGoogleConnect\(false\)/), card: 'google' });
     const mailErr = safe(() => { const e = (window.STATE || {}).mailLastError; return e && e.why ? String(e.why) : ''; }, '');
     const m = plainSt(lbl('mail'));
     if (mailErr) { m.w = 'Last email didn’t send'; m.tone = 'bad'; }
-    out.push({ k: 'mail', name: 'Email', what: 'Send emails as your business', st: m,
+    out.push({ k: 'mail', part: 'biz', name: 'Email', what: 'Send emails as your business', st: m,
       fix: mailErr || m.tone === 'warn' ? 'See why' : m.tone === 'bad' ? 'Set up' : 'Check',
       btn: !mailErr && m.tone !== 'warn' && m.tone !== 'bad' ? cardBtn('mail', /setTestMail\(\)/) : null });
     const sh = plainSt(lbl('shopify'));
-    out.push({ k: 'shopify', name: 'Shopify', what: 'Orders, customers and stock', st: sh,
+    if (modsOn('sales') || modsOn('production') || modsOn('money')) out.push({ k: 'shopify', part: 'biz', name: 'Shopify', what: 'Orders, customers and stock', st: sh,
       fix: sh.tone === 'ok' ? 'Check' : 'Set up', btn: sh.tone === 'ok' ? cardBtn('shopify', /setTestShopify/) : null });
     const stp = plainSt(lbl('stripe'));
-    out.push({ k: 'stripe', name: 'Stripe', what: 'Card payments and deposits', st: stp,
+    if (modsOn('sales') || modsOn('money')) out.push({ k: 'stripe', part: 'biz', name: 'Stripe', what: 'Card payments and deposits', st: stp,
       fix: stp.tone === 'bad' ? 'Set up' : 'Check', btn: stp.tone === 'bad' ? null : cardBtn('stripe', /setTestStripe/) });
-    if (modsOn('money')) { const b = bankRead(); out.push({ k: 'bank', name: 'Bank', what: 'Cash and spending, read only', st: b, fix: b.fix, act: b.act, reconnect: b.reconnect, partial: b.partial, since: b.since }); }
-    if (modsOn('social')) { const i = igRead(); out.push({ k: 'ig', name: 'Instagram', what: 'Your posts and how they do', st: i, fix: i.fix, btn: i.btn || null, act: i.act }); }
-    const c = plainSt(lbl('claude'));
-    out.push({ k: 'claude', name: 'Enigma', what: 'The assistant, powered by Claude', st: c, fix: c.tone === 'ok' ? 'Open' : 'See how' });
+    if (modsOn('money')) { const b = bankRead(); out.push({ k: 'bank', part: 'biz', name: 'Bank', what: 'Cash and spending, read only', st: b, fix: b.fix, act: b.act, reconnect: b.reconnect, partial: b.partial, since: b.since }); }
+    if (modsOn('social')) { const i = igRead(); out.push({ k: 'ig', part: 'biz', name: 'Instagram', what: 'Your posts and how they do', st: i, fix: i.fix, btn: i.btn || null, act: i.act }); }
+    // On this device: Face ID, and (with Product on) the CLO plug-in.
+    const fid = safe(() => !!localStorage.getItem('venia_faceid_cred'), false);
+    out.push({ k: 'faceid', part: 'device', name: 'Face ID', what: 'Unlock with Face ID on this device', st: fid ? { w: 'On', tone: 'ok' } : { w: 'Off', tone: '' }, fix: 'Open', act: 'security' });
+    if (modsOn('product')) out.push({ k: 'clo', part: 'device', name: 'CLO plug-in', what: 'Paired once on each computer that runs CLO', st: { w: 'Per computer', tone: '' }, fix: 'Open', act: 'clo' });
+    // coreOS keys (Build 968): the platform owner's; brands never set these.
+    const KS = VN.coreKeys;
+    if (KS && KS.admin()) {
+      const c = plainSt(lbl('claude'));
+      out.push({ k: 'claude', part: 'core', name: 'Claude', what: 'Enigma, for every brand. Set on the server', st: c, fix: c.tone === 'ok' ? 'Open' : 'See how' });
+      KS.rows(modsOn).forEach(r => out.push(r));
+    }
     return out;
   }
   // The name the workspace set for itself (veniaBrandName's own source, read
@@ -202,8 +214,10 @@
     if (bk && bk.reconnect) out.push({ k: 'bankr', late: true, text: 'Reconnect your bank', sub: 'Your bank stopped sending new transactions' + (bk.since ? ' after ' + niceDay(bk.since) : '') + ', so Sync now has nothing new to bring in. Reconnecting is read only.', label: 'Reconnect', run: () => fixConn(bk) });
     else if (bk && bk.partial) out.push({ k: 'bankr', text: 'Reconnect a bank account', sub: 'One or more accounts stopped sending new transactions. Reconnecting is read only.', label: 'Reconnect', run: () => fixConn(bk) });
     else if (bk && bk.st.tone === 'warn') out.push({ k: 'bank', text: 'Bank data is behind', sub: 'Cash and spending may be out of date until it syncs.', label: 'Sync now', run: () => fixConn(bk) });
-    const go = by('google');
+    const go = by('gdev');
     if (go && go.st.tone === 'warn') out.push({ k: 'google', text: 'Sign in to Google on this device', sub: 'Drive, Calendar and Gmail work here once you do.', label: 'Sign in', run: () => fixConn(go) });
+    // Build 968: a coreOS key that a switched-on module waits for (owner only).
+    try { if (VN.coreKeys) VN.coreKeys.steps(modsOn).forEach(x => out.push(x)); } catch(e){}
     // The one setup item Today counts ("1 to set up" on the Settings tile).
     const nag = safe(() => JSON.parse(localStorage.getItem('venia-dismissed-nags') || '[]'), []);
     const sh = by('shopify');
@@ -224,7 +238,10 @@
     }
     if (c.act === 'bank-sync') { if (fn('bankLandingAct')) window.bankLandingAct('sync'); else if (fn('bankSyncTxns')) window.bankSyncTxns(); setTimeout(VN.schedule, 300); return; }
     if (c.act === 'bank-open') { openMoneyCash(); return; }
-    openCard(c.k);
+    if (c.core) { if (VN.coreKeys) VN.coreKeys.sheet(c.core); return; }
+    if (c.act === 'security') { openSection('set-security'); return; }
+    if (c.act === 'clo') { try { window.cpGoto('cloconnect'); } catch(e){} return; }
+    openCard(c.card || c.k);
   }
   function openMoneyCash(){
     try { window.cpGoto('cmd'); } catch(e){ return; }
@@ -262,11 +279,12 @@
   }
   function connSheet(k){
     const c = lastC.find(x => x.k === k); if (!c) return;
+    if (c.core) { fixConn(c); return; }
     const body = '<p class="vn-set-p"><span class="' + toneCls(c) + '">' + esc(c.st.w) + '</span></p><p class="vn-set-p">' + esc(c.what) + '.</p>';
     const opts = {};
     opts.action = { label: c.fix, run: () => { VN.closeSheet(); fixConn(c); } };
     // Where its full settings live, unless the main button already goes there.
-    if (!(c.fix === 'Open' && !c.btn && !c.act)) opts.more = [{ label: 'All ' + c.name + ' settings', run: () => { VN.closeSheet(); openCard(c.k); } }];
+    if (!(c.fix === 'Open' && !c.btn && !c.act) && c.act !== 'security' && c.act !== 'clo') opts.more = [{ label: 'All ' + c.name + ' settings', run: () => { VN.closeSheet(); openCard(c.k); } }];
     VN.sheet(c.name, body, opts);
   }
   let lastC = [], lastSteps = [], lastSig = '';
@@ -294,15 +312,20 @@
       row('data-sec="set-team"', 'Team and access', 'Who can open what', people ? esc(people + (people === 1 ? ' person' : ' people')) : '')
       + row('data-act="portal"', 'Sales agents', 'Their own sign-in', '')
       + row('data-sec="set-security"', 'Sign-in and security', 'Face ID on this device', signedOut() ? '<span class="vn-set-warn">Signed out</span>' : ''));
-    const cn = grp('conns', 'Connections', C.map(connRow).join(''));
+    // Build 967: one Connections page in three parts, by who sets each up.
+    const part = (p) => C.filter(c => (c.part || 'biz') === p);
+    const KS = VN.coreKeys; if (KS) KS.load();
+    const cn = grp('conns', 'Business accounts', part('biz').map(connRow).join(''))
+      + grp('dev', 'On this device', part('device').map(connRow).join(''))
+      + (KS && KS.admin() ? grp('core', 'coreOS keys', part('core').map(connRow).join('')
+          + row('data-card="dev"', 'Advanced', 'Older settings, kept for now', '')) : '');
     const data = grp('data', 'Data and backups',
       row('data-sec="set-data"', 'Export and restore', 'Everything as one file', '')
       + row('data-act="versions"', 'Earlier versions', 'The last 30 days', '')
       + row('data-act="tools"', 'More tools', 'Activity log, Drive, fit notes, CLO3D', ''));
     const about = grp('about', 'About',
       row('data-sec="set-about"', 'About this app', '', build ? esc('Build ' + build) : '')
-      + row('data-act="design"', 'Design', 'New design on this device', 'New')
-      + row('data-card="dev"', 'Developer keys', 'Set once at setup', ''));
+      + row('data-act="design"', 'Design', 'New design on this device', 'New'));
     return stepHtml(steps) + '<div class="vn-set-cols"><div>' + biz + mods + ppl + '</div><div>' + cn + data + about + '</div></div>';
   }
   /* Build 772: Media contacts and Care label only point to where they live
@@ -524,6 +547,10 @@
   }
   /* Open one Settings section from elsewhere (Today's setup list): the same
      rail tap as the home list, once Settings is the screen. */
+  // Build 970: the business accounts this workspace's modules need, for
+  // Today's "Connect your tools" step (read only; a row's button is its own).
+  VN.connList = function(){ return safe(() => conns().filter(c => (c.part || 'biz') === 'biz'), []); };
+  VN.connFix = function(k){ const c = safe(() => conns().find(x => x.k === k), null); if (c) fixConn(c); };
   VN.settingsOpen = function(id){
     // Build 786: "Connections" opens the home list at its Connections group,
     // where the bank and Instagram sit beside the rest (the classic page has

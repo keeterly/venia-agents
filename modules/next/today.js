@@ -363,9 +363,11 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       ...(goodsOn ? [{ id: 'goods', mod: 'goods', done: goodsN > 0, t: 'Add your first product', m: 'Anything you make or sell, from a balm to a candle' }] : []),
       { id: 'product', mod: 'product', done: styles > 0, t: goodsOn ? 'Add your first clothing style' : 'Add your first product', m: goodsOn ? 'Styles, tech packs and sizes' : 'Anything you sell, from a mug to a serum' },
       { id: 'shop', mod: 'sales', done: buyers > 0, t: 'Add a shop you sell to', m: 'A store or stockist that buys from you' },
-      { id: 'bank', mod: 'money', done: bank, t: 'Connect your bank or Shopify', m: 'So sales and cash fill in on their own' },
+      // Build 970: one step for every account the chosen modules use, in
+      // the order a business meets them (Settings' own list and buttons).
+      { id: 'tools', mod: 'settings', done: toolsDone(bank), t: 'Connect your tools', m: toolsSub() },
       { id: 'voice', mod: 'brand', done: voice, t: 'Write your brand voice', m: 'So every draft sounds like you' }
-    ].filter(x => x.mod === 'brand' || x.id === 'bank' || x.id === 'about' || modOn(x.mod));
+    ].filter(x => x.mod === 'brand' || x.id === 'tools' || x.id === 'about' || modOn(x.mod));
     const core = steps.filter(x => x.id !== 'voice' && x.id !== 'about' && !x.done).length;
     return goodsOn ? { styles, steps: steps.filter(x => !x.done), core, goodsFirst: goodsN === 0 }
                    : { styles, steps: steps.filter(x => !x.done), core };
@@ -383,10 +385,52 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     if (id === 'product') { window.cpGoto('plm'); later(() => window.openStyleModal(), 200); }
     else if (id === 'goods') { window.goodsOpen(); later(() => window.goodsNewProduct(), 250); }
     else if (id === 'shop') { window.cpGoto('sl'); later(() => { VN.clickNav('sl', "'buyers'"); window.slOpenBuyerModal(null); }, 350); }
-    else if (id === 'bank') { if (VN.settingsOpen) VN.settingsOpen('set-connections'); else window.cpGoto('set'); }
+    else if (id === 'tools') { toolsSheet(); return; }
     else if (id === 'voice') { const m = (window.VENIA_MODS || []).find(x => x.id === 'brand'); run(m ? m.go : "cpGoto('br')"); }
     VN.schedule();
   }
+  /* ── Build 970: "Connect your tools" ───────────────────────────────────
+     The business accounts this workspace's modules use (Settings' list,
+     VN.connList), in onboarding order, each with Settings' own button
+     (VN.connFix), only on a tap. Accounts a module doesn't use don't show.
+     The step is done once every one shown is connected, or (as before 970)
+     once a bank or Shopify is in. */
+  const TOOL_ORDER = ['google', 'shopify', 'ig', 'bank', 'stripe', 'mail'];
+  const TOOL_WHY = { google: 'Drive, Calendar and email in one sign-in', shopify: 'Online orders and stock', ig: 'Your posts and how they do',
+    bank: 'Cash and spending, read only', stripe: 'Deposits and card holds', mail: 'Emails sent as your business' };
+  function toolList(){
+    let L = []; try { L = VN.connList ? VN.connList() : []; } catch(e){ L = []; }
+    return L.filter(c => TOOL_ORDER.indexOf(c.k) >= 0).sort((a, b) => TOOL_ORDER.indexOf(a.k) - TOOL_ORDER.indexOf(b.k));
+  }
+  function toolsDone(bankOrShop){
+    const L = toolList();
+    if (!L.length) return !!bankOrShop;
+    return L.every(c => c.st && c.st.tone === 'ok') || (!!bankOrShop && L.filter(c => c.st && c.st.tone !== 'ok').length <= 1);
+  }
+  function toolsSub(){
+    const L = toolList(), left = L.filter(c => !(c.st && c.st.tone === 'ok')).length;
+    if (!L.length) return 'So sales and cash fill in on their own';
+    return left === 1 ? '1 left, only what your modules use' : left + ' left, only what your modules use';
+  }
+  function toolsSheet(){
+    const draw = () => {
+      const L = toolList();
+      const el = document.createElement('div'); el.className = 'vn-ab';
+      el.innerHTML = '<p class="vn-ab-lede">Each one is a sign-in with that service. Nothing to copy, and you can skip any of them.</p>'
+        + '<div class="vn-list">' + L.map((c, i) => '<button type="button" class="vn-row vn-td-row vn-tool" data-k="' + esc(c.k) + '">'
+          + '<span class="vn-td-b"><span class="vn-td-t">' + (i + 1) + '. ' + esc(c.name) + '</span><span class="vn-td-m">' + esc(TOOL_WHY[c.k] || c.what || '') + '</span></span>'
+          + '<span class="vn-rt"><span class="' + (c.st.tone === 'ok' ? 'vn-set-ok' : c.st.tone === 'bad' ? 'vn-set-bad' : c.st.tone === 'warn' ? 'vn-set-warn' : '') + '">' + esc(c.st.w) + '</span></span>'
+          + '<span class="vn-td-chev" aria-hidden="true">›</span></button>').join('') + '</div>'
+        + '<p class="vn-ab-note">Settings › Connections has all of these too, with their status.</p>';
+      el.addEventListener('click', ev => {
+        const r = ev.target.closest('.vn-tool'); if (!r) return;
+        VN.closeSheet(); try { if (VN.connFix) VN.connFix(r.dataset.k); } catch(e){ console.warn('[VN today] tool', e); }
+      });
+      VN.sheet('Connect your tools', el, { action: { label: 'Done', run: () => { VN.closeSheet(); VN.schedule(); } } });
+    };
+    draw();
+  }
+
   /* ── Build 852: first-run setup, "Tell us about your business" ────────────
      The first step of a new workspace's setup list (and Settings > Modules,
      "Suggest modules for my business"). Two pages in one sheet: who you are
