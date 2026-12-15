@@ -9,8 +9,9 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 // POST {boardId, sketch:{mime,data,width,height}, swatches:[{mime,data,name}],
 //       words, variants}  with the person's own session.
 // - Only someone who can edit that board (venia_board_role = owner | edit).
-// - The Gemini key lives in this function's secrets (GEMINI_API_KEY), never
-//   in a browser. Without it the answer says so and nothing is spent.
+// - The Gemini key lives in Supabase Vault (coreOS keys, Build 968) or this
+//   function's secrets (GEMINI_API_KEY), never in a browser. Without it
+//   the answer says so and nothing is spent.
 // - Every picture asked for is logged in venia_board_renders with its cost,
 //   and the month's total may not pass the workspace limit (Build 966,
 //   venia_board_render_cap, $20 when unset).
@@ -101,8 +102,12 @@ Deno.serve(async (req: Request) => {
     const { data: role } = await asUser.rpc("venia_board_role", { bid: boardId });
     if (role !== "owner" && role !== "edit") return json({ ok: false, reason: "role", message: "You can look at this board but not add to it." }, 403);
 
-    const key = Deno.env.get("GEMINI_API_KEY") || "";
-    if (!key) return json({ ok: false, reason: "nokey", message: "Rendering isn’t switched on yet: it needs a Gemini API key in VENIA OS’s server settings." });
+    // Build 968: the key the coreOS owner saved in Settings > Connections
+    // (Supabase Vault) first, then the older function secret.
+    const svc = createClient(URL_, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+    const { data: vaultKey } = await svc.rpc("venia_platform_key_get", { n: "gemini" });
+    const key = String(vaultKey || Deno.env.get("GEMINI_API_KEY") || "").trim();
+    if (!key) return json({ ok: false, reason: "nokey", message: "Rendering isn’t switched on yet. The coreOS owner adds the Gemini key in Settings › Connections." });
 
     const sk = b.sketch || {};
     const sw = Array.isArray(b.swatches) ? b.swatches.slice(0, 2) : [];
@@ -116,7 +121,6 @@ Deno.serve(async (req: Request) => {
     const size = Deno.env.get("GEMINI_IMAGE_SIZE") === "1K" ? "1K" : "2K";
     const each = ((PRICE[model] && PRICE[model][size]) || 0.15) + INPUT;
 
-    const svc = createClient(URL_, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
     const { data: month } = await asUser.rpc("venia_board_render_month");
     const spent = Number((month && month.spent) || 0), cap = Number((month && month.cap) ?? 20);
     if (spent + each * variants > cap + 1e-9) {
@@ -147,7 +151,7 @@ Deno.serve(async (req: Request) => {
       const r0: any = results[0] || {};
       const keyBad = r0.status === 400 && /api key/i.test(r0.message || "") || r0.status === 401 || r0.status === 403;
       return json({ ok: false, reason: keyBad ? "key" : "google", spent: used, cap,
-        message: keyBad ? "Google didn’t accept the Gemini API key. Check it in the server settings." : "Google didn’t send a picture back (" + (r0.message || "no reason given") + "). Nothing was charged for it." });
+        message: keyBad ? "Google didn’t accept the Gemini key. The coreOS owner can check it in Settings › Connections." : "Google didn’t send a picture back (" + (r0.message || "no reason given") + "). Nothing was charged for it." });
     }
     return json({ ok: true, model, size, images, each, spent: used, cap, prompt: text });
   } catch (e) {

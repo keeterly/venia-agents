@@ -512,11 +512,11 @@
   /* ── more module files (Build 758) ───────────────────────────────────────
      The loader in the app names only the first four files; the rest are
      listed here so a new module file never needs a change to the app itself. */
-  ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'concepts', 'tracker', 'socphotos', 'insights', 'postplus', 'weekplan', 'socflow', 'receipts', 'enigma', 'sizes', 'runpage', 'connections', 'rolls', 'tabbar', 'gestures', 'undo', 'holds'].forEach(function(n){
+  ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'concepts', 'tracker', 'socphotos', 'insights', 'postplus', 'weekplan', 'socflow', 'receipts', 'enigma', 'sizes', 'runpage', 'connections', 'rolls', 'tabbar', 'gestures', 'undo', 'holds', 'keys'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=962';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=970';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=962'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=970'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 
