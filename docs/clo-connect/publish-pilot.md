@@ -36,7 +36,7 @@ select
 1. Open a saved test garment. In **Plugins → CLO Connect**, click **Connect to coreOS**. Match the confirmation code, select the workspace and click **Approve test upload**.
 2. Return to CLO and click **Prepare saved project**. Review the target, file types, schematic count and warnings. The panel checks for unsaved edits and copies the saved ZPRJ byte for byte. It checks the active project path and original file after collection.
 3. Choose **Send test upload** and confirm. A successful upload opens the revision in your browser. Use **Check upload** for a receipt or retry. An interrupted upload retries the same package.
-4. To revisit an upload, choose **View revision** in CLO Connect. Drag to rotate, zoom, reset or select an image. Check the details, pattern assignments, measurement export and findings. Use **Download ZIP** for the original evidence.
+4. To revisit an upload, select the upload row in CLO Connect. Drag to rotate, zoom, reset or select an image. Check the details, pattern assignments, measurement export and findings. Use **Download ZIP** for the original evidence.
 
 The review opens the private ZIP through the signed-in user's existing Storage access. It loads one archive at a time into browser memory, checks displayed file sizes and SHA-256 against the manifest, skips extracting native and CAD files and blocks external GLB resources. Existing project PNGs remain viewable. Older revisions need a fresh test export for new views. Missing fields and failed exports require manual review. Measurements retain CLO’s original labels and units.
 
@@ -47,17 +47,28 @@ The review opens the private ZIP through the signed-in user's existing Storage a
 
 ## Review in coreOS
 
-In the Make group, choose **CLO Connect**. The module uses the signed-in workspace and its Product permissions. Search by style or revision ID, or switch between **All**, **Product styles** and **Tests**. The archive is read only when you select a revision. In **Product**, expand **CLO Connect · View 3D and files** on the style or in **Files & Notes**. Only existing style-linked revisions with the same workspace and style ID appear there. Test uploads have no style ID. Preview publishing remains test-only even when reviewing a linked revision.
+In the Make group, choose **CLO Connect**. The module uses the signed-in workspace and its Product permissions. Search by style or revision ID, or switch between **All uploads**, **Product styles** and **Tests**. The archive is read only when you select a revision. In **Product**, expand **CLO Connect · View 3D and files** on the style or in **Files & Notes**. Only existing style-linked revisions with the same workspace and style ID appear there. Test uploads have no style ID. Preview publishing remains test-only even when reviewing a linked revision.
 
 Click **Garment only** or **Original view** to switch between available schematic sets. The thumbnail and source ZPRJ can still include the avatar. Download individual images, the project, 3D model, patterns or available fabrics from the viewer. Download the complete ZIP to retain rule files, companions and checksums.
 
+## Create an editable pattern in Dr4ft
+
+1. Choose **Import from CLO** in the Dr4ft library or open **CLO Connect**. Select the upload and choose **Open in Dr4ft** beside its files. Each DXF has its own action.
+2. Check piece count, first piece dimensions and size labels. An unexpected rectangle, missing grade, separate RUL table or unknown units requires manual review. Cancel to leave the library unchanged.
+3. Choose **Create and open** for an independent, private pattern in this workspace. The style editor offers **Save to Dr4ft** to keep the style form open. Test copies are always unlinked. For a style revision, the copy references that style. Its document keeps the source workspace, revision, DXF path, checksum and review notes.
+
+This uses the private Dr4ft build's detached DXF reader, the existing signed-in Dr4ft library and its Only me policy. Import supports text DXF up to 16 MiB. It converts the embedded outlines to editable geometry. It does not apply separate RUL tables or verify manufacturing fidelity. Compare scale, grades, cut and sew outlines, notches and curves against the source before use. Retain the original ZIP.
+
 ## Add a library asset in CLO
 
-1. In **Plugins → CLO Connect**, choose **Browse coreOS library**. Pick a trusted revision and click **Get for CLO**. Keep the ZIP intact in Downloads.
-2. In a disposable CLO project, choose **Add from Downloads**, select the ZIP and then an asset. If the download folder is redirected, choose the path option and paste the ZIP path.
-3. Confirm to add one item. Garments append without the source avatar or scene. Patterns append as DXF with the matching RUL if present. A ZFAB or JFAB is added to the Fabric list. The plug-in does not save the project or reassign materials. Verify the result before saving.
+1. In **Plugins → CLO Connect**, enter a name or code and click **Find a style**. Match the code and approve library access for the intended workspace in the browser. Return to CLO and choose **Search styles**. An empty search lists available styles.
+2. Select a style, then one of its latest 100 linked CLO revisions. For slower requests use **Check library** to see the results. A style without a linked upload has no files to add. This operation never sets a publishing destination.
+3. In a saved test copy, select and confirm one asset. Garments append without the source avatar or scene. Patterns append as DXF with the matching RUL if present. A ZFAB or JFAB is added to the Fabric list. Review scale and grading before saving.
+4. For a test revision or an existing download, choose **Download ZIP** in coreOS and **Add from Downloads** in CLO. Choose another path if Downloads is redirected.
 
-This first library workflow uses authorized revision downloads. Files already downloaded stay on the device. Checksums detect changes relative to the manifest and do not authenticate an unknown download. Current-colorway ZFAB export is attempted for new uploads. Earlier revisions can only provide the assets they actually contain. Separate master block and trim libraries, automatic synchronization and durable asset lineage remain future work.
+The read-only library function uses the existing Netlify connector configuration (SUPABASE_ANON_KEY, MCP_ENCRYPTION_KEY and private Blobs). It seals the browser access token for a grant lasting at most 30 minutes, without a refresh token. The panel keeps a separate random secret in memory. Every lookup checks workspace access as the signed-in person, and a download uses a 60-second storage link to one authorized style revision. A new approval is needed after expiry. If unavailable, the ZIP workflow remains available.
+
+Checksums detect changes relative to the manifest and do not authenticate an unknown download. Earlier revisions can only provide the assets they contain. Separate master block and trim libraries and automatic synchronization remain future work.
 
 ## Acceptance checks
 

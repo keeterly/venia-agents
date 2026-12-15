@@ -44,6 +44,47 @@ class PluginTests(unittest.TestCase):
         self.env["device_request"] = Mock(return_value=self.destination)
         self.env["publish_package"] = Mock(return_value="receipt")
 
+    def test_find_style_and_pull_without_changing_publish_target(self):
+        browse = next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == "Find a style")
+        browse()
+        self.assertIn("?library=1#", self.browser.open.call_args.args[0])
+        self.gui.GetWidgetValue.return_value = "T01"
+        self.gui.AskChoice.return_value.accepted = True
+        self.gui.AskChoice.return_value.selectedIndex = 0
+        self.env["library_request"] = Mock(side_effect=[
+            {"workspace": "Studio", "styles": [{"id": "s1", "name": "Tee", "code": "T01"}]},
+            {"revisions": [{"id": "r1", "created_at": "2026-12-15T12:00:00Z"}]},
+            {"bytes": 10, "url": "signed"},
+        ])
+        self.env["fetch_revision"] = Mock()
+        self.env["choose_asset"] = Mock(return_value="Added pattern")
+        browse()
+        requests = self.env["library_request"].call_args_list
+        self.assertEqual([c.args[2] for c in requests], ["styles", "revisions", "download"])
+        self.assertEqual([c.kwargs for c in requests], [{"query": "T01"}, {"style": "s1"}, {"revision": "r1"}])
+        self.env["choose_asset"].assert_called_once()
+        self.browser.open.assert_called_once()
+        self.env["device_request"].assert_not_called()
+        self.env["publish_package"].assert_not_called()
+
+    def test_library_refuses_untrusted_url_or_oversized_files(self):
+        for url, size in [("https://example.org/object", 4),
+                          ("https://storage.test/storage/v1/object/sign/venia-clo-connect/revisions/x", 300*1024*1024)]:
+            with self.assertRaises(ValueError):
+                self.env["fetch_revision"]({"url": url, "bytes": size}, "https://storage.test", self.host.folder / "no.zip")
+
+    def test_native_buttons_fit_fixed_height(self):
+        self.advance()
+        self.advance()
+        buttons = self.gui.AddButton.call_args_list
+        labels = [c.args[1] for c in buttons]
+        labels.extend(c.args[1] for c in self.gui.SetWidgetText.call_args_list
+                      if any(c.args[0] is b.args[2] for b in buttons))
+        self.assertIn("Send test upload", labels)
+        for label in labels:
+            self.assertEqual(label.splitlines(), [label])
+            self.assertEqual(label, label.strip())
+
     def test_review_then_explicit_send_and_auto_open(self):
         self.gui.CreateDockPanel.assert_called_once()
         self.advance()

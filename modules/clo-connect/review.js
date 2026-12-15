@@ -1,3 +1,4 @@
+import { draftActions } from './draft.js';
 import { readArchive, readAsset } from './archive.js';
 
 const el = (tag, text) => {
@@ -9,7 +10,7 @@ const list = values => Array.isArray(values) ? values : [];
 const unavailable = 'Unavailable';
 const names = values => list(values).join(', ') || unavailable;
 
-export async function renderReview(body, blob, signal) {
+export async function renderReview(body, blob, signal, item, workspace) {
   const { manifest, model, images, extracts, warnings } = await readArchive(blob);
   if (signal.aborted) return;
   body.replaceChildren(document.getElementById('review-template').content.cloneNode(true));
@@ -88,6 +89,7 @@ export async function renderReview(body, blob, signal) {
     }
     assets.append(button);
   }
+  draftActions({ assets, item, workspace, manifest, blob, signal, warn, pieces, sizes });
   if (formats.includes('RUL')) warn('Download the full ZIP for the DXF and its grading rule file.');
   for (const warning of warnings) warn(warning);
   for (const item of list(manifest.findings)) {

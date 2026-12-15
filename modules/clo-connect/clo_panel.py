@@ -16,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import webbrowser
 from zipfile import ZipFile
 
-from library import pull_download
+from library import choose_asset, pull_download
 from run_clo_desktop import compare_dxf_exports, run_desktop
 
 SITE = "https://creator.veniacollection.com"
@@ -36,6 +36,29 @@ def site_origin(value):
             or parsed.path or parsed.query or parsed.fragment):
         raise ValueError("Enter the HTTPS address of your coreOS deployment.")
     return parsed.geturl()
+
+
+def library_request(site, secret, action, **fields):
+    request = Request(site + "/.netlify/functions/clo-library",
+                      headers={"X-CLO-Library": secret, "Content-Type": "application/json"},
+                      data=json.dumps(dict(action=action, **fields)).encode("utf-8"))
+    with build_opener(NoRedirects()).open(request, timeout=15) as response:
+        return json.load(response)
+
+
+def fetch_revision(info, origin, path):
+    size = int(info["bytes"])
+    if not (0 < size <= MAX_ARCHIVE) or not info["url"].startswith(
+            origin + "/storage/v1/object/sign/venia-clo-connect/revisions/"):
+        raise ValueError("Unexpected library file.")
+    with build_opener(NoRedirects()).open(info["url"], timeout=60) as response, path.open("wb") as out:
+        while chunk := response.read(1024 * 1024):
+            size -= len(chunk)
+            if size < 0:
+                raise ValueError("Unexpected library size.")
+            out.write(chunk)
+    if size:
+        raise ValueError("Incomplete library file.")
 
 
 def device_request(supabase_url, secret, action, size=None):
@@ -181,7 +204,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     dock = getattr(gui_api, "CreateDockPanel", None)
     window = (dock("CLO Connect", "right", "coreos_clo_connect") if dock else 0)
     if not window:
-        window = gui_api.CreateToolWindow(TITLE, 410, 430)
+        window = gui_api.CreateToolWindow(TITLE, 410, 560)
     publish_group = gui_api.AddGroup(window, "Publish")
     header = gui_api.AddLabel(publish_group, "")
     meter = gui_api.AddProgressBar(publish_group, 0)
@@ -199,7 +222,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         gui_api.SetWidgetText(header, title)
         gui_api.SetWidgetValue(meter, {"start": "0", "pair": "25", "review": "60", "upload": "85", "done": "100"}[name])
         # The native API exposes button text, not a pixel height property.
-        gui_api.SetWidgetText(primary, "\n" + action + "\n")
+        gui_api.SetWidgetText(primary, action)
         gui_api.SetWidgetVisible(reset, name not in ("start", "upload"))
         gui_api.SetWidgetVisible(tools, name in ("start", "done"))
         gui_api.SetWidgetVisible(secondary, name != "upload")
@@ -328,15 +351,117 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         except Exception as error:
             show("Import stopped. " + str(error))
 
+    # Library approval is independent of the publish destination. Keep its
+    # secret only in this panel and perform all network work off the UI thread.
+    session = {}
+    pending = Queue()
+
+    def library_status(message, action="Find a style"):
+        import textwrap
+        gui_api.SetWidgetText(library_note, "\n".join(textwrap.fill(line, 34) for line in message.splitlines()))
+        gui_api.SetWidgetText(search_button, action)
+
+    def lookup(action, **fields):
+        session["pending"] = True
+        secret = session["secret"]
+        progress_label = {"download": "Downloading files…", "styles": "Searching styles…",
+                          "revisions": "Finding revisions…"}[action]
+        library_status(progress_label + " Check again in a moment.", "Check library")
+
+        def worker():
+            folder = None
+            try:
+                result = library_request(site, secret, action, **fields)
+                if action == "download":
+                    folder = tempfile.TemporaryDirectory(prefix="coreos-library-")
+                    path = Path(folder.name) / ("clo-" + fields["revision"] + ".zip")
+                    fetch_revision(result, supabase_url, path)
+                    result = (folder, path)
+                pending.put((action, result))
+            except HTTPError as error:
+                if folder:
+                    folder.cleanup()
+                pending.put(("expired" if error.code == 403 else "error", None))
+            except Exception:
+                if folder:
+                    folder.cleanup()
+                pending.put(("error", None))
+
+        task = Thread(target=worker, daemon=True)
+        task.start()
+        # Fast lookups show their choices immediately. CLO requires all widget
+        # calls on the main thread, so never wait on a slow network or download.
+        task.join(timeout=0.25)
+        if not task.is_alive():
+            find_style()
+
+    def select_style(result):
+        matches = result["styles"]
+        if not matches:
+            library_status("No matches. Try a different name or code.")
+            return
+        labels = [" · ".join(filter(None, (s["code"], s["name"]))) for s in matches]
+        choice = gui_api.AskChoice("coreOS styles", result["workspace"] + " · Choose a style", labels, 0)
+        if choice.accepted:
+            session["label"] = labels[choice.selectedIndex]
+            lookup("revisions", style=matches[choice.selectedIndex]["id"])
+
+    def find_style():
+        if not session.get("secret"):
+            session["secret"] = secrets.token_hex(32)
+            device = sha256(session["secret"].encode("ascii")).hexdigest()
+            library_status("Approve " + device[:8].upper() + " in coreOS, then search here.", "Search styles")
+            webbrowser.open(browser + "?library=1#" + device)
+            return
+        if not session.get("pending"):
+            lookup("styles", query=gui_api.GetWidgetValue(query).strip()[:120])
+            return
+        try:
+            action, result = pending.get_nowait()
+        except Empty:
+            library_status("Still working. Check again shortly.", "Check library")
+            return
+        session.pop("pending")
+        library_status("Search by style name or code.")
+        if action == "styles":
+            select_style(result)
+        elif action == "revisions":
+            revisions_list = result["revisions"]
+            if not revisions_list:
+                library_status(session["label"] + "\nNo CLO revisions for this style.")
+                return
+            labels = [r["created_at"][:16].replace("T", " ") + " UTC · " + r["id"][:8] for r in revisions_list]
+            choice = gui_api.AskChoice(session["label"], "Choose a revision · newest first", labels, 0)
+            if choice.accepted:
+                lookup("download", revision=revisions_list[choice.selectedIndex]["id"])
+        elif action == "download":
+            folder, path = result
+            with folder:
+                message = choose_asset(path, gui_api, importlib.import_module)
+                if message:
+                    library_status(message + "\nReview before saving.")
+        elif action == "expired":
+            session.clear()
+            library_status("Check approval or reconnect.", "Reconnect library")
+        else:
+            library_status("Library request failed. Try again or use Downloads.")
+
+    def browse():
+        try:
+            find_style()
+        except Exception as error:
+            library_status("Library stopped. " + str(error))
+
     primary = gui_api.AddButton(publish_group, "Connect to coreOS", advance)
     reset = gui_api.AddButton(publish_group, "Start over", start)
     gui_api.AddSeparator(window)
     tools = gui_api.AddGroup(window, "Library")
-    gui_api.AddLabel(tools, "Get a revision from coreOS, then\nchoose what to add here.")
-    gui_api.AddButton(tools, "\nBrowse coreOS library\n", lambda: webbrowser.open(browser + "?library=1"))
-    gui_api.AddButton(tools, "\nAdd from Downloads\n", pull)
-    secondary = gui_api.AddRow(window)
-    gui_api.AddButton(secondary, "Revisions", revisions)
+    library_note = gui_api.AddLabel(tools, "Search by style name or code.")
+    query = gui_api.AddTextInput(tools, "", "Style name or code")
+    search_button = gui_api.AddButton(tools, "Find a style", browse)
+    gui_api.AddButton(tools, "Add from Downloads", pull)
+    secondary = gui_api.AddGroup(window, "Tools")
+    gui_api.AddButton(secondary, "View uploads in coreOS", revisions)
     gui_api.AddButton(secondary, "Compare DXF exports", compare)
     start()
     gui_api.ShowWindow(window)

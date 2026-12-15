@@ -1,4 +1,4 @@
-import { renderReview } from './review.js';
+import { renderReview } from './review.js?v=3';
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',
@@ -7,6 +7,7 @@ const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair
 const params = new URLSearchParams(location.search);
 const embedded = params.get('embed');
 const moduleView = embedded === 'module';
+const inShell = moduleView && window.parent !== window && window.frameElement?.dataset.cloFrame === '1';
 const library = params.get('library') === '1';
 let uploads = [], scope = 'all', visibleCount = 30;
 const device = location.hash.slice(1);
@@ -78,7 +79,7 @@ async function review(item) {
     const blob = value(await sb.storage.from(bucket).download(item.object_path, {}, { signal, cache: 'no-store' }));
     if (signal.aborted) return;
     if (blob.size !== Number(item.bytes)) throw new Error('Size mismatch');
-    await renderReview(body, blob, signal);
+    await renderReview(body, blob, signal, item, ui.company.value);
   } catch {
     if (!signal.aborted) {
       body.textContent = 'This revision could not be previewed. Refresh or download the ZIP to inspect it.';
@@ -115,31 +116,33 @@ function paintUploads() {
   ui.revisions.replaceChildren();
   for (const row of matches.slice(0, visibleCount)) {
     const item = document.createElement('li');
-    const label = document.createElement('div');
+    const label = document.createElement('button');
+    label.className = 'vn-row';
+    const info = document.createElement('span');
     const title = document.createElement('strong');
     title.textContent = row.style_name;
     const date = document.createElement('small');
     date.textContent = [new Date(row.created_at).toLocaleString(), row.id.slice(0, 8),
       (row.bytes / 1048576).toFixed(1) + ' MB'].join(' · ');
-    label.append(title);
-    if (moduleView) {
+    info.append(title);
+    if (moduleView && row.style_id != null && scope === 'all') {
       const badge = document.createElement('span');
       badge.className = 'kind';
-      badge.textContent = row.style_id == null ? 'Test' : 'Product';
-      label.append(badge);
+      badge.textContent = 'Product';
+      info.append(badge);
     }
-    label.append(date);
+    info.append(date);
+    const chevron = document.createElement('span');
+    chevron.className = 'vn-chev';
+    chevron.textContent = '›';
+    chevron.setAttribute('aria-hidden', 'true');
+    label.append(info, chevron);
+    label.addEventListener('click', () => review(row));
     const button = document.createElement('button');
     button.textContent = library ? 'Get for CLO' : 'Download ZIP';
     button.addEventListener('click', () => download(row, button));
-    const view = document.createElement('button');
-    view.textContent = 'View revision';
-    view.className = 'primary';
-    view.addEventListener('click', () => review(row));
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    actions.append(view, button);
-    item.append(label, actions);
+    button.className = 'vn-btn';
+    item.append(label, button);
     ui.revisions.append(item);
   }
   if (!matches.length) {
@@ -172,11 +175,11 @@ async function loadWorkspace() {
   ui.revisions.replaceChildren();
   if (!workspace) return;
   status('Loading workspace…');
-  const canPair = pairing && !connected && workspace.can_publish;
+  const canPair = pairing && !connected && (library || workspace.can_publish);
   try {
     const [rows, targets] = await Promise.all([
       listUploads(workspace.id, request),
-      canPair && !testOnly ? sb.rpc('venia_clo_styles', { t: workspace.id }) : Promise.resolve({ data: [] }),
+      canPair && !testOnly && !library ? sb.rpc('venia_clo_styles', { t: workspace.id }) : Promise.resolve({ data: [] }),
     ]);
     if (request !== loading) return;
     uploads = rows;
@@ -184,17 +187,18 @@ async function loadWorkspace() {
     if (requestedRevision && workspace.id === requestedWorkspace) {
       const row = rows.find(item => item.id === requestedRevision);
       requestedRevision = null;
-      if (row) review(row);
+      if (!row) throw new Error('Revision unavailable');
+      review(row);
     }
     styles = value(targets).map(row => ({ id: row.id, label: [row.code, row.name].filter(Boolean).join(' · ') }));
     ui.search.value = '';
-    if (testOnly) ui.approve.disabled = !canPair;
+    if (testOnly || library) ui.approve.disabled = !canPair;
     else filterStyles();
     ui.pair.hidden = !canPair;
-    status(connected ? 'Approved. Return to CLO and click Prepare saved project.' :
+    status(connected ? approvedMessage() :
       pairing && !canPair ? 'You need Product publishing access in this workspace.' : '');
   } catch {
-    if (request === loading) status('Could not load this workspace. Refresh to retry.');
+    if (request === loading) status('Could not load this workspace or revision. Refresh to retry.');
   }
 }
 
@@ -202,43 +206,77 @@ ui.company.addEventListener('change', loadWorkspace);
 ui.refresh.addEventListener('click', loadWorkspace);
 ui.search.addEventListener('input', filterStyles);
 ui.style.addEventListener('change', () => { ui.approve.disabled = !ui.style.value; });
+function approvedMessage() {
+  return library ? 'Library approved. Return to CLO and click Search styles.' :
+    'Approved. Return to CLO and click Prepare saved project.';
+}
+
 ui.pair.addEventListener('submit', async event => {
   event.preventDefault();
-  if (connected || !pairing || ui.pair.hidden || ui.approve.disabled || (!testOnly && !ui.style.value)) return;
+  if (connected || !pairing || ui.pair.hidden || ui.approve.disabled || (!library && !testOnly && !ui.style.value)) return;
   const workspace = ui.company.value;
   const style = ui.style.value;
   ui.approve.disabled = true;
   ui.company.disabled = true;
   try {
-    value(await (testOnly
+    if (library) {
+      const session = value(await sb.auth.getSession()).session;
+      const response = await fetch('/.netlify/functions/clo-library', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'approve', workspace, device }),
+      });
+      if (response.status === 503) throw new Error('Library sign-in is unavailable on this site. Use Add from Downloads in CLO.');
+      if (!response.ok || !(await response.json()).approved) throw new Error('Could not approve library access. Start a new library connection in CLO.');
+    } else value(await (testOnly
       ? sb.rpc('venia_clo_approve_test', { device, workspace })
       : sb.rpc('venia_clo_approve', { device, workspace, style })));
     connected = true;
     ui.pair.hidden = true;
     history.replaceState(null, '', location.pathname + '?workspace=' + encodeURIComponent(workspace));
-    status('Approved. Return to CLO and click Prepare saved project.');
+    status(approvedMessage());
   } catch (error) {
     status(testOnly && error.code === 'PGRST202'
       ? 'Enable test uploads from the Windows setup ZIP, then refresh this page.'
       : error.message || 'Could not approve this connection.');
   } finally {
-    ui.approve.disabled = connected || (!testOnly && !ui.style.value);
+    ui.approve.disabled = connected || (!library && !testOnly && !ui.style.value);
     ui.company.disabled = false;
   }
 });
 
 async function start() {
-  ui['style-fields'].hidden = testOnly;
-  ui['test-destination'].hidden = !testOnly;
+  ui['style-fields'].hidden = testOnly || library;
+  if (pairing && library) {
+    ui.pair.querySelector('h2').textContent = 'Let CLO read your library?';
+    ui.pair.querySelector('p').textContent = 'Only approve if this code matches Find a style in CLO. For up to 30 minutes this panel can search styles and download their CLO revisions. This does not authorize publishing.';
+  }
+  ui['test-destination'].hidden = !testOnly || library;
   if (testOnly) {
     ui.mode.hidden = false;
     ui['revisions-heading'].textContent = 'Test uploads';
     ui.approve.textContent = 'Approve test upload';
   }
+  if (library) {
+    ui.approve.textContent = 'Approve library access';
+    ui.mode.hidden = true;
+  }
   if (embedded) document.body.classList.add('embedded');
   if (requestedStyle) document.body.classList.add('style-view');
-  ui.scope.hidden = !moduleView || !!requestedStyle;
-  ui['library-help'].hidden = !library && !moduleView;
+  ui.scope.hidden = inShell || !moduleView || !!requestedStyle;
+  if (inShell) {
+    document.body.classList.add('in-shell');
+    window.setCloScope = key => {
+      const tab = [...ui.scope.children].find(b => b.dataset.scope === key);
+      if (tab) { tab.click(); window.scrollTo(0, 0); }
+    };
+    window.showCloSetup = () => {
+      const help = document.querySelector('.install');
+      help.open = true;
+      help.scrollIntoView();
+    };
+    window.setCloScope(parent.document.querySelector('#cp-screen-cloconnect .ag-nav-item.active')?.dataset.tab);
+  }
+  ui['library-help'].hidden = !library;
   if (moduleView) ui.mode.textContent = 'Test publishing only';
   if (requestedStyle) ui.mode.hidden = true;
   if (moduleView || requestedStyle || library) ui['revisions-heading'].textContent =

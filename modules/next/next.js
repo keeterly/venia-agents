@@ -468,6 +468,14 @@
     ],
     primary: (act, btns) => btns.find(b => /file\s+\d+|^file\b/i.test(label(b))) || btns.find(b => b.classList.contains('ag-btn-primary')) || null
   });
+  VN.module('cloconnect', {
+    title: 'CLO Connect',
+    views: [
+      { label: 'All uploads', nav: 'all' },
+      { label: 'Product styles', nav: 'style' },
+      { label: 'Tests', nav: 'test' }
+    ]
+  });
   VN.module('src', {
     title: 'Sourcing',
     views: [

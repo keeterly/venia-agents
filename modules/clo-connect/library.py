@@ -103,6 +103,10 @@ def pull_download(gui, load_module):
         path = Path(value.value.strip().strip('"'))
     else:
         path = choices[choice.selectedIndex]
+    return choose_asset(path, gui, load_module)
+
+
+def choose_asset(path, gui, load_module):
     with ZipFile(path) as package:
         assets = library_assets(package)
         if not assets:
