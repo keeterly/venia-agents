@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import os
 from pathlib import Path
 from queue import Empty, Queue
 import re
@@ -14,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import webbrowser
 from zipfile import ZipFile
 
-from run_clo_desktop import run_desktop
+from run_clo_desktop import compare_dxf_exports, run_desktop
 
 SITE = "https://creator.veniacollection.com"
 SUPABASE_URL = "https://unxfaeqjskzzmhyrekqx.supabase.co"
@@ -116,12 +117,13 @@ def prepare_package(directory, collect=run_desktop):
         raise RuntimeError("CLO could not export the native ZPRJ. Save a test copy and try again.")
     if report["desktop_probe"]["source_unchanged_on_disk"] is not True:
         raise RuntimeError("Could not confirm that the saved source file stayed intact. Check the source project.")
-    if not report["desktop_probe"]["active_project_matches_source"]:
-        findings.append({"capability": "active_project", "status": "source_path_changed"})
+    if report["desktop_probe"]["active_project_matches_source"] is not True:
+        raise RuntimeError("CLO changed the active project. Reopen the original project and prepare again.")
     manifest = {
         "schema": 1,
         "source_application": "CLO",
         "source_build": report["host_build"],
+        "export_settings": {key: report["desktop_probe"][key] for key in ("native_project", "dxf")},
         "files": [],
         "findings": findings,
         "limitations": [
@@ -156,7 +158,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     site = site_origin(site)
     supabase_url = site_origin(supabase_url)
     browser = site + "/modules/clo-connect/"
-    window = gui_api.CreateToolWindow(TITLE, 535, 460)
+    window = gui_api.CreateToolWindow(TITLE, 535, 500)
     label = gui_api.AddLabel(window, "Connect to coreOS to choose your workspace and style.")
     actions = gui_api.AddRow(window)
     details = gui_api.AddTextArea(window, "", True)
@@ -177,6 +179,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             "prepare": ready and not busy and not available and state["receipt"] is None,
             "publish": available and not busy,
             "progress": busy,
+            "compare": not busy,
         }.items():
             gui_api.SetWidgetEnabled(buttons[key], enabled)
 
@@ -194,7 +197,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             result = device_request(supabase_url, state["secret"], "status")
             if result.get("state") == "approved":
                 state["destination"] = result
-                show("Connected. Prepare a package from the open CLO project.")
+                show("Connected. Save your project in CLO, then prepare the package.")
                 gui_api.SetWidgetValue(details, "Workspace: " + result["workspaceName"] + "\nDestination: " + result["style"])
             else:
                 show(STATE_MESSAGES.get(result.get("state"), "Start a new connection in CLO."))
@@ -264,10 +267,22 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         target = state["destination"]
         webbrowser.open(browser + ("?workspace=" + quote(target["workspace"]) if target else ""))
 
+    def compare():
+        try:
+            directory = Path(tempfile.mkdtemp(prefix="coreos-dxf-"))
+            compare_dxf_exports(directory)
+            show("Saved both DXFs for a local reimport comparison.")
+            gui_api.SetWidgetValue(details, str(directory))
+            if hasattr(os, "startfile"):
+                os.startfile(str(directory))
+        except Exception as error:
+            show(str(error))
+
     for key, label_text, callback in [
         ("connect", "Connect", connect), ("check", "Check connection", check),
         ("prepare", "Prepare package", prepare), ("publish", "Publish", publish),
         ("progress", "Check upload", progress), ("revisions", "View revisions", revisions),
+        ("compare", "Compare DXF exports", compare),
     ]:
         parent = actions if key in ("connect", "check", "prepare") else window
         buttons[key] = gui_api.AddButton(parent, label_text, callback)

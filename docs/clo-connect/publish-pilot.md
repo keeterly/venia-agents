@@ -30,7 +30,7 @@ select
 ## Publish a test revision
 
 1. Click **Connect** in CLO. Match the confirmation code in the Deploy Preview, select the workspace and click **Approve test upload**.
-2. Return to CLO, click **Check connection**, then **Prepare package**. Read the file list and any findings. CLO needs to produce a native ZPRJ before the package can be published.
+2. Return to CLO, click **Check connection** and save the open project in CLO. Click **Prepare package** and review the file list and findings. The panel checks the saved state, copies the saved ZPRJ byte for byte, and confirms that the saved file and the active project still match at the end.
 3. Click **Publish** and confirm the destination. Click **Check upload** to see the receipt. If the upload is interrupted, use **Publish** again while the connection and prepared package are still open.
 4. Click **View revisions**, then download the ZIP under **Test uploads**. The ZIP contains the native project, available CAD and visual derivatives, captured structured evidence and a manifest with file hashes and probe findings.
 
@@ -40,6 +40,14 @@ select
 - Publish once and retry the same operation. Confirm the retry returns the existing receipt. Confirm a different workspace cannot list the revision or read the archive.
 - Disable the entitlement after approval and before publication. Confirm publication fails. Re-enable it and approve a new connection.
 - Check the selected Product style's **CLO revisions** link and download the archive as an authorized viewer.
+
+### Compare DXF bounding boxes
+
+The publishing export uses metric ASTM with grading and baselines enabled and a bounding box per pattern. CLO also documents one bounding box around all pieces. That mode is a candidate explanation for the outer rectangle observed after reimport. [CLO DXF options](https://developer.clo3d.com/optiontype.html#exportdxfoption)
+
+1. Save a test project with known pattern dimensions and graded sizes. In the CLO Connect panel, click **Compare DXF exports**. The local folder contains `one-box/one-box.dxf`, `box-per-pattern/box-per-pattern.dxf`, and `comparison.json`, which records the host default and both requested settings.
+2. Import each file into a separate blank CLO project as ASTM, millimeters, 100% scale, with identical curve and notch settings. Check whether the outer rectangle exists in each import, whether it can be selected separately, and whether a sleeve or body piece can be selected and measured independently. Compare grades, curves, notches, and dimensions against the source.
+3. For review, share the two DXFs, any matching `.rul` sidecars, `comparison.json`, and screenshots of the reimported 2D windows. Keep the original ZPRJ local.
 
 The pilot creates a separate revision per explicit publish. Updating BOM, specifications, approvals or production orders requires a later review workflow. Library retrieval and revision synchronization are separate CLO Connect workflows.
 

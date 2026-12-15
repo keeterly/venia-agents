@@ -9,7 +9,7 @@ The Windows first-run script uses CLO’s embedded Python runner to collect evid
 3. Find the newest `clo-evidence-*` folder under `%USERPROFILE%\coreos-clo-phase0`. The script prints the location of `report.json` in CLO’s log. If no report appears, capture the error from **Log Console**.
 4. Review and share `report.json` from the scratch project. Keep the native project and exported files local for the first review.
 
-The report records the build returned by CLO, the results of each probe, the source file checksum before export, and whether the source bytes and active project path still matched at the end. The script checks project inventory, outline endpoints, size names, fabric assignments and trim styles. It requests a metric ASTM DXF with grading and baselines enabled, a garment-only GLB, and a native ZPRJ copy. The initial file checks cover presence and applicable container signatures. Compare grade rules, geometry, content and fidelity separately in CLO.
+The report records the build returned by CLO, the results of each probe, the source file checksum before export, and whether the source bytes and active project path still matched at the end. The script checks project inventory, outline endpoints, size names, fabric assignments and trim styles. It exports a metric ASTM DXF with grading, baselines and a bounding box per pattern, a garment-only GLB, and a 3D thumbnail. It copies the native ZPRJ from the saved file after checking for unsaved changes. The initial file checks cover presence and applicable container signatures. Compare grade rules, geometry, content and fidelity separately in CLO.
 
 Build the single-file script from the repository root if needed.
 
