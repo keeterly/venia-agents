@@ -48,8 +48,41 @@ assert.match(partlyDated, /id="finish-fit"/);
 assert.doesNotMatch(partlyDated, /class="rs-g-track" data-k="fit"/);
 assert.match(partlyDated, /<time datetime="2027-03-09" style="left:0%">Mar 9<\/time>/);
 assert.match(partlyDated, /<time datetime="2027-03-17" style="left:100%">Mar 17<\/time>/);
+assert.match(partlyDated, /class="rs-g-months"[^\n]*Mar 2027/);
+assert.match(partlyDated, /class="rs-g-grid"/);
 assert.match(partlyDated, /id="rs-msd-proto"[^>]*aria-label="Done: proto"/);
 assert.match(partlyDated, /id="rs-msd-fit"[^>]*checked disabled/);
 assert.ok(partlyDated.indexOf('id="rs-msd-proto"') < partlyDated.indexOf('id="rs-g-editor-proto"'));
 console.log('PASS run calendar: move, both resize edges, DST, exact dates, baseline and shared milestone rows');
 console.log('PASS undated rows remain editable, a single bar gets labeled ticks, and completion is available in the main rows');
+
+const productionContext = {
+  ...c,
+  STATE: { styles: [{id:'coat',name:'Coat'},{id:'shirt',name:'Shirt'},{id:'closed',name:'Closed style'}] },
+  PO_STATUSES: { draft:'Draft', placed:'Placed' },
+  poOpen: p => !['received','cancelled'].includes(p.status),
+  rsIsRun: p => p.kind==='restock',
+  rsRunState: p => ({next:p.next,status:''}),
+  rsDeliveryCheck: () => ({tone:'ok'}),
+  tlPlainLane: () => []
+};
+const overview = vm.runInNewContext([
+  line('function rsIso('), line('function rsCalendarIso('),
+  cut('function productionStylesHTML(', 'function renderProduction('),
+  'productionStylesHTML'
+].join('\n'),productionContext);
+const orders = [
+  {id:'run-1',kind:'restock',styleId:'coat',season:'SS27',status:'draft'},
+  {id:'run-2',kind:'restock',styleId:'coat',season:'SS27',status:'placed',next:{label:'Cut',date:'2099-04-02'}},
+  {id:'garment-po',season:'FW27',status:'placed',items:[{styleId:'coat'},{styleId:'shirt'},{styleId:'shirt'}]},
+  {id:'closed-po',status:'received',styleId:'closed'},
+  {id:'fabric-po',type:'fabric',status:'placed',styleId:'closed'}
+];
+const overviewHTML = overview(orders);
+assert.equal((overviewHTML.match(/<strong>Coat<\/strong>/g)||[]).length,1);
+assert.equal((overviewHTML.match(/data-order="garment-po"/g)||[]).length,2);
+assert.match(overviewHTML,/data-order="run-1"/);
+assert.match(overviewHTML,/Cut<small>2099-04-02/);
+assert.doesNotMatch(overviewHTML,/Closed style|closed-po|fabric-po/);
+assert.doesNotMatch(overview(orders,'SS27'),/Shirt|garment-po/);
+console.log('PASS Production overview groups runs and garment POs by style and respects the season filter');

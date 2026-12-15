@@ -329,7 +329,7 @@
   }
   function planHtml(d){
     const c = { bad: 0, warn: 0, ok: 0 }; d.info.forEach(x => c[x.st]++);
-    let h = ordersHtml(d);
+    let h = (call('productionStylesHTML', call('poList') || [], d.all ? '' : d.sea) || '') + ordersHtml(d);
     // Making: what is not started yet first, then every run.
     const needs = d.cands, held = d.rows.filter(r => r.s.ppHold && r.toPlan > 0 && !r.run);
     const seen = new Set(needs.map(r => r.s.id));

@@ -4486,7 +4486,7 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=935'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=' + (n === 'next' ? '935.1' : '935'); s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -14834,22 +14834,34 @@ function restoreStyle(s) {
 function veniaChoose(opts){
   opts = opts || {};
   return new Promise(function(resolve){
-    const old = document.getElementById('venia-choose'); if (old) old.remove();
+    const old = document.getElementById('venia-choose'); if (old) old.querySelector('.modal-close')?.click();
     const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, ch => '&#' + ch.charCodeAt(0) + ';');
     const ov = document.createElement('div');
     ov.className = 'overlay open'; ov.id = 'venia-choose';
     ov.style.zIndex = '10050';
     const choices = (opts.choices || []).filter(Boolean);
+    const search = opts.search;
+    const buttons = choices.map((c, i) => `<button type="button" class="btn ${c.style === 'primary' ? 'btn-primary' : c.style === 'danger' ? 'btn-danger' : 'btn-ghost'} btn-sm" style="min-height:40px;width:100%${search ? ';text-align:left;text-transform:none;letter-spacing:normal;font-size:14px' : ''}" data-i="${i}">${esc(c.label)}</button>`).join('');
     ov.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="venia-choose-t" style="width:420px;max-width:94vw">
       <div class="modal-head"><div class="modal-title" id="venia-choose-t">${esc(opts.title || 'Are you sure?')}</div>
         <button class="modal-close" aria-label="Close" data-v="__none">&#x2715;</button></div>
       ${opts.body ? `<div class="modal-body" style="padding:16px 20px;font-size:12px;line-height:1.6;color:var(--ink)">${esc(opts.body).replace(/\n/g, '<br>')}</div>` : ''}
+      ${search ? `<div class="modal-body" style="padding:12px 20px 0">
+        <input class="fi" type="search" aria-label="${esc(search)}" placeholder="${esc(search)}" autocomplete="off" style="margin-bottom:10px">
+        <div data-choices style="display:grid;gap:4px;max-height:45vh;overflow-y:auto">${buttons}</div>
+        <p data-no-matches hidden>No matches.</p>
+      </div>` : ''}
       <div class="modal-foot" style="display:flex;flex-direction:column;gap:8px;padding:12px 20px 16px">
-        ${choices.map((c, i) => `<button class="btn ${c.style === 'primary' ? 'btn-primary' : c.style === 'danger' ? 'btn-danger' : 'btn-ghost'} btn-sm" style="min-height:40px;width:100%" data-i="${i}">${esc(c.label)}</button>`).join('')}
+        ${search ? '' : buttons}
         <button class="btn btn-ghost btn-sm" style="min-height:40px;width:100%;border-color:transparent" data-v="__none">${esc(opts.cancel || 'Cancel')}</button>
       </div></div>`;
-    const done = (v) => { ov.remove(); document.removeEventListener('keydown', key); resolve(v); };
-    const key = (e) => { if (e.key === 'Escape') done(null); };
+    const done = (v) => { ov.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+    const key = (e) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      done(null);
+    };
     ov.addEventListener('click', (e) => {
       if (e.target === ov) return done(null);
       const b = e.target.closest('button'); if (!b) return;
@@ -14857,9 +14869,31 @@ function veniaChoose(opts){
       const i = Number(b.getAttribute('data-i'));
       if (choices[i]) done(choices[i].value);
     });
-    document.addEventListener('keydown', key);
+    document.addEventListener('keydown', key, true);
     document.body.appendChild(ov);
-    try { const first = ov.querySelector('[data-i="0"]'); if (first) first.focus(); } catch (e) {}
+    const field = ov.querySelector('input[type="search"]');
+    if (field){
+      const list = ov.querySelector('[data-choices]');
+      const empty = ov.querySelector('[data-no-matches]');
+      const options = Array.from(list.querySelectorAll('button'));
+      field.addEventListener('input', () => {
+        const query = field.value.trim().toLowerCase();
+        options.forEach((button,i) => {
+          const hidden = !String(choices[i].label).toLowerCase().includes(query);
+          button.hidden = hidden;
+          button.style.display = hidden ? 'none' : '';
+        });
+        empty.hidden = options.some(button => !button.hidden);
+        list.scrollTop = 0;
+      });
+      field.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const first = options.find(button => !button.hidden);
+        if (first) first.click();
+      });
+    }
+    (field || ov.querySelector('[data-i="0"]'))?.focus();
   });
 }
 window.veniaChoose = veniaChoose;
@@ -22988,6 +23022,70 @@ function veniaSwapHTML(el, html){
   return true;
 }
 
+function productionStylesHTML(pos, season){
+  const styles = new Map((STATE.styles||[]).filter(Boolean).map(s => [s.id, s]));
+  const groups = new Map();
+  const today = rsIso(new Date());
+  const sooner = (a,b) => a.date.localeCompare(b.date);
+  for (const po of pos){
+    if (!poOpen(po) || po.type === 'fabric' || po.type === 'trim') continue;
+    const orderSeason = String(po.season||'').trim();
+    if (season && orderSeason && !po.oneOff && orderSeason !== season) continue;
+    const run = rsIsRun(po);
+    const state = run ? rsRunState(po) : null;
+    const next = run ? state.next : tlPlainLane(po).filter(step => !step.done)
+      .map(step => ({label:step.label,date:step.to})).sort(sooner)[0];
+    const stockBy = rsCalendarIso(po.inStockBy) ? po.inStockBy : '';
+    const deliverBy = rsCalendarIso(po.deliverBy) ? po.deliverBy : '';
+    const late = (state && state.status === 'late') || (next && next.date < today)
+      || (run && (stockBy || deliverBy) && rsDeliveryCheck(po).tone === 'bad');
+    const rank = late ? 0 : state && state.status === 'risk' ? 1 : next ? 2 : 3;
+    const items = (po.items||[]).length ? po.items : [{styleId:po.styleId}];
+    const seen = new Set();
+    for (const item of items){
+      const styleId = (run && po.styleId) || item.styleId;
+      const name = styles.get(styleId)?.name || item.name || 'Style not linked';
+      const key = styleId || 'po:'+po.id+':'+name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!groups.has(key)) groups.set(key,{name,style:styles.get(styleId),orders:[]});
+      groups.get(key).orders.push({po,run,next,stockBy,deliverBy,rank});
+    }
+  }
+  const rows = Array.from(groups.values(), g => {
+    const rank = Math.min(...g.orders.map(o => o.rank));
+    const next = g.orders.map(o => o.next).filter(Boolean).sort(sooner)[0];
+    const stockBy = g.orders.map(o => o.stockBy).filter(Boolean).sort()[0];
+    const deliverBy = g.orders.map(o => o.deliverBy).filter(Boolean).sort()[0];
+    return {...g,rank,next,stockBy,deliverBy};
+  }).sort((a,b) => a.rank-b.rank || a.name.localeCompare(b.name));
+  const tags = ['Needs attention','Due soon','Scheduled','No open milestone dated'];
+  const tone = ['var(--red)','var(--amber)','var(--ink)','var(--muted)'];
+  return `<section class="po-style-overview" aria-label="Styles in production" style="margin:0 0 22px">
+    <style>
+      html.vn-on #production-content.vn-pp-on > .po-style-overview{display:none}
+      .po-style-overview th,.po-style-overview td{font-size:13px;letter-spacing:normal}
+      .po-style-overview small{display:block;font-size:12px;color:var(--muted)}
+      .po-style-overview .po-style-orders{display:flex;flex-wrap:wrap;gap:4px}
+      .po-style-overview .po-style-orders button{font-size:12px;letter-spacing:normal;text-transform:none}
+    </style>
+    <h2 style="margin:0 0 10px;font-size:17px;font-weight:600">Styles in production
+      <span style="font-size:13px;font-weight:400;color:var(--muted)">${rows.length}</span>
+    </h2>
+    ${rows.length ? `<div class="tbl-wrap"><table class="stack-tbl"><thead><tr>
+      <th scope="col">Style</th><th scope="col">Schedule</th><th scope="col">Next milestone</th><th scope="col">Nearest targets</th><th scope="col">Open runs and POs</th>
+    </tr></thead><tbody>${rows.map(g => `<tr>
+      <td data-label="Style"><strong>${slEsc(g.name)}</strong>${g.style ? `<small>${slEsc([g.style.styleId,g.style.season].filter(Boolean).join(' · '))}</small>` : ''}</td>
+      <td data-label="Schedule" style="color:${tone[g.rank]}">${tags[g.rank]}</td>
+      <td data-label="Next milestone">${g.next ? `${slEsc(g.next.label)}<small>${slEsc(veniaDate(g.next.date))}</small>` : '—'}</td>
+      <td data-label="Nearest targets">${[g.stockBy && 'In stock ' + veniaDate(g.stockBy),g.deliverBy && 'Delivery ' + veniaDate(g.deliverBy)].filter(Boolean).map(slEsc).join('<br>') || '—'}</td>
+      <td data-label="Open runs and POs"><div class="po-style-orders">${g.orders.map(({po,run}) =>
+        `<button type="button" class="btn btn-ghost btn-sm" data-order="${slEsc(po.id)}" onclick="${run ? 'rsOpen' : 'poOpenModal'}(this.dataset.order)">${slEsc(po.id)} · ${slEsc(PO_STATUSES[po.status] || 'Draft')}</button>`
+      ).join('')}</div></td>
+    </tr>`).join('')}</tbody></table></div>` : '<p style="font-size:13px;color:var(--muted)">No open runs or garment orders.</p>'}
+  </section>`;
+}
+
 function renderProduction(){
   const el = document.getElementById('production-content');
   if (!el) return;
@@ -23044,6 +23142,7 @@ function renderProduction(){
       <div class="stat-card"><div class="stat-label">Owed to factories</div><div class="stat-val" style="color:${owed>0?'var(--amber)':'var(--ink)'}">${veniaMoney(Math.round(owed), { cents: 'auto' })}</div><div class="stat-sub">unpaid deposits + balances</div></div>
       <div class="stat-card"><div class="stat-label">Paid YTD</div><div class="stat-val">${veniaMoney(Math.round(paidYtd), { cents: 'auto' })}</div><div class="stat-sub">production cash out</div></div>
     </div>
+    ${productionStylesHTML(open)}
     ${(function(){
       const seasons = (typeof rpSeasons === 'function') ? rpSeasons() : [];
       if (!seasons.length) return '';
@@ -25390,8 +25489,25 @@ window.rsGanttToggle = function(button){
   if (!editor) return;
   editor.hidden = !editor.hidden;
   button.setAttribute('aria-expanded', String(!editor.hidden));
-  const owner = editor.querySelector('[id^="rs-mso-"]');
-  if (owner) document.getElementById('rs-g-owner-'+editor.dataset.step).textContent = owner.value.trim() || '—';
+};
+window.rsGanttOwnerChanged = function(input){
+  const owner = document.getElementById('rs-g-owner-'+input.id.slice('rs-mso-'.length));
+  if (owner) owner.textContent = input.value.trim() || '—';
+};
+window.rsGanttPickOwner = async function(button){
+  const input = document.getElementById(button.dataset.owner);
+  if (!input || !RS_DRAFT) return;
+  const value = await veniaChoose({
+    title:'Choose owner',
+    search:'Search people and suppliers',
+    choices:rsOwnerNames(RS_DRAFT).map(name => ({label:name,value:name}))
+  });
+  if (!input.isConnected) return;
+  if (value !== null){
+    input.value = value;
+    rsGanttOwnerChanged(input);
+  }
+  button.focus();
 };
 window.rsGanttAdd=function(ev){
   ev.preventDefault();
@@ -25447,11 +25563,31 @@ function rsGanttHTML(d,steps,editor,openEditors=new Set()){
   const last = rsBack(dates.at(-1) || today,-3);
   const span = Math.max(1,rsDaysBetween(first,last));
   const pct = iso => 100*rsDaysBetween(first,iso)/span;
-  // Label both ends and intermediate dates even when the range is entirely within one month.
-  const intervals = Math.min(span,5);
-  const ticks = Array.from({length:intervals+1}, (_,i) => rsBack(first,-Math.round(i*span/intervals)));
+  // Keep week marks on Mondays and use the exact bounds for both labels and bar positioning.
+  const weekStep = 7*Math.max(1,Math.ceil(span/42));
+  const edgeSpace = Math.max(4,Math.ceil(span/9));
+  const weekday = new Date(first+'T12:00:00').getDay();
+  const ticks = [first];
+  for (let offset = ((8-weekday)%7 || 7); offset < span; offset += weekStep){
+    const date = rsBack(first,-offset);
+    if (offset >= edgeSpace && span-offset >= edgeSpace) ticks.push(date);
+  }
+  if (ticks.length === 1 && span >= 8) ticks.push(rsBack(first,-Math.floor(span/2)));
+  ticks.push(last);
+  const monthFormat = new Intl.DateTimeFormat('en-US',{month:'short',year:'numeric'});
+  const months = [];
+  const month = new Date(first+'T12:00:00');
+  month.setDate(1);
+  while (rsIso(month) < last && months.length < 120){
+    const name = monthFormat.format(month);
+    const start = Math.max(0,pct(rsIso(month)));
+    month.setMonth(month.getMonth()+1);
+    const width = Math.min(100,pct(rsIso(month)))-start;
+    months.push(`<span style="left:${start}%;width:${width}%" title="${name}">${width >= 9 ? name : ''}</span>`);
+  }
   const dateFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric'});
   const shortDate = date => dateFormat.format(new Date(date+'T12:00:00'));
+  const gridLines = ticks.slice(1,-1).map(date => `<i class="rs-g-grid" aria-hidden="true" style="left:${pct(date)}%"></i>`).join('');
   const todayLine = today >= first && today <= last
     ? `<i class="rs-g-today" style="left:${pct(today)}%" title="Today"></i>` : '';
   const table = rows.map(({row,k,m,end,from,base}) => {
@@ -25464,8 +25600,8 @@ function rsGanttHTML(d,steps,editor,openEditors=new Set()){
     const plan = rsCalendarIso(base) && base !== end
       ? `<i class="rs-g-plan" style="left:${pct(base)}%" title="First plan: ${slEsc(base)}"></i>` : '';
     const track = end || plan
-      ? `<div class="rs-g-track" data-k="${k}" data-from="${from}" data-end="${end}" data-first="${first}" data-span="${span}">${todayLine}${plan}${bar}</div>`
-      : hasTimeline ? `<div class="rs-g-axis" aria-hidden="true">${todayLine}</div>` : '';
+      ? `<div class="rs-g-track" data-k="${k}" data-from="${from}" data-end="${end}" data-first="${first}" data-span="${span}">${gridLines}${todayLine}${plan}${bar}</div>`
+      : hasTimeline ? `<div class="rs-g-axis" aria-hidden="true">${gridLines}${todayLine}</div>` : '';
     const start = end ? `<label class="rs-g-start">Start date <input type="date" value="${from}" max="${end}" aria-label="Start date for ${label}" ${done ? 'disabled' : ''} onchange="rsGanttStartDate('${k}',this.value || this.defaultValue)"></label>` : '';
     return `<div class="rs-g-row">
       <button type="button" id="rs-g-edit-${k}" class="rs-g-name" aria-expanded="${open}" aria-controls="rs-g-editor-${k}" onclick="rsGanttToggle(this)">
@@ -25509,11 +25645,18 @@ function rsGanttHTML(d,steps,editor,openEditors=new Set()){
     .rs-g-track,.rs-g-axis,.rs-g-ticks{position:relative;margin-right:9px;min-width:0}
     .rs-g-track,.rs-g-ticks{overflow:hidden}
     .rs-g-scale{min-width:0;padding-top:6px;padding-right:9px}
-    .rs-g-range{display:block;font-size:12px;color:var(--muted);font-weight:400}
+    .rs-g-range{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted);font-weight:400}
+    .rs-g-today-label{color:var(--red);white-space:nowrap}
+    .rs-g-months{position:relative;height:24px;margin-top:4px;border-block:1px solid var(--border);font-size:12px}
+    .rs-g-months span{position:absolute;inset-block:0;padding:3px 4px;border-left:1px solid var(--border);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
     .rs-g-ticks{height:28px;margin-right:0;font-size:12px;font-weight:500}
     .rs-g-ticks time{position:absolute;top:4px;transform:translateX(-50%);white-space:nowrap}
     .rs-g-ticks time:first-child{transform:none}
     .rs-g-ticks time:last-child{transform:translateX(-100%)}
+    .rs-g-ticks time::after{content:'';position:absolute;top:17px;left:50%;height:6px;border-left:1px solid var(--border-mid)}
+    .rs-g-ticks time:first-child::after{left:0}
+    .rs-g-ticks time:last-child::after{left:auto;right:0}
+    .rs-g-grid{position:absolute;inset-block:0;border-left:1px solid var(--border);pointer-events:none}
     .rs-g-today,.rs-g-plan{position:absolute;inset-block:0;border-left:1px solid var(--red);pointer-events:none;z-index:3}
     .rs-g-plan{border-left:2px dashed var(--muted)}
     .rs-g-bar{position:absolute;top:50%;transform:translateY(-50%);height:13px;min-width:18px;display:flex;justify-content:space-between;border-radius:1px;cursor:grab;touch-action:none;z-index:2}
@@ -25536,7 +25679,11 @@ function rsGanttHTML(d,steps,editor,openEditors=new Set()){
   </style>
   <div class="rs-gantt${hasTimeline ? '' : ' is-undated'}" tabindex="0" role="region" aria-label="Milestone calendar"><div class="rs-g-in">
     <div class="rs-g-row rs-g-header"><span>Milestone</span><span>Owner</span><span class="rs-g-done">Done</span><span>Start</span><span>Finish</span>
-      ${hasTimeline ? `<div class="rs-g-scale"><span class="rs-g-range">${slEsc(veniaDate(first,'year'))} – ${slEsc(veniaDate(last,'year'))}</span><div class="rs-g-ticks">${ticks.map(date => `<time datetime="${date}" style="left:${pct(date)}%">${shortDate(date)}</time>`).join('')}</div></div>` : ''}
+      ${hasTimeline ? `<div class="rs-g-scale">
+        <div class="rs-g-range"><span>${slEsc(veniaDate(first,'year'))} – ${slEsc(veniaDate(last,'year'))}</span>${todayLine ? `<time class="rs-g-today-label" datetime="${today}">Today · ${shortDate(today)}</time>` : ''}</div>
+        <div class="rs-g-months">${months.join('')}</div>
+        <div class="rs-g-ticks">${ticks.map(date => `<time datetime="${date}" style="left:${pct(date)}%">${shortDate(date)}</time>`).join('')}</div>
+      </div>` : ''}
     </div>
     ${table || '<p style="padding:10px">No milestones on this run yet. Add one below.</p>'}
   </div></div>`;
@@ -25673,7 +25820,10 @@ function rsRender(id){
     return `<div class="rs-step" style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 0;border-top:1px solid var(--border);${on?'':'opacity:.5'}">
       <input id="rs-on-${k}" data-on="${on?'1':'0'}" type="checkbox" style="width:16px;height:16px;min-height:0;flex:0 0 16px;margin:0" ${on?'checked':''} ${k==='approval'?'disabled':''} onchange="rsRefresh()" aria-label="Use ${slEsc(rsStepLabel(d,k))}" title="${on?'Switch this step off':'Add this step back'}">
       <div style="min-width:0;flex:1 1 180px"><div style="font-size:12px;color:${late?'var(--red)':'var(--ink)'}">${slEsc(rsStepLabel(d,k))}${late?' · late':''}</div>${why?`<div style="font-size:10px;color:${derived?'var(--green)':blk?'var(--amber)':'var(--muted)'}">${slEsc(why)}</div>`:''}</div>
-      ${on ? `<input id="rs-mso-${k}" type="text" value="${slEsc(m.owner||'')}" list="rs-owner-list" placeholder="Owner" aria-label="Owner of ${slEsc(rsStepLabel(d,k))}" style="${fld};width:120px;flex:0 1 120px;padding:4px;min-height:32px;margin-left:auto">` : ''}
+      ${on ? `<span style="display:flex;align-items:stretch;flex:1 1 180px;max-width:280px;margin-left:auto">
+        <input id="rs-mso-${k}" type="text" value="${slEsc(m.owner||'')}" placeholder="Type an owner" aria-label="Owner of ${slEsc(rsStepLabel(d,k))}" oninput="rsGanttOwnerChanged(this)" style="${fld};min-width:0;padding:6px 8px;min-height:34px">
+        <button type="button" class="btn btn-ghost btn-sm" data-owner="rs-mso-${k}" onclick="rsGanttPickOwner(this)" style="font-size:12px;text-transform:none;letter-spacing:normal">Choose</button>
+      </span>` : ''}
       <input id="rs-ms-${k}" type="date" aria-label="Finish date for ${slEsc(rsStepLabel(d,k))}" onchange="rsRefresh()" value="${slEsc(m.date||'')}" style="${fld};width:150px;flex:0 0 150px;padding:4px;min-height:32px;${on?'':'margin-left:auto;'}${late?'border-color:var(--red)':''}" ${on?'':'disabled'}>
       ${on ? `<input id="rs-msn-${k}" type="text" value="${slEsc(m.note||'')}" placeholder="Note" aria-label="Note on ${slEsc(rsStepLabel(d,k))}" style="${fld};flex:1 1 100%;padding:4px;min-height:30px;margin-left:26px;font-size:11px">${(d.msBase||{})[k] && m.date && (d.msBase||{})[k] !== m.date ? `<div style="flex:1 1 100%;margin-left:26px;font-size:10px;color:${m.date > d.msBase[k] ? 'var(--amber)' : 'var(--muted)'}">Planned ${slEsc(veniaDate(d.msBase[k]))} · ${m.date > d.msBase[k] ? 'moved ' + rsDaysBetween(d.msBase[k], m.date) + ' days later' : 'moved earlier'}</div>` : ''}` : ''}
     </div>`;
@@ -25822,7 +25972,7 @@ function rsRender(id){
         <div style="display:flex;gap:6px"><button type="button" class="btn btn-ghost btn-sm" onclick="rsFillDates(false)">Fill blank dates</button><button type="button" class="btn btn-ghost btn-sm" onclick="rsFillDates(true)" title="Re-date every milestone that isn't done">Re-date all</button></div>
       </div>
       ${rsGanttHTML(d,activeSteps,stepRow,openMilestones)}
-      <datalist id="rs-owner-list">${rsOwnerNames(d).map(n => `<option value="${slEsc(n)}">`).join('')}</datalist><details style="margin:10px 0"><summary>Add or restore milestones</summary><form onsubmit="rsGanttAdd(event)" style="display:flex;gap:8px;margin:8px 0"><input name="name" type="text" maxlength="100" required placeholder="New milestone name" aria-label="New milestone name" style="${fld}"><button type="submit" class="btn btn-ghost btn-sm">Add</button></form>${hiddenSteps.length ? hiddenSteps.map(stepRow).join('') : '<p>No hidden milestones</p>'}</details>
+      <details style="margin:10px 0"><summary>Add or restore milestones</summary><form onsubmit="rsGanttAdd(event)" style="display:flex;gap:8px;margin:8px 0"><input name="name" type="text" maxlength="100" required placeholder="New milestone name" aria-label="New milestone name" style="${fld}"><button type="submit" class="btn btn-ghost btn-sm">Add</button></form>${hiddenSteps.length ? hiddenSteps.map(stepRow).join('') : '<p>No hidden milestones</p>'}</details>
       <div style="font-size:13px;color:var(--muted);margin-top:6px">Dashed marks show the first plan. The red line marks today. Save the run to keep your changes. ${rsMaker(d) === 'cmt' ? `Dates work back from the in-stock date: about a week to finish, QC and pick up, two weeks when it's dyed, and the fabric's own lead (or ${RS_FABRIC_LEAD} days).` : `Dates use the lead above, the fabric's own lead (or ${RS_FABRIC_LEAD} days) and ${rsTransit(d)} days in transit${rsIsDomestic(d) ? ' (domestic)' : ''}.`}</div>`;
   const log = (s.sampleLog || []).slice().sort((a, b) => String(b.date||'').localeCompare(String(a.date||''))).slice(0, 6);
   const smpSteps = ['proto','fit','pp','top'].filter(k => rsStepOn(d, k));
