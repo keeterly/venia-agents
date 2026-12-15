@@ -10,7 +10,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 //       words, variants}  with the person's own session.
 // - Only someone who can edit that board (venia_board_role = owner | edit).
 // - The Gemini key lives in Supabase Vault (coreOS keys, Build 968) or this
-//   function's secrets (GEMINI_API_KEY), never in a browser. Without it the answer says so and nothing is spent.
+//   function's secrets (GEMINI_API_KEY), never in a browser. Without it
+//   the answer says so and nothing is spent.
 // - Every picture asked for is logged in venia_board_renders with its cost,
 //   and the month's total may not pass the workspace limit (Build 966,
 //   venia_board_render_cap, $20 when unset).
@@ -150,7 +151,7 @@ Deno.serve(async (req: Request) => {
       const r0: any = results[0] || {};
       const keyBad = r0.status === 400 && /api key/i.test(r0.message || "") || r0.status === 401 || r0.status === 403;
       return json({ ok: false, reason: keyBad ? "key" : "google", spent: used, cap,
-        message: keyBad ? "Google didn’t accept the Gemini API key. Check it in the server settings." : "Google didn’t send a picture back (" + (r0.message || "no reason given") + "). Nothing was charged for it." });
+        message: keyBad ? "Google didn’t accept the Gemini key. The coreOS owner can check it in Settings › Connections." : "Google didn’t send a picture back (" + (r0.message || "no reason given") + "). Nothing was charged for it." });
     }
     return json({ ok: true, model, size, images, each, spent: used, cap, prompt: text });
   } catch (e) {
