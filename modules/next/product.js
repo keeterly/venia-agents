@@ -792,7 +792,7 @@
   function tidyDetails(sec, rows, key){
     rows.forEach(r => {
       const k = key(r), v = $('.dp-val', r);
-      if (k === 'Style ID' || k === 'Code') r.classList.add('vn-dp-empty');
+      // Build 950: the code lives here now, not under the name.
       if (k === 'Flag' && v && /not flagged/i.test(v.textContent || '')) r.classList.add('vn-dp-empty');
       const kel = $('.dp-key', r); if (kel && KEY_W[k] && !kel.children.length) setTxt(kel, KEY_W[k]);
       wireRowEdit(r);
@@ -847,7 +847,7 @@
     setNodeText($('#dp-back-btn', p), /Back\s*$/, 'Move back');
     const adv = $('#dp-advance-btn', p); if (adv && adv.title !== 'Move this product to the next stage') adv.title = 'Move this product to the next stage';
     const bk = $('#dp-back-btn', p); if (bk && bk.title !== 'Move this product back one stage') bk.title = 'Move this product back one stage';
-    setNodeText($('#dp-meta .dp-hero-add', p), /Add style photo\s*$/, 'Add a photo');
+    setNodeText($('#dp-meta .dp-hero-add', p), /^[^A-Za-z]*Add style photo\s*$/, '+ Add a photo');
     $$('#dp-body > * > .dp-sec-title', p).forEach(t => {
       const el = t.children.length ? t.firstElementChild : t;
       const w = SEC_T[(el.textContent || '').trim()]; if (w) setTxt(el, w);
@@ -927,9 +927,53 @@
   }
   /* Materials: the panel's "BOM" button (dpViewBom), drawn here. */
   function showBom(s, top){
-    lend('bom', top);
+    const el = lend('bom', top);
     selectFor('bom-style-select', s.id);
     call('bomSelectStyle', s.id);
+    watchBom(el);
+  }
+  /* Build 952: Materials in one action. The five classic buttons (Sync
+     materials, Pattern, + Fabric / Trim, + Label / Tag, + Wash / Dye) become
+     one "+ Add" and a "…" (the syncs); each item clicks the classic button.
+     A missing-details prompt from Sourcing folds to one line until tapped.
+     The classic page redraws #bom-content often, so this re-runs on redraw. */
+  let bomMo = null, bomAskOpen = {};
+  function watchBom(el){
+    if (!el) return;
+    if (!bomMo) bomMo = new MutationObserver(() => { try { tidyBom(el); } catch(e){ console.warn('[VN product] bom', e); } });
+    bomMo.disconnect(); bomMo.observe(el, { childList: true });
+    tidyBom(el);
+  }
+  function tidyBom(el){
+    if (!el || !el.closest('#dpanel')) return;
+    const acts = $('.bom-head .bom-acts', el);
+    if (acts && !$('.vn-bom-add', acts)) {
+      const btn = sel => $('button[onclick^="' + sel + '"]', acts);
+      const add = document.createElement('button'); add.type = 'button'; add.className = 'vn-bom-add'; add.textContent = '+ Add';
+      const more = document.createElement('button'); more.type = 'button'; more.className = 'vn-bom-more'; more.setAttribute('aria-label', 'More'); more.textContent = '…';
+      add.addEventListener('click', ev => { ev.stopPropagation(); VN.menu(add, [
+        { label: 'Fabric or trim', run: () => { const b = btn('addBomLine'); if (b) b.click(); } },
+        { label: 'Label or tag', run: () => { const b = btn('addLabelBomLine'); if (b) b.click(); } },
+        { label: 'Wash or dye', run: () => { const b = btn('addCustomBomLine'); if (b) b.click(); } }
+      ]); });
+      more.addEventListener('click', ev => { ev.stopPropagation(); VN.menu(more, [
+        { label: 'Sync from the product and Sourcing', run: () => { const b = btn('bomSyncAll'); if (b) b.click(); } },
+        { label: 'Read fabric use from the pattern', run: () => { const b = btn('syncPatternToBOM'); if (b) b.click(); } }
+      ]); });
+      acts.appendChild(add); acts.appendChild(more);
+    }
+    // The ask from Sourcing: one line, open on a tap.
+    const ask = $$(':scope > div', el).find(d => $('button[onclick^="bomAskSave"]', d));
+    if (ask && !ask.__vn952) {
+      ask.__vn952 = true; ask.classList.add('vn-bom-ask');
+      const names = $$('strong', ask).map(x => (x.textContent || '').trim()).filter(Boolean);
+      const key = names.join('|');
+      const line = document.createElement('button'); line.type = 'button'; line.className = 'vn-bom-askline';
+      line.innerHTML = '<span>' + esc(names.length === 1 ? names[0] + ' is missing details in Sourcing' : names.length + ' fabrics are missing details in Sourcing') + '</span><b>' + (bomAskOpen[key] ? 'Hide' : 'Add them') + '</b>';
+      if (!bomAskOpen[key]) ask.classList.add('vn-closed');
+      line.addEventListener('click', () => { bomAskOpen[key] = !bomAskOpen[key]; ask.classList.toggle('vn-closed', !bomAskOpen[key]); $('b', line).textContent = bomAskOpen[key] ? 'Hide' : 'Add them'; });
+      ask.insertBefore(line, ask.firstChild);
+    }
   }
   /* Fit: sample rounds and fit notes (the panel's own section, above) and the
      measurement sheet the panel's "POM" button opens (dpViewPom). */
@@ -998,6 +1042,7 @@
     if (head) head.innerHTML = '';
     const el = lend('cost', pane);
     if (!el) { if (head) head.innerHTML += '<div class="vn-dp-note">The cost sheet opens from Costs in "…".</div>'; return; }
+    el.classList.add('vn-cs');   // Build 953: the sheet as rows, in the panel only
     const sel = $('#cs-style-sel', el);
     if (sel && ![...sel.options].some(o => o.value === s.id)) call('initCostSheetCalc');
     const p = P(), y = p ? p.scrollTop : 0;
@@ -1203,6 +1248,70 @@
     $$('[data-go]', el).forEach(b => b.addEventListener('click', () => runNext(b.dataset.go)));
   }
 
+  /* -- Build 950: the product is a page, not a panel -------------------
+     Keeter Dec 15: "The old slide in from the side doesn't work with the new
+     design". The classic #dpanel stays the container (every section, tab and
+     handler is its own); in the new design it fills the page under the bar
+     (product.css), with no dimmed list behind it and the Tracker beside it,
+     never over it. Its head gets "‹ Products" back (closeDp) and the
+     previous / next product in the list you came from, and one plain line
+     under the name: season · fabric · stage. The code moves to Details. */
+  function listIds(){
+    const ids = [], seen = {};
+    $$('#page-styles [onclick*="openDp("]').forEach(el => {
+      if (!el.getClientRects().length) return;
+      const m = /openDp\('([^']+)'/.exec(el.getAttribute('onclick') || ''); if (!m || seen[m[1]]) return;
+      seen[m[1]] = 1; ids.push(m[1]);
+    });
+    if (ids.length) return ids;
+    const cur = styleById(ST().currentStyleId) || {}, sea = String(cur.season || '').trim();
+    return (ST().styles || []).filter(x => x && x.status !== 'archived' && String(x.season || '').trim() === sea)
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))).map(x => x.id);
+  }
+  let navIds = null, keepTab = null;
+  function pageNav(){
+    const p = P(); if (!p) return;
+    const head = $(':scope > .dpanel-head', p); if (!head) return;
+    let nav = $(':scope > .vn-dp-nav', head);
+    if (!nav) {
+      nav = document.createElement('div'); nav.className = 'vn-dp-nav';
+      nav.innerHTML = '<button type="button" class="vn-dp-back" aria-label="Back to products"><span aria-hidden="true">‹</span> Products</button><span class="vn-dp-pos"></span>'
+        + '<button type="button" class="vn-dp-step" data-d="-1" aria-label="Previous product">‹</button><button type="button" class="vn-dp-step" data-d="1" aria-label="Next product">›</button>';
+      nav.addEventListener('click', ev => {
+        if (ev.target.closest('.vn-dp-back')) { navIds = null; call('closeDp'); return; }
+        const b = ev.target.closest('.vn-dp-step'); if (!b || b.disabled) return;
+        const ids = navIds || listIds(), i = ids.indexOf(ST().currentStyleId), j = i + parseInt(b.dataset.d, 10);
+        if (i < 0 || j < 0 || j >= ids.length) return;
+        navIds = ids; keepTab = dp.tab;
+        call('openDp', ids[j]);
+        P().scrollTop = 0;
+      });
+      head.insertBefore(nav, head.firstChild);
+    }
+    if (!navIds) navIds = listIds();
+    const ids = navIds, i = ids.indexOf(ST().currentStyleId);
+    const pos = $('.vn-dp-pos', nav), txt = i >= 0 && ids.length > 1 ? (i + 1) + ' of ' + ids.length : '';
+    if (pos.textContent !== txt) pos.textContent = txt;
+    $$('.vn-dp-step', nav).forEach(b => { const d = parseInt(b.dataset.d, 10), off = i < 0 || i + d < 0 || i + d >= ids.length; if (b.disabled !== off) b.disabled = off; });
+    // Build 951: a photo that fails to load says so, instead of a broken icon;
+    // the season tag beside the category is said once (it is under the name).
+    const img = $('#dp-meta .dp-hero-img', p);
+    if (img && !img.__vn951) {
+      img.__vn951 = true;
+      const bad = () => { const h = img.closest('.dp-hero'); if (h) h.classList.add('vn-hero-broken'); };
+      img.addEventListener('error', bad);
+      if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) bad();
+    }
+    const st0 = styleById(ST().currentStyleId);
+    $$('#dp-meta .dp-tags > span', p).forEach(x => { if (st0 && !x.classList.contains('b-tag') && (x.textContent || '').trim() === String(st0.season || '').trim()) x.classList.add('vn-dp-dup'); });
+    // One plain line under the name.
+    const s = styleById(ST().currentStyleId), sub = $('#dp-name .dp-name-code', p);
+    if (s && sub) {
+      const line = [String(s.season || '').trim(), s.fabric, STAGE_L[s.status] || s.status].filter(Boolean).join(' · ');
+      if (sub.textContent !== line) sub.textContent = line;
+      if (!sub.classList.contains('vn-dp-sub')) sub.classList.add('vn-dp-sub');
+    }
+  }
   /* Open, redraw, close: follow the panel. */
   function syncPanel(){
     const p = P(); if (!p) return;
@@ -1213,15 +1322,18 @@
     const sid = ST().currentStyleId || null;
     if (!isOpen) {
       if (dp.open) { dp.open = false; giveBackAll(); }
+      navIds = null;
       if (walk && !walk.moving) walkEnd();
       return;
     }
     tagBody();
     ensureTabs();
     panelMenu();
+    pageNav();
     if (!dp.open || sid !== dp.sid) {
       // A fresh open (or another style opened over this one) starts on Overview.
-      dp.open = true; dp.sid = sid; dp.tab = walk ? WALK[walk.kind].tab : 'overview';
+      // Build 950: stepping to the next product keeps the tab you were on.
+      dp.open = true; dp.sid = sid; dp.tab = walk ? WALK[walk.kind].tab : (keepTab || 'overview'); keepTab = null;
       renderTab();
       return;
     }
