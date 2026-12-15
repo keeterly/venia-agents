@@ -1,0 +1,282 @@
+"""Exercise the actual designer download with an in-memory CLO host."""
+
+from pathlib import Path
+from itertools import count
+import time
+import sys
+from threading import Event
+import unittest
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+import test_run_clo_desktop as desktop
+
+MODULE = Path(__file__).resolve().parents[2] / "modules" / "clo-connect"
+with patch.object(sys, "path", [str(MODULE), *sys.path]):
+    from build_download import build_download
+
+PREVIEW = "https://deploy-preview-572--venia-creator.netlify.app"
+
+
+class PluginTests(unittest.TestCase):
+    def setUp(self):
+        self.host = desktop.DesktopTests()
+        self.host.setUp()
+        self.addCleanup(self.host.doCleanups)
+        folder = self.host.folder
+        build_download(folder / "admin.zip", PREVIEW)
+        with ZipFile(folder / "clo-connect-plugin.zip") as package:
+            self.assertEqual(set(package.namelist()), {"Start here.txt", "coreos_clo_connect.py"})
+            code = package.read("coreos_clo_connect.py")
+        self.assertEqual((folder / "coreos_clo_connect.py").read_bytes(), code)
+        self.gui = Mock()
+        self.gui.AddButton.side_effect = lambda parent, label, callback: callback
+        self.gui.AskConfirm.return_value = True
+        browser = Mock()
+        self.opened = Event()
+        browser.open.side_effect = lambda url: self.opened.set() if "revision=" in url else True
+        self.browser = browser
+        self.env = {}
+        modules = patch.dict(sys.modules, {"gui_api": self.gui, "webbrowser": browser, **self.host.modules})
+        modules.start()
+        self.addCleanup(modules.stop)
+        exec(compile(code, "coreos_clo_connect.py", "exec"), self.env)
+        self.advance = self.gui.AddButton.call_args_list[0].args[2]
+        self.destination = {"state": "approved", "workspaceName": "Studio",
+                            "workspace": "studio", "style": "Test upload"}
+        self.env["device_request"] = Mock(return_value=self.destination)
+        self.env["publish_package"] = Mock(return_value="receipt")
+
+    def style_catalog(self):
+        rows = [dict(id="s" + str(i), name=name, code="VN-" + str(i), colors="Blue", category="Top", fabric="Silk" if i == 9 else "Cotton",
+                     season="SS27" if i % 2 else "Core", revisions=[], photo="")
+                for i, name in enumerate(["Ada", "Atlas", "Dinah", "Eclipse", "Ethérea", "Fujin",
+                                          "Karst Henley", "Karst Long Sleeve", "Tee", "Tee"])]
+        rows[6]["revisions"] = [dict(id="r1", created_at="2026-12-15T12:00:00Z", bytes=10)]
+        return dict(workspace="Studio", styles=rows, expires=(time.time() + 1800) * 1000)
+
+    def test_find_style_and_pull_without_changing_publish_target(self):
+        def button(label):
+            return next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == label)
+        browse = button("Browse styles")
+        browse()
+        self.assertIn("?library=1#", self.browser.open.call_args.args[0])
+        self.gui.GetWidgetValue.return_value = ""
+        self.gui.AddTextInput.call_args.args[-1]("karst")
+        self.gui.GetWidgetSelectedIndex.return_value = 0
+        self.env["library_request"] = Mock(side_effect=[self.style_catalog(), {"bytes": 10, "url": "signed"}])
+        self.env["fetch_revision"] = Mock()
+        self.env["choose_asset"] = Mock(return_value="Added pattern")
+        browse()
+        self.gui.CreateToolWindow.assert_called_once()
+        self.addCleanup(self.gui.SetWindowCloseCallback.call_args.args[1])
+        self.assertEqual(self.gui.AddImage.call_count, 7)
+        self.gui.AskChoice.assert_not_called()
+        self.assertIn("2 of 10 styles", [c.args[1] for c in self.gui.SetWidgetText.call_args_list])
+        button("View style")()
+        button("Choose files")()
+        requests = self.env["library_request"].call_args_list
+        self.assertEqual([c.args[2] for c in requests], ["catalog", "download"])
+        self.assertEqual([c.kwargs for c in requests], [{}, {"revision": "r1"}])
+        self.env["choose_asset"].assert_called_once()
+        self.browser.open.assert_called_once()
+        self.env["device_request"].assert_not_called()
+        self.env["publish_package"].assert_not_called()
+
+    def gallery(self, photo=None):
+        handles = count(100)
+        for name in ("AddImage", "AddLabel", "AddRow", "AddGroup", "AddDropdown", "AddTextInput", "AddCheckBox"):
+            getattr(self.gui, name).side_effect = lambda *args: next(handles)
+        catalog = self.style_catalog()
+        if photo:
+            catalog["styles"][0]["photo"] = "image1"
+            catalog["styles"][6]["photo"] = "image2"
+        gallery = self.env["StyleBrowser"](self.gui, catalog, "", photo, Mock(), Mock())
+        self.addCleanup(gallery.dispose)
+        return gallery
+
+    def test_browser_filters_and_preserves_position(self):
+        view = self.gallery()
+        self.assertEqual(len(view.visible), 6)
+        view.next()
+        self.assertEqual([s["id"] for s in view.visible], ["s6", "s7", "s8", "s9"])
+        view.cards[3][-1]()
+        self.assertEqual(view.selected["id"], "s9")
+        view.open_revision()
+        view.download.assert_not_called()
+        view.back()
+        self.assertEqual(view.page, 1)
+        view.prev()
+        self.assertEqual(view.page, 0)
+        change = self.gui.AddTextInput.call_args.args[-1]
+        change(" KARST  blue ")
+        self.assertEqual([s["id"] for s in view.visible], ["s6", "s7"])
+        self.gui.AddCheckBox.call_args.args[-1](True)
+        self.assertEqual([s["id"] for s in view.visible], ["s6"])
+        self.gui.AddDropdown.call_args_list[0].args[-1](2)
+        self.assertEqual(view.visible, [])
+        view.clear()
+        change("Tee silk")
+        self.assertEqual([s["id"] for s in view.visible], ["s9"])
+        change("vn-9")
+        self.assertEqual([s["id"] for s in view.visible], ["s9"])
+        self.gui.AskChoice.assert_not_called()
+
+    def test_photo_tiles_replaced_and_cleaned_up(self):
+        png = self.env["empty_photo"]()
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        view = self.gallery(lambda url: png if url == "image1" else None)
+        photo = view.cards[0][1]
+        def last_path():
+            return Path([c.args[1] for c in self.gui.SetWidgetValue.call_args_list if c.args[0] == photo][-1])
+        self.assertEqual(last_path().read_bytes(), png)
+        self.assertNotEqual(last_path(), view.blank)
+        view.search_changed("karst")
+        self.assertEqual(last_path(), view.blank)
+        self.assertEqual(view.visible[0]["id"], "s6")
+        view.expires = 0
+        self.assertFalse(view.valid())
+        self.gui.CloseWindow.assert_called_with(view.window)
+        view.dispose()
+        self.assertFalse(view.blank.exists())
+
+    def test_late_photo_cannot_replace_a_new_search(self):
+        release = Event()
+        png = self.env["empty_photo"]()
+
+        def slow_photo(url):
+            if url == "image2":
+                release.wait(3)
+            return png
+
+        view = self.gallery(slow_photo)
+        self.addCleanup(release.set)
+        first = view.cards[0][1]
+        view.search_changed("Karst")
+        self.assertNotIn(first, view.painted)
+        task = view.jobs["image2"]
+        view.search_changed("Ada")
+        release.set()
+        task.result(timeout=2)
+        view.retry_photos()
+        self.assertEqual(view.painted[first], "image1")
+        self.assertEqual(view.visible[0]["name"], "Ada")
+
+    def test_thumbnail_sources_and_size_are_bounded(self):
+        import base64
+        read = self.env["fetch_photo"]
+        origin = "https://storage.test"
+        photo = self.env["empty_photo"]()
+        embedded = "data:image/png;base64," + base64.b64encode(photo).decode()
+        self.assertEqual(read(embedded, origin), photo)
+        self.env["build_opener"] = Mock()
+        for url in ["file:///test.png", "https://other.test/style.jpg", origin + "/storage/v1/object/private/test",
+                    "https://cdn.shopify.com.example.org/s/files/1.jpg"]:
+            self.assertIsNone(read(url, origin))
+        self.env["build_opener"].assert_not_called()
+        response = self.env["build_opener"].return_value.open.return_value
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        url = origin + "/storage/v1/object/public/venia-photos/style.jpg"
+        for data in [photo + b"x" * (3 * 1024 * 1024), b"<html>"]:
+            response.read.return_value = data
+            self.assertIsNone(read(url, origin))
+        response.read.return_value = photo
+        self.assertEqual(read(url, origin), photo)
+
+    def test_library_refuses_untrusted_url_or_oversized_files(self):
+        for url, size in [("https://example.org/object", 4),
+                          ("https://storage.test/storage/v1/object/sign/venia-clo-connect/revisions/x", 300*1024*1024)]:
+            with self.assertRaises(ValueError):
+                self.env["fetch_revision"]({"url": url, "bytes": size}, "https://storage.test", self.host.folder / "no.zip")
+
+    def test_native_buttons_fit_fixed_height(self):
+        self.advance()
+        self.advance()
+        buttons = self.gui.AddButton.call_args_list
+        labels = [c.args[1] for c in buttons]
+        labels.extend(c.args[1] for c in self.gui.SetWidgetText.call_args_list
+                      if any(c.args[0] is b.args[2] for b in buttons))
+        self.assertIn("Send test upload", labels)
+        for label in labels:
+            self.assertEqual(label.splitlines(), [label])
+            self.assertEqual(label, label.strip())
+
+    def test_review_then_explicit_send_and_auto_open(self):
+        self.gui.CreateDockPanel.assert_called_once()
+        self.advance()
+        self.assertTrue(self.browser.open.call_args.args[0].startswith(PREVIEW + "/modules/clo-connect/#"))
+        self.advance()
+        self.assertIn("4 schematic views", " ".join(self.gui.SetWidgetText.call_args.args[1].split()))
+        self.gui.AskConfirm.return_value = False
+        self.advance()
+        self.env["publish_package"].assert_not_called()
+        self.gui.AskConfirm.return_value = True
+        self.advance()
+        self.assertTrue(self.opened.wait(2))
+        self.browser.open.assert_called_with(PREVIEW + "/modules/clo-connect/?workspace=studio&revision=receipt")
+        archive = self.env["publish_package"].call_args.args[2]
+        with ZipFile(archive) as package:
+            self.assertIn("exports/schematic/view3.png", package.namelist())
+            self.assertIn("exports/schematic_garment/view3.png", package.namelist())
+            self.assertIn("exports/pom/measurements.csv", package.namelist())
+        self.advance()
+        self.assertFalse(archive.exists())
+
+    def test_renderer_ignoring_visibility_does_not_publish_duplicate_views(self):
+        def duplicate(path, *args):
+            return [self.host.modules["export_api"].ExportThumbnail3D(path)]
+        self.host.modules["export_api"].ExportTurntableImages = duplicate
+        archive, manifest = self.env["prepare_package"](self.host.folder)
+        self.assertIn({"capability": "schematic_garment", "status": "identical to original views"},
+                      manifest["findings"])
+        with ZipFile(archive) as package:
+            self.assertFalse(any("schematic_garment" in name for name in package.namelist()))
+
+    def test_avatar_restore_failure_blocks_package(self):
+        def hide_only(shown, index):
+            self.host.avatars[index] = False
+        self.host.modules["utility_api"].SetShowHideAvatar = hide_only
+        self.advance()
+        self.advance()
+        self.assertIn("Check your avatars", self.gui.SetWidgetText.call_args.args[1])
+        self.env["publish_package"].assert_not_called()
+
+    def test_library_adds_only_selected_asset(self):
+        from types import SimpleNamespace
+        archive, manifest = self.env["prepare_package"](self.host.folder)
+        calls = []
+        self.host.modules["ApiTypes"].ImportZPRJOption = SimpleNamespace
+        self.host.modules["ApiTypes"].ImportDxfOption = SimpleNamespace
+        self.host.modules["import_api"] = SimpleNamespace(
+            ImportZprj=lambda path, opts: calls.append(("garment", opts)) or True,
+            ImportDXF=lambda path, opts: calls.append(("pattern", opts)) or True)
+        self.host.modules["fabric_api"].AddFabric = lambda path: calls.append(("fabric", Path(path).read_bytes())) or 0
+        with ZipFile(archive) as package:
+            assets = self.env["library_assets"](package)
+            self.assertEqual(len(assets), 3)
+            for label, item in assets:
+                self.env["add_asset"](package, item, self.host.modules.__getitem__)
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                self.env["add_asset"](package, dict(assets[0][1], sha256="bad"), self.host.modules.__getitem__)
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(dict(calls)["garment"].bAppend)
+        self.assertFalse(dict(calls)["garment"].bLoadAvatar)
+        self.assertTrue(dict(calls)["pattern"].m_bAppend)
+        self.assertEqual(dict(calls)["fabric"], b"material")
+
+    def test_restore_failure_blocks_package(self):
+        def only_enable(enabled):
+            self.host.schematic = True
+        self.host.modules["utility_api"].SetSchematicRender = only_enable
+        self.advance()
+        self.advance()
+        self.assertIn("could not be restored", " ".join(self.gui.SetWidgetText.call_args.args[1].split()))
+        self.env["publish_package"].assert_not_called()
+
+    def test_preview_rejects_style_destination(self):
+        self.destination["style"] = "Live sample"
+        self.advance()
+        self.advance()
+        self.assertIn("Only test uploads", " ".join(self.gui.SetWidgetText.call_args.args[1].split()))
+        self.assertFalse(self.host.dxf_bounds)
