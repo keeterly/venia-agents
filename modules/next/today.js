@@ -719,6 +719,48 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     return out;
   }
 
+  /* Build 1028: the three products closest to their deadline that still
+     have something in the way, and what it is. The deadline is the product's
+     open run (in stock by, else delivery), else its own delivery date, else
+     its season's first delivery. A tap opens the product on the tab that
+     fixes the first thing. Read only. */
+  const DEV_STAGES = ['design', 'sms', 'development', 'production'];
+  function productDeadlines(){
+    if (!modOn('product') || !VN.product || !VN.product.blockers) return [];
+    const S = window.STATE || {}, iso = v => { const m = /(\d{4}-\d{2}-\d{2})/.exec(String(v || '')); return m ? m[1] : ''; };
+    const runBy = Object.create(null);
+    try { (fn('rsOpenRuns') ? window.rsOpenRuns() : []).forEach(po => {
+      const sid = po && (po.styleId || ((po.items || [])[0] || {}).styleId); if (!sid) return;
+      const d = day10(po.inStockBy) || day10(po.deliverBy); if (d && (!runBy[sid] || d < runBy[sid])) runBy[sid] = d;
+    }); } catch(e){}
+    const out = [];
+    (Array.isArray(S.styles) ? S.styles : []).forEach(st => {
+      if (!st || DEV_STAGES.indexOf(String(st.status || '')) < 0) return;
+      const cal = ((S.seasonCal || {})[String(st.season || '').trim()]) || {};
+      const d = runBy[st.id] || iso(st.delivery) || iso(cal.deliveryStart);
+      if (!d) return;
+      let bl = []; try { bl = VN.product.blockers(st) || []; } catch(e){ bl = []; }
+      if (!bl.length) return;
+      out.push({ st, d, bl, run: !!runBy[st.id] });
+    });
+    out.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : String(a.st.name || '').localeCompare(String(b.st.name || '')));
+    return out.slice(0, 3);
+  }
+  function deadlineHtml(list){
+    if (!list.length) return '';
+    const t0 = ymdOf(new Date());
+    return '<div class="vn-td-sec">Products due soonest</div><div class="vn-list vn-td-list">' + list.map(x => {
+      const first = x.bl[0], more = x.bl.length - 1, past = x.d < t0;
+      const when = past ? 'Past due' : (x.run ? 'In stock ' : 'Due ') + whenLabel(x.d);
+      return '<button type="button" class="vn-row vn-td-row vn-td-dl" data-dl="' + esc(x.st.id) + '" data-tab="' + esc(first.tab) + '">'
+        + '<span class="vn-td-ic" aria-hidden="true">' + icon('product') + '</span>'
+        + '<span class="vn-td-b"><span class="vn-td-t">' + esc(x.st.name || 'A product') + '</span><span class="vn-td-m">'
+        + '<span class="vn-td-wm' + (past ? ' hot' : '') + '">' + esc(when) + ' · </span>'
+        + esc(first.text + (more > 0 ? ', and ' + more + ' more' : '')) + '</span></span>'
+        + '<span class="vn-td-w' + (past ? ' hot' : '') + '">' + esc(when) + '</span>'
+        + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
+    }).join('') + '</div>';
+  }
   function render(force){
     if (!ensure()) return;
     const su = setupState();
@@ -729,7 +771,9 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     // rows). No bank connected, no forecast: no line.
     let cash = null;
     try { cash = modOn('money') && VN.moneyCash ? VN.moneyCash.line() : null; } catch(e){ cash = null; }
-    const sig = [window.__todayItems, claude(), cash ? cash.text + cash.sub : '', M.needs.map(r => r.title + r.sub + r.when).join('|'), txt('cpl-season'), txt('cpl-stat-orders'), txt('cpl-stat-quotes'), txt('cpl-stat-leads'),
+    let DL = []; try { DL = productDeadlines(); } catch(e){ console.warn('[VN today] deadlines', e); DL = []; }
+    const dlSig = DL.map(x => x.st.id + x.d + x.bl.map(b => b.text).join(',')).join('|');
+    const sig = [window.__todayItems, claude(), cash ? cash.text + cash.sub : '', dlSig, M.needs.map(r => r.title + r.sub + r.when).join('|'), txt('cpl-season'), txt('cpl-stat-orders'), txt('cpl-stat-quotes'), txt('cpl-stat-leads'),
       (document.getElementById('hm-mods') || {}).__html, laterOpen, JSON.stringify(groupOpen), JSON.stringify(su), hiddenMods().join(','), upSig,
       (() => { try { const w = VN.weekPlan && VN.weekPlan.today(); return w ? w.key + w.sub : ''; } catch(e){ return ''; } })()];
     if (!force && lastSig && root.firstChild && sig.every((v, n) => v === lastSig[n])) return;
@@ -763,6 +807,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       + '<span class="vn-td-b"><span class="vn-td-t">' + esc(wp.title) + '</span><span class="vn-td-m">' + esc(wp.sub) + '</span></span>'
       + '<span class="vn-td-chev" aria-hidden="true">›</span></button></div>';
     if (needs.length) list += '<div class="vn-td-sec">Needs you</div><div class="vn-list vn-td-list">' + needs.map(r => put(r, true)).join('') + '</div>';
+    list += deadlineHtml(DL);
     if (setupOn) list += (count || M.later.length ? '<div class="vn-td-sec">Set up your workspace<span>' + su.steps.length + (su.steps.length === 1 ? ' step' : ' steps') + '</span></div>' : '') + setupHtml(su);
     // Coming up: the next few dated things, the rest one tap away.
     if (UP.length) {
@@ -998,6 +1043,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const t = ev.target.closest('button'); if (!t || !root.contains(t)) return;
     if (t.classList.contains('vn-dots')) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } openMenu(t); return; }
     if (t.dataset.add) { addSheet(); return; }
+    if (t.dataset.dl) { arm('', 'Today'); try { VN.product.openOn(t.dataset.dl, t.dataset.tab); } catch(e){ console.warn('[VN today] product', e); } return; }   // Build 1028
     if (t.dataset.cash) { arm('', 'Cash'); try { VN.moneyCash.open(); } catch(e){ console.warn('[VN today] cash', e); } return; }   // Build 1000
     if (t.dataset.wp) { try { const w = VN.weekPlan && VN.weekPlan.today(); if (w) w.run(); } catch(e){} return; }
     if (t.dataset.claude) { const p = document.getElementById('vci-pill'); if (p) p.click(); else if (window.veniaClaudeInbox) window.veniaClaudeInbox.open(); return; }
