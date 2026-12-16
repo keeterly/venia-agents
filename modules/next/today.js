@@ -124,6 +124,9 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
 .vn-td-tdsmore{ flex:none; }
 .vn-td-tds{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 20px; border-top:1px solid var(--border,#e6e6e6); }
 .vn-td-tds > span{ font-size:13px; color:var(--muted,#6b6b6b); margin-right:2px; }
+.vn-td-starts{ margin-top:18px; }
+.vn-td-starts .vn-list{ background:var(--vn-fill,#f5f5f3); border-radius:12px; overflow:hidden; }
+.vn-td-sh{ font-size:13px; color:#6b6b66; margin:0 2px 6px; }
 .vn-td-form input{ width:100%; box-sizing:border-box; border:1px solid #d6d6d6; border-radius:10px; padding:12px; font:16px inherit; font-family:inherit; }
 @media (max-width:1100px){ .vn-td-cols, .vn-td-moremods{ grid-template-columns:repeat(2, minmax(0,1fr)); } }
 @media (max-width:680px){
@@ -989,6 +992,20 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     // The classic add form's own submit handler, given a form shaped like it.
     const submit = () => { if (!fn('todayTaskSubmit')) return; if (!String(f.t.value).trim()) { f.t.focus(); return; } VN.closeSheet(); window.todayTaskSubmit(f); VN.schedule(); };
     f.addEventListener('submit', ev => { ev.preventDefault(); submit(); });
+    // Build 1033: Today is where the day starts, so + Add starts the other
+    // things too: each row opens that module's own new-item form.
+    const go = (scr, f2) => () => { VN.closeSheet(); try { if (fn('cpGoto')) window.cpGoto(scr); } catch(e){} setTimeout(() => { try { f2(); } catch(e){ console.warn('[VN today] add', e); } VN.schedule(); }, 220); };
+    const starts = [
+      modOn('social') && fn('socNewPost') ? ['A post', 'Plan it in Social', go('mk', () => window.socNewPost())] : null,
+      modOn('press') && fn('openPrCart') ? ['A sample loan', 'Pieces going out to a stylist or shoot', go('pr', () => window.openPrCart())] : null,
+      modOn('product') && fn('openStyleModal') ? ['A product', 'A new style in Product', go('plm', () => window.openStyleModal())] : null
+    ].filter(Boolean);
+    if (starts.length) {
+      const box = document.createElement('div'); box.className = 'vn-td-starts';
+      box.innerHTML = '<div class="vn-td-sh">Or start</div><div class="vn-list">' + starts.map((x, i) => '<button type="button" class="vn-row vn-td-row" data-st="' + i + '"><span class="vn-td-b"><span class="vn-td-t">' + esc(x[0]) + '</span><span class="vn-td-m">' + esc(x[1]) + '</span></span><span class="vn-td-chev" aria-hidden="true">›</span></button>').join('') + '</div>';
+      box.addEventListener('click', ev => { const b = ev.target.closest('[data-st]'); if (b) starts[+b.dataset.st][2](); });
+      f.appendChild(box);
+    }
     VN.sheet('Add to Today', f, { action: { label: 'Add', run: submit } });
     setTimeout(() => { try { f.t.focus(); } catch(e){} }, 60);
   }

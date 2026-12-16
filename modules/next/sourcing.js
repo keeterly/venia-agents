@@ -282,7 +282,9 @@
         const nm = gone ? (runName(ln.poId) || 'A product no longer in the line') : ln.label;
         const what = [gone ? 'No longer in the line' : (ln.kind === 'run' ? 'Production run' : 'On an order'), ln.placement].filter(Boolean).join(' · ');
         // Build 878: a run whose product is gone still counts, so say so and open the run.
-        return '<div class="vn-row' + (gone ? ' vn-src-gone" role="button" tabindex="0" data-run="' + esc(ln.poId) : '') + '"><span class="vn-src-nm"><b>' + esc(nm) + '</b>' + (what ? '<small>' + esc(what) + '</small>' : '') + (gone ? '<small class="vn-src-gonehint">Its run is still open, so it counts here. Tap to see the run.</small>' : '') + '</span>'
+        // Build 1035: every line opens what it names: its run, or its product.
+        const open = gone ? '' : (ln.kind === 'run' && ln.poId) ? '" role="button" tabindex="0" data-openrun="' + esc(ln.poId) : ln.styleId ? '" role="button" tabindex="0" data-openstyle="' + esc(ln.styleId) : '';
+        return '<div class="vn-row' + (gone ? ' vn-src-gone" role="button" tabindex="0" data-run="' + esc(ln.poId) : open ? ' vn-src-open' + open : '') + '"><span class="vn-src-nm"><b>' + esc(nm) + '</b>' + (what ? '<small>' + esc(what) + '</small>' : '') + (gone ? '<small class="vn-src-gonehint">Its run is still open, so it counts here. Tap to see the run.</small>' : '') + '</span>'
           + '<span class="vn-rt"><b>' + esc(own(ln.qty, u).main) + '</b><small>' + esc(plural(ln.units, 'piece', 'pieces') + ' × ' + per + (ln.waste ? ' + ' + num(ln.waste) + '% waste' : '') + (ln.shrink ? ' + ' + num(ln.shrink) + '% shrinkage' : '')) + '</small></span></div>';
       }).join('') + '</div>';
     } else h += '<div class="vn-src-note">No open run or order uses it with an amount per piece yet.</div>';
@@ -410,7 +412,9 @@
     const u = unitWord(m.unit || 'yd');
     const rs = (m.rolls || []).slice().sort((a, b) => ((parseFloat(b.left) > 0.05) - (parseFloat(a.left) > 0.05)) || String(b.at || '').localeCompare(String(a.at || '')));
     const date = d => { try { return veniaDate(d); } catch(e){ return d || ''; } };
-    const row = x => '<div class="vn-row"><span class="vn-src-nm"><b>' + esc(x.rollNo ? 'Roll ' + x.rollNo : (x.cut ? 'Cut length' : 'Roll, no number')) + '</b><small>'
+    // Build 1035: a roll that came in on an order opens that order.
+    const hasPo = x => !!(x.poId && (fn('poList') ? safePo() : []).some(p => p && p.id === x.poId));
+    const row = x => '<div class="vn-row' + (hasPo(x) ? ' vn-src-open" role="button" tabindex="0" data-po="' + esc(x.poId) : '') + '"><span class="vn-src-nm"><b>' + esc(x.rollNo ? 'Roll ' + x.rollNo : (x.cut ? 'Cut length' : 'Roll, no number')) + '</b><small>'
       + esc([date(x.at), x.lot ? 'mill lot ' + x.lot : '', x.quality || '', x.colour || ''].filter(Boolean).join(' · ')) + '</small>'
       + (x.photoUrl ? '<small><a href="' + esc(x.photoUrl) + '" target="_blank" rel="noopener">Tag photo</a></small>' : '') + '</span>'
       + '<span class="vn-rt"><b>' + esc(num(x.left) + ' of ' + num(x.qty) + ' ' + u) + '</b><small>left</small></span></div>';
@@ -433,7 +437,8 @@
     waiting.forEach(p => { g += '<div class="vn-src-h">On order</div><div class="vn-src-sub">' + esc((p.vendor || 'Mill') + ', ' + num(p.qty) + ' ' + u + (p.rolls ? ' (' + plural(p.rolls, 'roll', 'rolls') + ')' : '') + '. It becomes a lot when its first roll comes in.') + '</div>'; });
     if (loose.length) g += '<div class="vn-src-h">Rolls not in a lot</div><div class="vn-src-sub">Put each one in a lot from Edit material.</div><div class="vn-list">' + loose.slice(0, 40).map(row).join('') + '</div>';
     h += g || '<div class="vn-src-note">When a roll arrives, take a photo of its tag. Enigma reads the roll number and length, and the roll goes into its order’s lot with what is left on it after each cut.</div>';
-    VN.sheet(m.name || 'Lots and rolls', h, { action: { label: 'Log a roll', run: () => { VN.closeSheet(); call('vnRollLog', { matId: id }); } }, more: [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }] });
+    const rb = VN.sheet(m.name || 'Lots and rolls', h, { action: { label: 'Log a roll', run: () => { VN.closeSheet(); call('vnRollLog', { matId: id }); } }, more: [{ label: 'Edit material', run: () => { VN.closeSheet(); call('openMatModal', id); } }] });
+    if (rb) rb.addEventListener('click', ev => { if (ev.target.closest('a')) return; const p = ev.target.closest('[data-po]'); if (p) { const po = p.dataset.po; VN.closeSheet(); call('poOpenModal', po); } });
   }
   document.addEventListener('click', ev => {
     const b = ev.target && ev.target.closest && ev.target.closest('.vn-sheet-wrap [data-rolls]'); if (!b) return;
@@ -499,6 +504,8 @@
     body.addEventListener('click', ev => {
       const p = ev.target.closest('[data-po]'); if (p) { const po = p.dataset.po; VN.closeSheet(); call('poOpenModal', po); return; }
       const rn = ev.target.closest('[data-run]'); if (rn) { goneRun(rn.dataset.run, r.m); return; }   // Build 878
+      const or = ev.target.closest('[data-openrun]'); if (or) { const rid = or.dataset.openrun; VN.closeSheet(); call('rsOpen', rid); return; }   // Build 1035
+      const os = ev.target.closest('[data-openstyle]'); if (os) { const sid = os.dataset.openstyle; VN.closeSheet(); call('cpGoto', 'plm'); setTimeout(() => call('openDp', sid), 220); return; }
       const a = ev.target.closest('[data-act="open"]'); if (!a) return;
       VN.closeSheet(); call('openMatModal', id);
     });
