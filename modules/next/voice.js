@@ -818,7 +818,7 @@
     const planned = open.filter(p => typeof p.sequenceOrder === 'number' || whenOf(p));
     const loose = open.filter(p => planned.indexOf(p) < 0);           // drafts and ideas with no date
     const byDay = {};
-    socPosts().filter(p => p.status !== 'archived' && p.status !== 'published').forEach(p => { const d = whenOf(p); if (d && (typeof p.sequenceOrder === 'number' || d)) (byDay[d] = byDay[d] || []).push(p.id); });
+    socPosts().filter(p => p.status !== 'archived' && p.status !== 'published' && p.kind !== 'story').forEach(p => { const d = whenOf(p); if (d && (typeof p.sequenceOrder === 'number' || d)) (byDay[d] = byDay[d] || []).push(p.id); });
     const t = todayKey();
     const key = (p) => whenOf(p) || ('9999-' + String(1e6 + (typeof p.sequenceOrder === 'number' ? p.sequenceOrder : 0)));
     const items = planned.slice().sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0).map(p => {
@@ -1368,16 +1368,17 @@
     const also = rest.length ? 'Also needs ' + andList(rest) + '.' : '';
     let st;
     const went = p.status === 'published' ? null : liveOf(p.id);
+    const noun = p.kind === 'story' ? 'story' : 'post';   // Build 1011
     if (p.status === 'published') st = { text: 'Posted' + (p.publishedAt ? ' ' + socDay(socLocalDay(p.publishedAt)) : ''), sub: p.igPermalink ? 'On Instagram.' : 'Marked as posted.', label: p.igPermalink ? 'Open on Instagram' : '', act: p.igPermalink ? 'ig' : '' };
     else if (went) st = { text: 'This is live on Instagram', sub: 'Posted ' + socDay(socLocalDay(went.live.at)) + '.', label: 'Mark posted', act: 'posted' };
-    else if (f && f.k === 'photo') st = { text: 'This post needs a photo', sub: [when ? 'Goes out ' + when + '.' : '', also].filter(Boolean).join(' '), label: 'Add photo', act: 'photo' };
+    else if (f && f.k === 'photo') st = { text: 'This ' + noun + ' needs a photo', sub: [when ? 'Goes out ' + when + '.' : '', also].filter(Boolean).join(' '), label: 'Add photo', act: 'photo' };
     else if (f && f.k === 'caption') st = { text: 'This post needs a caption', sub: [when ? 'Goes out ' + when + '.' : '', also].filter(Boolean).join(' '), label: 'Write caption', act: 'cap' };
-    else if (f && f.k === 'date') st = { text: 'This post has no date', sub: 'Pick a day under Scheduled for, then Save.', label: 'Pick a date', act: 'date' };
+    else if (f && f.k === 'date') st = { text: 'This ' + noun + ' has no date', sub: 'Pick a day under Scheduled for, then Save.', label: 'Pick a date', act: 'date' };
     else if (f && f.k === 'issue') st = { text: 'Check before it goes out', sub: f.w };
     else if (x.late) st = { text: 'This was planned for ' + socDay(x.d), sub: 'If it went out, mark it posted. If not, pick a new day and Save.', label: 'Mark posted', act: 'posted', late: true };
     else if (x.clash) st = { text: 'Another post is planned for ' + socDay(x.d), sub: 'Pick another day if you meant one post a day.', label: 'Pick a date', act: 'date' };
     // Build 947: a ready post's main button is Ready to post.
-    else st = { text: 'Ready for ' + when, sub: 'It has a photo, a caption and a date.', label: 'Ready to post', act: 'ready' };
+    else st = { text: 'Ready for ' + when, sub: p.kind === 'story' ? 'It has its frames and a date.' : 'It has a photo, a caption and a date.', label: 'Ready to post', act: 'ready' };
     // the classic "Blocked: No asset assigned" box says the same thing
     // Build 817: the panel above says it is posted; the classic note about it goes.
     // Build 999: the classic "Status draft" line says the shared word ("Ready", "Planned", "Posted").

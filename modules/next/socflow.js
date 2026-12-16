@@ -20,7 +20,14 @@
    948  Calendar: a List or Month view (Month: a picture for each post, tap an
         empty day to block it out). The row pictures, plain words and one
         Add photo are in voice.js and today.js.
-   Every write is one change with one Undo, through the Social records. */
+   Every write is one change with one Undo, through the Social records.
+
+   Build 1011 (Keeter, Dec 16: "We also need social to be able to plan stories
+   posts for us as well"): + New post asks Post or Story. A story has frames
+   (photos or videos) and a note for each frame, keeps its own row of circles
+   above the grid instead of a grid tile, and sits beside posts on the
+   calendar. A story on the same day as a post is normal, so only two stories
+   or two posts on one day are named as a clash. */
 (function(){
   if (window.__vnSocFlow) return; window.__vnSocFlow = true;
   const H = document.documentElement;
@@ -40,10 +47,13 @@
   const ymd = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const when = (p) => { try { return String(socWhen(p) || ''); } catch(e){ return ''; } };
   const dayWord = (k) => { const d = new Date(k + 'T12:00:00'); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); };
-  const taken = (d, except) => posts().filter(p => p.id !== except && p.status !== 'archived' && when(p) === d).length;
-  function nextFree(){
+  const isStory = (p) => !!p && p.kind === 'story';
+  // Build 1011: posts clash with posts and stories with stories, never with each other.
+  const taken = (d, except, story) => posts().filter(p => p.id !== except && p.status !== 'archived' && when(p) === d && isStory(p) === !!story).length;
+  const clashWords = (n, d, story) => (n === 1 ? 'Another ' + (story ? 'story is' : 'post is') : n + ' other ' + (story ? 'stories are' : 'posts are')) + ' planned for ' + dayWord(d);
+  function nextFree(story){
     const d = new Date(); d.setHours(12, 0, 0, 0);
-    for (let i = 0; i < 60; i++) { const k = ymd(d); if (!taken(k)) return k; d.setDate(d.getDate() + 1); }
+    for (let i = 0; i < 60; i++) { const k = ymd(d); if (!taken(k, null, story)) return k; d.setDate(d.getDate() + 1); }
     return ymd(new Date());
   }
   function styleNames(ids){
@@ -60,21 +70,23 @@
     const ids = (fields.assetIds || []).slice(0, 10);
     const vids = ids.filter(a => { const r = asset(a) || (added || []).find(x => x.id === a); return r && r.mediaType === 'video'; });
     const kind = fields.kind || (ids.length > 1 ? 'carousel' : vids.length ? 'reel' : 'single');
+    const story = kind === 'story';
     const names = styleNames(ids);
-    const title = val(fields.title) || (names.length ? titleCase(names.slice(0, 2).join(' & ')) : 'Post for ' + (day ? dayWord(day) : 'later'));
+    const title = val(fields.title) || (story ? 'Story: ' : '') + (names.length ? titleCase(names.slice(0, 2).join(' & ')) : (story ? (day ? dayWord(day) : 'later') : 'Post for ' + (day ? dayWord(day) : 'later')));
     const now = typeof mkNow === 'function' ? mkNow() : new Date().toISOString();
     const v = { platform: 'instagram', enabled: true, format: kind, caption: '', timezone: 'America/Los_Angeles', publishMode: 'manual' };
     if (day) v.scheduledAt = day;
+    if (story) v.multiCaptions = true;   // a story's notes are one per frame
     let made = null;
     try {
-      mkSocialTx(fields.label || (ids.length ? 'New post from ' + ids.length + ' photo' + (ids.length === 1 ? '' : 's') : 'Block out ' + (day ? dayWord(day) : 'a post')), (added && added.length) ? ['mkAssets', 'mkPosts'] : ['mkPosts'], function(){
+      mkSocialTx(fields.label || (ids.length ? 'New ' + (story ? 'story' : 'post') + ' from ' + ids.length + ' photo' + (ids.length === 1 ? '' : 's') : 'Block out ' + (day ? dayWord(day) : (story ? 'a story' : 'a post'))), (added && added.length) ? ['mkAssets', 'mkPosts'] : ['mkPosts'], function(){
         (added || []).forEach(a => STATE.mkAssets.push(a));
         const seq = posts().filter(p => p.status !== 'archived' && p.status !== 'published' && typeof p.sequenceOrder === 'number').length;
         const p = {
           id: typeof mkSocialId === 'function' ? mkSocialId('PST') : 'PST_' + Date.now(),
           kind, title: title.slice(0, 90), assetIds: ids, variants: { instagram: v },
           styleIds: [], status: 'draft', blockingIssues: ids.length ? [] : ['No asset assigned'],
-          sequenceOrder: day ? seq : undefined, version: 1, createdAt: now, updatedAt: now,
+          sequenceOrder: (day && !story) ? seq : undefined, version: 1, createdAt: now, updatedAt: now,
         };
         ids.forEach(a => { const r = asset(a) || (added || []).find(x => x.id === a); ((r && r.styleIds) || []).forEach(s => { if (p.styleIds.indexOf(s) < 0) p.styleIds.push(s); }); });
         if (kind === 'carousel' && ids.length) p.carousel = { slides: ids.map((a, n) => ({ id: (typeof mkSocialId === 'function' ? mkSocialId('SLD') : 'SLD_' + Date.now()) + n, assetId: a, order: n })) };
@@ -86,38 +98,42 @@
     return made;
   }
   function openNew(id){ try { VN.closeSheet(); } catch(e){} try { if (window.SOC) SOC.sel = []; } catch(e){} if (has('socOpenPost')) socOpenPost(id); }
-  function fromDevice(){
+  function fromDevice(kind){
     const a = api(); if (!a.pickFiles) { toast('Photo upload is not available here'); return; }
+    const story = kind === 'story';
     // the picker opens inside this tap; the post is made only once files are chosen
     a.pickFiles(null, (files) => {
-      const p = makePost({ date: nextFree(), label: 'New post from this device' }); if (!p) return;
+      const p = makePost({ date: nextFree(story), kind: story ? 'story' : undefined, label: story ? 'New story from this device' : 'New post from this device' }); if (!p) return;
       openNew(p.id);
       setTimeout(() => { try { a.upload(p.id, files); } catch(e){} }, 60);
     });
   }
-  function fromLibrary(){
+  function fromLibrary(kind){
     const a = api(); if (!a.library) return;
+    const story = kind === 'story';
     a.library(null, { onPick: (ids, added) => {
       if (!ids.length) return;
-      const p = makePost({ date: nextFree(), assetIds: ids }, added); if (p) openNew(p.id);
+      const p = makePost({ date: nextFree(story), assetIds: ids, kind: story ? 'story' : undefined }, added); if (p) openNew(p.id);
     } });
   }
   const KINDS = [['single', 'Single photo'], ['carousel', 'Carousel'], ['reel', 'Reel'], ['story', 'Story']];
-  function blockOut(day){
+  function blockOut(day, kind0){
     if (!window.VN || !VN.sheet) return;
     const body = document.createElement('div'); body.className = 'vn-sf-blk';
-    const d0 = day || nextFree();
-    body.innerHTML = '<p class="vn-sub">Keep a place for a post before you have the photo. It shows on the grid and the calendar as needing a photo.</p>'
+    const k0 = KINDS.some(k => k[0] === kind0) ? kind0 : 'single';
+    const d0 = day || nextFree(k0 === 'story');
+    body.innerHTML = '<p class="vn-sub">Keep a place for a post or story before you have the photo. It shows on the calendar as needing a photo.</p>'
       + '<label class="vn-pp-f"><span>Day</span><input type="date" data-sf="date" value="' + esc(d0) + '"></label>'
-      + '<div class="vn-pp-f"><span>Format</span><div class="vn-sf-kinds" role="radiogroup">' + KINDS.map((k, i) => '<button type="button" role="radio" aria-checked="' + (i === 0) + '" class="vn-sf-kind' + (i === 0 ? ' on' : '') + '" data-k="' + k[0] + '">' + k[1] + '</button>').join('') + '</div></div>'
+      + '<div class="vn-pp-f"><span>Format</span><div class="vn-sf-kinds" role="radiogroup">' + KINDS.map(k => '<button type="button" role="radio" aria-checked="' + (k[0] === k0) + '" class="vn-sf-kind' + (k[0] === k0 ? ' on' : '') + '" data-k="' + k[0] + '">' + k[1] + '</button>').join('') + '</div></div>'
       + '<label class="vn-pp-f"><span>What it is (optional)</span><input type="text" data-sf="title" maxlength="90" placeholder="For example: coat in motion, studio"></label>'
       + '<p class="vn-sub vn-sf-clash" aria-live="polite"></p>';
-    const clash = () => { const d = $('[data-sf="date"]', body).value; const n = d ? taken(d) : 0; $('.vn-sf-clash', body).textContent = n ? (n === 1 ? 'Another post is' : n + ' other posts are') + ' planned for ' + dayWord(d) + '.' : ''; };
-    body.addEventListener('click', ev => { const b = ev.target.closest('.vn-sf-kind'); if (!b) return; $$('.vn-sf-kind', body).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); }); });
+    const kindNow = () => (($('.vn-sf-kind.on', body) || {}).dataset || {}).k || 'single';
+    const clash = () => { const d = $('[data-sf="date"]', body).value, st = kindNow() === 'story'; const n = d ? taken(d, null, st) : 0; $('.vn-sf-clash', body).textContent = n ? clashWords(n, d, st) + '.' : ''; };
+    body.addEventListener('click', ev => { const b = ev.target.closest('.vn-sf-kind'); if (!b) return; $$('.vn-sf-kind', body).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); }); clash(); });
     body.addEventListener('change', ev => { if (ev.target.matches('[data-sf="date"]')) clash(); });
     VN.sheet('Block out a day', body, { action: { label: 'Block out', run: () => {
-      const date = $('[data-sf="date"]', body).value, k = ($('.vn-sf-kind.on', body) || {}).dataset;
-      const p = makePost({ date, kind: (k && k.k) || 'single', title: $('[data-sf="title"]', body).value });
+      const date = $('[data-sf="date"]', body).value;
+      const p = makePost({ date, kind: kindNow(), title: $('[data-sf="title"]', body).value });
       if (!p) return;
       try { VN.closeSheet(); } catch(e){}
       toast(date ? 'Blocked out ' + dayWord(date) : 'Saved with no day');
@@ -125,24 +141,36 @@
     } } });
     clash();
   }
-  function newPost(){
+  function newPost(kind0){
     if (!window.VN || !VN.sheet) return false;
     const body = document.createElement('div'); body.className = 'vn-sf-new';
-    const d = nextFree();
-    body.innerHTML = '<p class="vn-sub">Start from photos and the post goes on ' + esc(dayWord(d)) + ', the next free day. You can change anything on it.</p>'
-      + '<div class="vn-list">'
-      + '<button type="button" class="vn-row vn-sf-opt" data-sf="device"><span>Upload from device<small>Photos or one video from this phone or computer</small></span><span class="vn-chev" aria-hidden="true">›</span></button>'
-      + '<button type="button" class="vn-row vn-sf-opt" data-sf="lib"><span>Choose from Photos<small>Your product photos, uploads and the linked Drive folder</small></span><span class="vn-chev" aria-hidden="true">›</span></button>'
-      + '<button type="button" class="vn-row vn-sf-opt" data-sf="block"><span>Block out a day<small>No photo yet: keep the day and the format</small></span><span class="vn-chev" aria-hidden="true">›</span></button>'
-      + '</div>';
+    let kind = kind0 === 'story' ? 'story' : 'post';
+    const paint = () => {
+      const st = kind === 'story', d = nextFree(st);
+      body.innerHTML = '<div class="vn-sf-ptog" role="tablist">'
+        + '<button type="button" role="tab" data-pk="post" aria-selected="' + !st + '"' + (st ? '' : ' class="on"') + '>Post</button>'
+        + '<button type="button" role="tab" data-pk="story" aria-selected="' + st + '"' + (st ? ' class="on"' : '') + '>Story</button></div>'
+        + '<p class="vn-sub">' + (st
+          ? 'Start from photos or videos and the story goes on ' + esc(dayWord(d)) + ', the next day with no story. Each photo is one frame, with a note for what to add on it.'
+          : 'Start from photos and the post goes on ' + esc(dayWord(d)) + ', the next free day. You can change anything on it.') + '</p>'
+        + '<div class="vn-list">'
+        + '<button type="button" class="vn-row vn-sf-opt" data-sf="device"><span>Upload from device<small>' + (st ? 'Photos or videos from this phone or computer' : 'Photos or one video from this phone or computer') + '</small></span><span class="vn-chev" aria-hidden="true">›</span></button>'
+        + '<button type="button" class="vn-row vn-sf-opt" data-sf="lib"><span>Choose from Photos<small>Your product photos, uploads and the linked Drive folder</small></span><span class="vn-chev" aria-hidden="true">›</span></button>'
+        + '<button type="button" class="vn-row vn-sf-opt" data-sf="block"><span>Block out a day<small>No photo yet: keep the day' + (st ? '' : ' and the format') + '</small></span><span class="vn-chev" aria-hidden="true">›</span></button>'
+        + '</div>';
+      const t = body.closest('.vn-sheet') && $('.vn-sheet-title, h2, h3', body.closest('.vn-sheet'));
+      if (t && /^New (post|story)$/.test(t.textContent || '')) t.textContent = st ? 'New story' : 'New post';
+    };
     body.addEventListener('click', ev => {
+      const pk = ev.target.closest('[data-pk]'); if (pk) { kind = pk.dataset.pk; paint(); return; }
       const b = ev.target.closest('[data-sf]'); if (!b) return;
-      const k = b.dataset.sf;
-      if (k === 'device') { try { VN.closeSheet(); } catch(e){} fromDevice(); }
-      else if (k === 'lib') { try { VN.closeSheet(); } catch(e){} fromLibrary(); }
-      else if (k === 'block') blockOut();
+      const k = b.dataset.sf, sk = kind === 'story' ? 'story' : undefined;
+      if (k === 'device') { try { VN.closeSheet(); } catch(e){} fromDevice(sk); }
+      else if (k === 'lib') { try { VN.closeSheet(); } catch(e){} fromLibrary(sk); }
+      else if (k === 'block') blockOut(null, sk);
     });
-    VN.sheet('New post', body);
+    paint();
+    VN.sheet(kind === 'story' ? 'New story' : 'New post', body);
     return true;
   }
   (function wrapNew(){
@@ -175,7 +203,7 @@
     let bi = null;
     const cc = (p.blockingIssues || []).filter(b => /^Check your copy/.test(String(b)));
     if (cc.length) {
-      const hits = avoidHits(cap);
+      const hits = avoidHits([cap].concat(extra.multiCaptions && extra.photoCaptions ? Object.keys(extra.photoCaptions).map(k => extra.photoCaptions[k]) : []).join('\n'));
       const keep = (p.blockingIssues || []).filter(b => !/^Check your copy/.test(String(b)));
       bi = hits.length ? keep.concat(['Check your copy: words to avoid (' + hits.join(', ') + ')']) : keep;
       if (JSON.stringify(bi) === JSON.stringify(p.blockingIssues || [])) bi = null;
@@ -193,7 +221,7 @@
     if (bi) patch.blockingIssues = bi;
     const movedDay = date && date !== when(p);
     try { mkPostUpdate(id, patch); } catch(e){ toast((e && e.message) || 'That did not save'); return; }
-    if (movedDay) { const n = taken(date, id); if (n) toast((n === 1 ? 'Another post is' : n + ' other posts are') + ' planned for ' + dayWord(date) + ' too'); }
+    if (movedDay) { const st = kind === 'story'; const n = taken(date, id, st); if (n) toast(clashWords(n, date, st) + ' too'); }
     if (bi && !bi.some(b => /^Check your copy/.test(String(b)))) toast('The caption has no words to avoid now');
     mark();
     try { if (has('socRender')) socRender(); } catch(e){}
@@ -215,6 +243,15 @@
     if (save && save.textContent !== 'Done') { save.textContent = 'Done'; save.classList.add('vn-sf-done'); }
     const cancel = btns.find(b => /socSheetClose\('soc-post-modal'\)/.test(b.getAttribute('onclick') || '') && /cancel/i.test(b.textContent || ''));
     if (cancel) cancel.classList.add('vn-sf-off');
+    // Build 1011: a story's words are notes for the frames, not a caption
+    const cap = document.getElementById('soc-p-cap');
+    const lt = cap && cap.previousElementSibling;
+    if (lt && !lt.children.length) {
+      if (!lt.__vnCap) lt.__vnCap = lt.textContent;
+      const st = (fval('soc-p-kind') || (post(id) || {}).kind) === 'story';
+      const want = st ? 'Notes (optional)' : lt.__vnCap;
+      if (lt.textContent !== want) lt.textContent = want;
+    }
   }
   (function watch(){
     if (!document.body) { setTimeout(watch, 800); return; }
@@ -224,7 +261,7 @@
         m.__vnSf = true;
         new MutationObserver(() => dress(m)).observe(m, { childList: true });
         m.addEventListener('input', ev => { if (on() && FIELDS.indexOf(ev.target.id) >= 0) queue(m, false); });
-        m.addEventListener('change', ev => { if (on() && (FIELDS.indexOf(ev.target.id) >= 0 || ev.target.closest('.vn-sp-caps'))) queue(m, ev.target.id !== 'soc-p-cap' && ev.target.id !== 'soc-p-title'); });
+        m.addEventListener('change', ev => { if (on() && (FIELDS.indexOf(ev.target.id) >= 0 || ev.target.closest('.vn-sp-caps'))) queue(m, ev.target.id !== 'soc-p-cap' && ev.target.id !== 'soc-p-title'); if (ev.target.id === 'soc-p-kind') dress(m); });
         // Done and ✕ save what is there first; Done then just closes.
         m.addEventListener('click', ev => {
           if (!on()) return;
@@ -284,7 +321,7 @@
       const k = y + '-' + pad(mo + 1) + '-' + pad(n), list = by[k] || [];
       const past = k < today;
       h += '<div class="vn-sf-cell' + (k === today ? ' vn-sf-today' : '') + (past ? ' vn-sf-past' : '') + '" role="gridcell" data-day="' + k + '"><span class="vn-sf-n">' + n + '</span>'
-        + list.slice(0, 2).map(p => { const u = pic(p); return '<button type="button" class="vn-sf-pt' + (p.status === 'published' ? ' vn-sf-live' : '') + (u ? '' : ' vn-sf-none') + '" data-id="' + esc(p.id) + '" aria-label="' + esc((p.title || 'Post') + ', ' + ((VN.socPostWord && VN.socPostWord(p)) || (p.status === 'published' ? 'Posted' : 'Planned')).toLowerCase()) + '">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i>No photo</i>') + '</button>'; }).join('')
+        + list.slice(0, 2).map(p => { const u = pic(p); return '<button type="button" class="vn-sf-pt' + (p.status === 'published' ? ' vn-sf-live' : '') + (u ? '' : ' vn-sf-none') + (isStory(p) ? ' vn-sf-story' : '') + '" data-id="' + esc(p.id) + '" aria-label="' + esc((p.title || 'Post') + ', ' + ((VN.socPostWord && VN.socPostWord(p)) || (p.status === 'published' ? 'Posted' : 'Planned')).toLowerCase()) + '">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i>No photo</i>') + '</button>'; }).join('')
         + (list.length > 2 ? '<span class="vn-sf-more">+' + (list.length - 2) + '</span>' : '')
         + '</div>';
     }
@@ -326,16 +363,47 @@
     const html = monthHTML();
     if (month.__h !== html) { month.__h = html; month.innerHTML = html; }
   }
+  /* ── 1011: a row of planned stories above the grid ───────────────────── */
+  function storiesHTML(){
+    const today = ymd(new Date());
+    const list = posts().filter(p => isStory(p) && p.status !== 'archived' && p.status !== 'published' && (!when(p) || when(p) >= today))
+      .sort((a, b) => (when(a) || '9999').localeCompare(when(b) || '9999'));
+    return '<div class="vn-sf-strow" role="list">'
+      + '<button type="button" class="vn-sf-sadd" data-sadd="1"><span aria-hidden="true">+</span><small>Story</small></button>'
+      + list.map(p => {
+        const u = pic(p), d = when(p), n = (p.assetIds || []).length;
+        const lab = (d ? (d === today ? 'Today' : dayWord(d).replace(/^\w+, /, '')) : 'No day');
+        return '<button type="button" role="listitem" class="vn-sf-sc' + (u ? '' : ' vn-sf-none') + '" data-id="' + esc(p.id) + '" aria-label="' + esc((p.title || 'Story') + ', ' + (d ? dayWord(d) : 'no day') + ', ' + (n ? n + ' frame' + (n === 1 ? '' : 's') : 'no photo yet')) + '">'
+          + '<span class="vn-sf-ring">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i>No photo</i>') + '</span>'
+          + '<small>' + esc(lab) + '</small></button>';
+      }).join('')
+      + '</div>';
+  }
+  function storiesRow(sc){
+    const grid = $('#soc-grid', sc);
+    let row = $('.vn-sf-stories', sc);
+    if (!grid) { if (row) row.remove(); return; }
+    if (!row) {
+      row = document.createElement('div'); row.className = 'vn-sf-stories';
+      row.addEventListener('click', ev => {
+        if (ev.target.closest('[data-sadd]')) { newPost('story'); return; }
+        const b = ev.target.closest('[data-id]'); if (b && has('socOpenPost')) socOpenPost(b.dataset.id);
+      });
+    }
+    if (grid.previousElementSibling !== row) grid.insertAdjacentElement('beforebegin', row);
+    const html = storiesHTML();
+    if (row.__h !== html) { row.__h = html; row.innerHTML = html; }
+  }
   (function hookAfter(){
     const m = window.VN && VN.mods && VN.mods.mk;
     if (!m) { setTimeout(hookAfter, 800); return; }
     if (m.after && m.after.__vn948) return;
     const o = m.after;
-    const w = function(sc){ if (typeof o === 'function') o(sc); try { if (sc) calendar(sc); } catch(e){ console.warn('[VN socflow]', e); } };
+    const w = function(sc){ if (typeof o === 'function') o(sc); try { if (sc) calendar(sc); } catch(e){ console.warn('[VN socflow]', e); } try { if (sc) storiesRow(sc); } catch(e){ console.warn('[VN socflow]', e); } };
     w.__vn948 = true; m.after = w;
     VN.schedule();
   })();
 
   window.VN = window.VN || {};
-  VN.socFlow = { newPost, blockOut, nextFree, flush, _t: { makePost, fromDevice, fromLibrary, monthHTML, queue } };
+  VN.socFlow = { newPost, blockOut, nextFree, flush, _t: { makePost, fromDevice, fromLibrary, monthHTML, storiesHTML, queue, taken } };
 })();

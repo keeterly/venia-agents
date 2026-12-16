@@ -17,7 +17,14 @@
    It runs on a tap, not by itself: a run costs a few cents of Enigma and
    writes posts, so it waits for the person, and two devices can't both make
    one. Data: ordinary mkPosts records with planWeek (that Monday, YYYY-MM-DD)
-   and planNote. No new table or key. */
+   and planNote. No new table or key.
+
+   Build 1012 (Keeter, Dec 16: "We also need social to be able to plan
+   stories posts for us as well"): the same tap also proposes 2 to 4 stories.
+   A story has 1 to 3 frames from the same unposted photos, a note for each
+   frame (what text, link, poll or mention to add in Instagram) and a day;
+   stories may share a day with a post. They are proposals like the posts:
+   Keep or Delete, nothing is posted. */
 (function(){
   if (window.__vnWeekPlan) return; window.__vnWeekPlan = true;
   const H = document.documentElement;
@@ -109,7 +116,7 @@
     running = true;
     const body = document.createElement('div'); body.className = 'vn-wp';
     body.innerHTML = '<p class="vn-wp-st" aria-live="polite">Looking at ' + plural(cand.length, 'photo') + ' you haven’t posted…</p>';
-    if (window.VN && VN.sheet) VN.sheet('This week’s posts', body, { onClose: () => {} });
+    if (window.VN && VN.sheet) VN.sheet('This week’s plan', body, { onClose: () => {} });
     const st = $('.vn-wp-st', body);
     const wk = weekOf(), days = weekDays(wk), today = ymd(new Date());
     const free = days.filter(d => d >= today && !posts().some(p => p.status !== 'archived' && typeof socWhen === 'function' && socWhen(p) === d));
@@ -131,11 +138,12 @@
         } catch(e){}
       }
       if (!okIds.length) throw new Error('the photos could not be opened');
-      if (st.isConnected) st.textContent = 'Enigma is choosing three posts…';
+      if (st.isConnected) st.textContent = 'Enigma is choosing three posts and a few stories…';
       const sl = seriesList(), pl = knownPartners(), cc = concepts();
       const ins = window.VN && VN.insights && VN.insights.context ? VN.insights.context() : '';
-      const sys = 'You plan a small brand\'s Instagram week. You propose posts for a person to review; you never post anything.' + voice()
-        + '\n\nPropose exactly 3 posts for this week from the photos given. Rules:'
+      const sdays = days.filter(d => d >= today);
+      const sys = 'You plan a small brand\'s Instagram week. You propose posts and stories for a person to review; you never post anything.' + voice()
+        + '\n\nPropose exactly 3 posts and 2 to 4 stories for this week from the photos given. Rules for posts:'
         + '\n· Use only the photo ids given (the text line before each image). Never reuse a photo across posts. A carousel uses 2 to 6 photos that belong together.'
         + '\n· Kind is "single" or "carousel" (reels need video, which you do not have).'
         + '\n· Each post gets a day from this list: ' + (free.length ? free.join(', ') : days.join(', ')) + '. Prefer the best times in the insights. One post a day.'
@@ -145,7 +153,11 @@
         + '\n· caption: in the brand\'s voice, from what the photos show. Never invent a fact, price, date, place or person.'
         + '\n· altText: one plain sentence (at most 100 characters) per photo, in the order of assetIds, describing what is in it; never guess anyone\'s identity, age or body.'
         + '\n· note: three short lines on how last week went and what this week tries, from the numbers given only.'
-        + '\nReturn ONLY one JSON object, no prose and no code fence: {"note":"line1\\nline2\\nline3","posts":[{"title","kind","date","assetIds":[],"series","concept","partners":[],"test":"","why":"one sentence","caption","altText":[]}]}';
+        + '\nRules for stories:'
+        + '\n· Each story has 1 to 3 frames, each frame one photo id given. Never use a photo already in a post or another story.'
+        + '\n· Each story gets a day from this list: ' + (sdays.length ? sdays : days).join(', ') + '. A story may share a day with a post; at most one story a day.'
+        + '\n· frameNotes: one short line per frame, in the order of assetIds, saying what to add on it in Instagram: a few words of text, a link sticker, a poll or a question, or a mention from the partners list. Never invent a fact, price, date, place, person or handle.'
+        + '\nReturn ONLY one JSON object, no prose and no code fence: {"note":"line1\\nline2\\nline3","posts":[{"title","kind","date","assetIds":[],"series","concept","partners":[],"test":"","why":"one sentence","caption","altText":[]}],"stories":[{"title","date","assetIds":[],"frameNotes":[],"why":"one sentence"}]}';
       const text = (ins ? 'Account numbers:' + ins + '\n' : '') + lastWeek() + '\n\nThis week starts Monday ' + wk + '. ' + plural(okIds.length, 'photo') + ' not posted or planned follow.';
       const out = await callClaude(sys, null, [{ role: 'user', content: [{ type: 'text', text }].concat(blocks) }], undefined, { noAction: true });
       const s = String(out || ''), i0 = s.indexOf('{'), i1 = s.lastIndexOf('}');
@@ -185,21 +197,43 @@
       const why = [val(p.test) ? 'Test: ' + val(p.test) : '', val(p.why), val(p.concept) && concepts().map(x => x.toLowerCase()).indexOf(val(p.concept).toLowerCase()) >= 0 ? 'Concept: ' + val(p.concept) : ''].filter(Boolean).join(' · ').slice(0, 400);
       return { ids, kind, date, series, partners, altText, caption, hits, why, title: val(p.title).slice(0, 90) || 'Post for ' + (date ? dayName(date) : 'this week'), test: !!val(p.test) };
     }).filter(Boolean);
+    // Build 1012: stories, from photos the posts above didn't take
+    const today = ymd(new Date());
+    const sdayList = [];
+    const stories = (Array.isArray(j.stories) ? j.stories : []).slice(0, 4).map(st => {
+      const raw = (Array.isArray(st.assetIds) ? st.assetIds : []).map(String);
+      const notes0 = Array.isArray(st.frameNotes) ? st.frameNotes : [];
+      const noteBy = {}; raw.forEach((a, k) => { if (!noteBy[a]) noteBy[a] = notes0[k]; });
+      const ids = raw.filter(a => okIds.has(a) && !used.has(a)).slice(0, 3);
+      ids.forEach(a => used.add(a));
+      if (!ids.length) return null;
+      let date = days.indexOf(String(st.date || '').slice(0, 10)) >= 0 ? String(st.date).slice(0, 10) : '';
+      if (date && (date < today || sdayList.indexOf(date) >= 0)) date = '';
+      if (date) sdayList.push(date);
+      const caps = {}; ids.forEach(a => { const t = val(noteBy[a]).slice(0, 300); if (t) caps[a] = t; });
+      const all = Object.keys(caps).map(k => caps[k]).join('\n');
+      const hits = window.VN && typeof VN.brandAvoidHits === 'function' ? VN.brandAvoidHits(all) : [];
+      const t0 = val(st.title).replace(/^story:\s*/i, '').slice(0, 80);
+      return { story: true, ids, kind: 'story', date, caps, hits, why: val(st.why).slice(0, 400), title: 'Story: ' + (t0 || (date ? dayName(date) : 'this week')) };
+    }).filter(Boolean);
+    const nPosts = list.length;
+    stories.forEach(x => list.push(x));
     if (!list.length || typeof mkSocialTx !== 'function') return [];
     const now = typeof mkNow === 'function' ? mkNow() : new Date().toISOString();
     const made = [];
     try {
-      mkSocialTx('Plan this week: ' + plural(list.length, 'post'), ['mkPosts'], function(){
+      mkSocialTx('Plan this week: ' + [nPosts ? plural(nPosts, 'post') : '', stories.length ? plural(stories.length, 'story').replace(/storys$/, 'stories') : ''].filter(Boolean).join(' and '), ['mkPosts'], function(){
         list.forEach((x, n) => {
-          const v = { platform: 'instagram', enabled: true, format: x.kind, caption: x.caption, timezone: 'America/Los_Angeles', publishMode: 'manual' };
+          const v = { platform: 'instagram', enabled: true, format: x.kind, caption: x.story ? '' : x.caption, timezone: 'America/Los_Angeles', publishMode: 'manual' };
           if (x.date) v.scheduledAt = x.date;
+          if (x.story) { v.multiCaptions = true; if (Object.keys(x.caps).length) v.photoCaptions = x.caps; }
           const p = {
             id: typeof mkSocialId === 'function' ? mkSocialId('PST') : 'PST_' + Date.now() + n,
             kind: x.kind, title: x.title, assetIds: x.ids.slice(), variants: { instagram: v }, styleIds: [],
             status: 'proposed', agentRationale: x.why || undefined,
             blockingIssues: x.hits.length ? ['Check your copy: words to avoid (' + x.hits.join(', ') + ')'] : [],
-            series: x.series || undefined, partners: x.partners.length ? x.partners : undefined,
-            altText: Object.keys(x.altText).length ? x.altText : undefined,
+            series: x.series || undefined, partners: x.partners && x.partners.length ? x.partners : undefined,
+            altText: x.altText && Object.keys(x.altText).length ? x.altText : undefined,
             planWeek: wk, planNote: note || undefined, planTest: x.test || undefined,
             version: 1, createdAt: now, updatedAt: now,
           };
@@ -211,7 +245,7 @@
         return made;
       });
     } catch(e) { toast((e && e.message) || 'That plan did not save'); return []; }
-    try { if (typeof logActivity === 'function') logActivity('Enigma proposed ' + plural(made.length, 'post') + ' for the week of ' + wk); } catch(e){}
+    try { if (typeof logActivity === 'function') logActivity('Enigma proposed ' + plural(nPosts, 'post') + (stories.length ? ' and ' + stories.length + (stories.length === 1 ? ' story' : ' stories') : '') + ' for the week of ' + wk); } catch(e){}
     return made;
   }
 
@@ -247,12 +281,12 @@
           const tags = [p.series, p.planTest ? 'Test' : '', (p.partners || []).length ? 'with ' + p.partners.map(h => '@' + h).join(' ') : ''].filter(Boolean).join(' · ');
           return '<div class="vn-row vn-wp-row" data-id="' + esc(p.id) + '">'
             + (a && pic(a) ? '<img src="' + esc(pic(a)) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i></i>')
-            + '<span class="vn-wp-m"><b>' + esc(p.title || 'Post') + '</b><small>' + esc(when + ' · ' + plural((p.assetIds || []).length, 'photo') + (tags ? ' · ' + tags : '')) + '</small>'
+            + '<span class="vn-wp-m"><b>' + esc(p.title || 'Post') + '</b><small>' + esc(when + ' · ' + plural((p.assetIds || []).length, p.kind === 'story' ? 'frame' : 'photo') + (tags ? ' · ' + tags : '')) + '</small>'
             + (p.agentRationale ? '<small class="vn-wp-why">' + esc(p.agentRationale) + '</small>' : '') + '</span>'
             + '<span class="vn-wp-acts">' + (p.status === 'proposed' ? '<button type="button" class="vn-btn" data-wp="keep">Keep</button><button type="button" class="vn-btn" data-wp="drop">Delete</button>' : '<span class="vn-wp-kept">Kept</span>')
             + '<button type="button" class="vn-sp-link" data-wp="open">Open</button></span></div>';
         }).join('') + '</div>' : '<p class="vn-sub">All of this week’s proposals were deleted.</p>')
-        + '<p class="vn-sub vn-wp-foot">Nothing is posted. Kept posts are drafts in Social; edit any of them there.</p>';
+        + '<p class="vn-sub vn-wp-foot">Nothing is posted. Kept posts and stories are drafts in Social; edit any of them there.</p>';
     };
     draw();
     body.addEventListener('click', ev => {
@@ -262,7 +296,7 @@
       else if (b.dataset.wp === 'keep') { if (keep(id)) draw(); }
       else if (b.dataset.wp === 'drop') { if (drop(id)) draw(); }
     });
-    VN.sheet('This week’s posts', body);
+    VN.sheet('This week’s plan', body);
   }
 
   /* ── the bar on a proposed post's sheet ─────────────────────────────── */
@@ -308,11 +342,11 @@
   function today(){
     if (!canPlan()) return null;
     const all = thisWeek(), w = waiting();
-    if (w.length) return { key: 'wp-review', title: 'Review this week’s posts', sub: plural(w.length, 'proposal') + ' from Enigma to keep or delete', run: open };
+    if (w.length) return { key: 'wp-review', title: 'Review this week’s plan', sub: plural(w.length, 'proposal') + ' from Enigma to keep or delete', run: open };
     if (all.length || hasPlan()) return null;
     if (!candidates(1).length) return null;
-    return { key: 'wp-plan', title: 'Plan this week’s posts', sub: 'Enigma proposes about 3 from photos you haven’t posted', run: plan };
+    return { key: 'wp-plan', title: 'Plan this week’s posts and stories', sub: 'Enigma proposes about 3 posts and a few stories from photos you haven’t posted', run: plan };
   }
   window.VN = window.VN || {};
-  VN.weekPlan = { today, plan, open, keep, drop, weekOf, candidates };
+  VN.weekPlan = { today, plan, open, keep, drop, weekOf, candidates, _t: { save } };
 })();
