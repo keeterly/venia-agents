@@ -81,7 +81,17 @@
       }
     } catch(e){}
     const x = document.createElement('button'); x.type = 'button'; x.className = 'vn-rp-x'; x.setAttribute('aria-label', 'Close'); x.textContent = '✕';
-    x.addEventListener('click', () => { try { closeModal('rs-modal'); } catch(e){} });
+    x.addEventListener('click', () => {
+      // Build 992: closing with a change not saved asks first.
+      const mm = document.getElementById('rs-modal'), sv = mm && $('#rs-save', mm);
+      if (mm && mm.__vnDirty && sv && !sv.classList.contains('vn-rp-saveoff')) {
+        const b = VN.sheet('Keep your changes?', '<p class="vn-rp-ask">This run has a change you haven\u2019t saved, such as a new plan date.</p><div class="vn-list"><button type="button" class="vn-row" data-drop="1"><span>Close without saving</span></button></div>',
+          { action: { label: 'Save', run: () => { VN.closeSheet(); sv.click(); } } });
+        b.addEventListener('click', ev => { if (ev.target.closest('[data-drop]')) { VN.closeSheet(); try { closeModal('rs-modal'); } catch(e){} } });
+        return;
+      }
+      try { closeModal('rs-modal'); } catch(e){}
+    });
     hd.appendChild(x);
     if (del) {
       const more = document.createElement('button'); more.type = 'button'; more.className = 'vn-rp-more'; more.setAttribute('aria-label', 'More'); more.textContent = '…';
@@ -226,18 +236,27 @@
      fields when you save, so "changed" is the fields and the draft together,
      compared with how they stood when the run opened or was last saved. */
   let justSaved = false;
+  // Build 992: the starting point lives here, by run, not on the page element.
+  // "Fit to" and "Plan from today" rebuild #rs-modal, and a base kept on the
+  // old element was taken again from the new page, so the change read as
+  // "nothing to save" and closing threw it away.
+  const BASE = {};
   function snap(m, d){
     let v = '';
     try { v = $$('input, select, textarea', m).map(el => (el.type === 'checkbox' || el.type === 'radio') ? (el.checked ? '1' : '0') : String(el.value)).join('\u0001'); } catch(e){}
     let j = ''; try { j = JSON.stringify(d); } catch(e){}
     return v + '\u0002' + j;
   }
+  function snapDraft(d){ try { return JSON.stringify(d); } catch(e){ return ''; } }
   function saveState(m, d){
     const place = $('#rs-place', m), save = $('#rs-save', m);
     if (!place || !save) { if (save) save.classList.remove('vn-rp-saveoff'); return; }
     const saved = d.id && (fn('poList') ? window.poList().some(p => p && p.id === d.id) : true);
-    if (m.__vnBaseId !== d.id || justSaved || m.__vnBase == null) { m.__vnBaseId = d.id; m.__vnBase = snap(m, d); justSaved = false; }
-    const dirty = !saved || snap(m, d) !== m.__vnBase;
+    const key = d.id || 'new';
+    if (justSaved || BASE[key] == null) { BASE[key] = snapDraft(d); justSaved = false; }
+    const dirty = !saved || snapDraft(d) !== BASE[key] || (m.__vnFields != null && snap(m, d) !== m.__vnFields);
+    if (m.__vnFields == null) m.__vnFields = snap(m, d);
+    m.__vnDirty = !!(saved && dirty);
     save.classList.toggle('vn-rp-saveoff', !dirty);
     if (!m.__vnWatch) {
       m.__vnWatch = true;
@@ -256,7 +275,7 @@
     const sv = window.rsSave;
     if (typeof sv === 'function' && !sv.__vnRpSave) { const g = function(){ justSaved = true; return sv.apply(this, arguments); }; g.__vnRpSave = true; window.rsSave = g; }
     const op = window.rsOpen;
-    if (typeof op === 'function' && !op.__vnRpOpen) { const g = function(){ const m = document.getElementById('rs-modal'); if (m) m.__vnBase = null; return op.apply(this, arguments); }; g.__vnRpOpen = true; window.rsOpen = g; }
+    if (typeof op === 'function' && !op.__vnRpOpen) { const g = function(){ for (const k in BASE) delete BASE[k]; return op.apply(this, arguments); }; g.__vnRpOpen = true; window.rsOpen = g; }
   }
   hook();
   if (document.readyState !== 'complete') window.addEventListener('load', hook);
