@@ -836,7 +836,42 @@
       d3.classList.add('vn-files-a'); pat.classList.add('vn-files-b');
     } else if (d3 || pat) (d3 || pat).classList.add('vn-files-1');
     if (pat) { const t = $('.dp-sec-title', pat); if (t && /\(Dr4ft\)/.test(t.textContent)) t.innerHTML = 'Patterns <small>Dr4ft</small>'; }
+    if (d3) d3Summary($(':scope > .clo-style-assets', d3));
   }
+  /* Build 1009: the 3D row says what it holds before it opens: how many
+     versions came from CLO for this product and when the newest did. It
+     reads venia_clo_revisions (the same rows the 3D list shows). */
+  const d3Cache = Object.create(null);
+  function d3Summary(det){
+    if (!det) return;
+    const sum = $(':scope > summary', det); if (!sum) return;
+    let sm = $('.vn-3d-sum', sum);
+    if (!sm) { sum.innerHTML = '<span class="vn-3d-t">3D</span><small class="vn-3d-sum"></small>'; sm = $('.vn-3d-sum', sum); }
+    const sid = det.dataset.style, c = window.__sbClient, put = t => { if (sm.textContent !== t) sm.textContent = t; };
+    const hit = d3Cache[sid];
+    if (hit) put(hit.t);
+    if (!c || !sid || (hit && Date.now() - hit.at < 60000) || det.__vnBusy) return;
+    det.__vnBusy = true;
+    Promise.resolve(c.from('venia_clo_revisions').select('created_at').eq('workspace_id', window.VENIA_TENANT || 'main').eq('style_id', sid)
+      .order('created_at', { ascending: false }).limit(200)).then(r => {
+      det.__vnBusy = false;
+      if (!r || r.error) return;
+      const rows = r.data || [];
+      const when = rows.length ? new Date(rows[0].created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+      const t = rows.length ? rows.length + (rows.length === 1 ? ' version' : ' versions') + ' \u00b7 newest ' + when : 'None yet';
+      d3Cache[sid] = { t, at: Date.now() };
+      put(t);
+    }, () => { det.__vnBusy = false; });
+  }
+  /* Build 1008: a product's 3D frame grows to what it shows (the frame says
+     its height), and opening a version brings it into view. */
+  window.addEventListener('message', ev => {
+    const d = ev.data;
+    if (ev.origin !== location.origin || !d || d.cloFrame !== true) return;
+    const f = $$('iframe[data-clo-frame]').find(x => x.contentWindow === ev.source); if (!f || !f.closest('.clo-style-assets')) return;
+    if (typeof d.height === 'number' && isFinite(d.height)) f.style.height = Math.max(96, Math.min(Math.round(d.height), 6000)) + 'px';
+    if (d.reveal) { try { f.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch(e){ f.scrollIntoView(); } }
+  });
   /* Build 801: rows with nothing in them stay out of the way until filled
      (Edit, in "…", fills them); Fabric and Fabrications read as one row.
      Returns true when the section is left with no row at all. */
@@ -1054,6 +1089,120 @@
       line.addEventListener('click', () => { bomAskOpen[key] = !bomAskOpen[key]; ask.classList.toggle('vn-closed', !bomAskOpen[key]); $('b', line).textContent = bomAskOpen[key] ? 'Hide' : 'Add them'; });
       ask.insertBefore(line, ask.firstChild);
     }
+    try { bomFixList(el); bomRowsPlain(el); bomTotalLine(el); } catch(e){ console.warn('[VN product] bom 1003', e); }
+  }
+  /* Build 1003: what needs a look on a product's materials is one rounded
+     list above the lines, one row each with one action: the fabric the
+     product names that isn't listed, fabrics missing details in Sourcing,
+     the Self / Fuse check and a cut cut from the Self fabric. Each action
+     clicks the classic button it stands for; nothing is stored here. */
+  const bomSid = () => dp.sid || ST().currentStyleId;
+  function bomFixList(el){
+    const sid = bomSid(), items = (ST().bom || {})[sid] || [];
+    const rows = [];
+    const miss = $$(':scope > div', el).find(d => $('button[onclick^="bomAddFromStyle"]', d));
+    if (miss) {
+      miss.classList.add('vn-bom-gone');
+      const names = $$('strong', miss).map(x => (x.textContent || '').trim()).filter(Boolean);
+      rows.push({ k: 'miss', t: (names.join(' and ') || 'The main fabric') + (names.length > 1 ? ' aren\u2019t' : ' isn\u2019t') + ' on this list yet', a: 'Add', run: () => { const b = $('button[onclick^="bomAddFromStyle"]', miss); if (b) b.click(); } });
+    }
+    const ask = $('.vn-bom-ask', el);
+    if (ask) {
+      const line = $('.vn-bom-askline', ask), txt = line ? (($('span', line) || {}).textContent || '') : '';
+      ask.classList.add('vn-bom-ask-in');
+      rows.push({ k: 'ask', t: txt || 'Fabrics are missing details in Sourcing', a: ask.classList.contains('vn-closed') ? 'Add details' : 'Hide', run: () => { if (line) line.click(); bomFixList(el); } });
+    }
+    $$('[id^="bom-row-"]', el).forEach(r => {
+      const idx = +r.id.replace('bom-row-', ''), it = items[idx] || {};
+      const fuse = $$(':scope > div', r).find(d => $('button[onclick^="bomFuseToSelf"]', d));
+      if (fuse) {
+        fuse.classList.add('vn-bom-gone');
+        rows.push({ k: 'fuse', t: (it.matName || 'This fabric') + ' is the only main fabric, cut Self / Fuse', a: 'Choose', run: () => {
+          const b = VN.sheet('Self / Fuse', '<p class="vn-bom-why">Only ' + esc(it.matName || 'this line') + ' is cut, as Self / Fuse, so the spec sheet says to block-fuse the whole garment. If only some pieces are fused, move it to Self.</p>'
+            + '<div class="vn-bom-pick"><button type="button" class="vn-pri" data-b="bomFuseToSelf">Move to Self</button><button type="button" class="vn-q" data-b="bomFuseOk">It\u2019s all fused</button></div>');
+          if (b) b.addEventListener('click', ev => { const x = ev.target.closest('[data-b]'); if (!x) return; const c = $('button[onclick^="' + x.dataset.b + '"]', fuse); VN.closeSheet(); if (c) c.click(); });
+        } });
+      }
+      const clash = $$(':scope > div', r).find(d => $('select[onchange^="bomCutSwap"]', d));
+      if (clash) {
+        if (!clash.__vn1003) { clash.__vn1003 = true; clash.classList.add('vn-bom-gone'); }
+        rows.push({ k: 'clash', t: (bomCutOfSafe(it) || 'A cut') + ' is cut from ' + (it.matName || 'the Self fabric') + ', like the Self', a: clash.classList.contains('vn-bom-gone') ? 'Check' : 'Hide', run: () => { clash.classList.toggle('vn-bom-gone'); bomFixList(el); } });
+      }
+    });
+    let box = $(':scope > .vn-bom-fix', el);
+    if (!rows.length) { if (box) box.remove(); return; }
+    if (!box) {
+      box = document.createElement('div'); box.className = 'vn-bom-fix';
+      box.addEventListener('click', ev => { const b = ev.target.closest('[data-i]'); if (!b || !box.__rows) return; const r = box.__rows[+b.dataset.i]; if (r) r.run(); });
+    }
+    box.__rows = rows;
+    box.innerHTML = '<div class="vn-bom-fix-h">To fix</div>' + rows.map((r, i) => '<div class="vn-bom-fix-r"><span>' + esc(r.t) + '</span><button type="button" data-i="' + i + '">' + esc(r.a) + '</button></div>').join('');
+    const head = $(':scope > .bom-head', el);
+    const after = head || el.firstChild;
+    if (after && after.nextElementSibling !== box) after.insertAdjacentElement('afterend', box);
+    if (ask && box.nextElementSibling !== ask) box.insertAdjacentElement('afterend', ask);
+  }
+  function bomCutOfSafe(it){ try { return window.bomCutOf(it); } catch(e){ return it.cut || ''; } }
+  /* Build 1004: on a phone each material reads as two lines: its name, then
+     what it is, how much, who supplies it and any note (from Dr4ft,
+     nominated, the factory buys it); its line cost at the right. Tapping the
+     row still opens the classic edit under it. */
+  function bomRowsPlain(el){
+    const sid = bomSid(), items = (ST().bom || {})[sid] || [];
+    const money = n => '$' + (Math.round((+n || 0) * 100) / 100).toFixed(2);
+    $$('[id^="bom-row-"]', el).forEach(r => {
+      const idx = +r.id.replace('bom-row-', ''), it = items[idx]; if (!it) return;
+      const view = $('.bom-row-view', r); if (!view) return;
+      let sum = $(':scope > .vn-bom-sum', view);
+      if (!sum) { sum = document.createElement('div'); sum.className = 'vn-bom-sum'; view.appendChild(sum); view.classList.add('vn-bom-has-sum'); }
+      const type = it.lineType || it.matType || '';
+      const cut = bomCutOfSafe(it) || it.placement || '';
+      const q = +it.qty || 0, unit = it.unit || '';
+      const waste = parseFloat(it.waste) > 0 ? ' +' + parseFloat(it.waste) + '%' : '';
+      let mat = null; try { mat = it.matId ? window.bomMatFor(it.matId) : null; } catch(e){}
+      let src = null; try { src = window.matSourcing(mat); } catch(e){}
+      const d4 = it._fromDr4ft && Math.abs(q - (+it._fromDr4ft.qty || 0)) < 0.005;
+      const bits = [];
+      if (type) bits.push(type);
+      if (cut && cut !== '\u2014' && cut.toLowerCase() !== String(type).toLowerCase()) bits.push(cut);
+      bits.push(q > 0 ? (+q.toFixed(2)) + (unit ? ' ' + unit : '') + waste + ((+it.costPerUnit || 0) > 0 ? ' at ' + money(it.costPerUnit) : '') : '');
+      if (it.supplier) bits.push(it.supplier);
+      const notes = [];
+      if (d4) notes.push('from Dr4ft'); else if (it._fromPattern) notes.push('from the pattern card');
+      if (src) notes.push(String(src.label || '').toLowerCase() === 'factory managed' ? 'the factory buys it' : String(src.label || '').toLowerCase());
+      let ext = 0; try { ext = window.bomExt(it); } catch(e){ ext = q * (+it.costPerUnit || 0); }
+      const noPrice = !(+it.costPerUnit > 0);
+      const html = '<span class="n">' + esc(it.matName || 'Unnamed') + '</span>'
+        + '<span class="c">' + (noPrice ? '\u2014' : money(ext)) + '</span>'
+        + '<span class="s">' + bits.filter(Boolean).map(esc).join(' \u00b7 ') + (q > 0 ? '' : '<em>Set how much</em>') + (noPrice ? '<em>' + (q > 0 ? ' \u00b7 ' : '') + 'No price yet</em>' : '') + (notes.length ? '<i>' + esc(notes.join(', ')) + '</i>' : '') + '</span>';
+      if (sum.__h !== html) { sum.innerHTML = html; sum.__h = html; }
+    });
+  }
+  /* Build 1005: the total is one line, and the head says what the list holds. */
+  function bomTotalLine(el){
+    const sid = bomSid(), s = styleById(sid) || {}, items = (ST().bom || {})[sid] || [];
+    let total = 0, factory = 0;
+    items.forEach(it => { let x = 0; try { x = window.bomExt(it); } catch(e){} total += x; try { if (it.matId && window.matIsVendorManaged(window.bomMatFor(it.matId))) factory += x; } catch(e){} });
+    const money = n => '$' + (Math.round(n * 100) % 100 ? (Math.round(n * 100) / 100).toFixed(2) : Math.round(n).toLocaleString('en-US'));
+    const acts = $('.bom-head .bom-acts', el);
+    if (acts) {
+      let lab = $('.vn-bom-count', acts.parentNode);
+      if (!lab) { lab = document.createElement('div'); lab.className = 'vn-bom-count'; acts.parentNode.insertBefore(lab, acts); }
+      const t = items.length ? items.length + (items.length === 1 ? ' material' : ' materials') + ' \u00b7 ' + money(total) : 'No materials yet';
+      if (lab.textContent !== t) lab.textContent = t;
+    }
+    const old = $(':scope > .bom-total-row', el);
+    let line = $(':scope > .vn-bom-tot', el);
+    if (!old) { if (line) line.remove(); return; }
+    old.classList.add('vn-bom-gone');
+    if (!line) {
+      line = document.createElement('button'); line.type = 'button'; line.className = 'vn-bom-tot';
+      line.addEventListener('click', () => call('csOpenFor', bomSid()));
+    }
+    const cogs = +s.cogs || 0, ours = total - factory, pct = cogs ? Math.round(ours / cogs * 100) : 0;
+    const say = cogs ? (ours > cogs ? 'More than the ' + money(cogs) + ' cost' : pct + '% of the ' + money(cogs) + ' cost') : 'No cost set yet';
+    line.innerHTML = '<span><b>Materials ' + money(total) + '</b><small class="' + (cogs && ours > cogs ? 'bad' : '') + '">' + esc(say) + (factory > 0 ? ', ' + esc(money(factory)) + ' of it bought by the factory' : '') + '</small></span><span class="go">Cost sheet \u203a</span>';
+    if (old.nextElementSibling !== line) old.insertAdjacentElement('afterend', line);
   }
   /* Fit: sample rounds and fit notes (the panel's own section, above) and the
      measurement sheet the panel's "POM" button opens (dpViewPom). */
@@ -1063,6 +1212,7 @@
     lend('pom', pane);
     selectFor('pom-style-select', s.id);
     pomAuto[s.id] = false;   // Build 998: opening the sheet again may land on the fillable table again
+    wrapPom();
     call('pomSelectStyle', s.id);
   }
 
@@ -1112,6 +1262,13 @@
   }
   function pomDecor(root){
     if (!root || !H.classList.contains('vn-on')) return;
+    // Build 1007: the ways to start read as plain choices.
+    $$('.pom-seed-row > button', root).forEach(b => {
+      if (b.__vn1007) return; b.__vn1007 = true;
+      const m = /^Start from (.+?) \((\d+)\)$/.exec((b.textContent || '').trim());
+      if (m) b.textContent = m[1].split(' / ').map((w, i, a) => (i ? (i === a.length - 1 ? ' and ' : ', ') + w.toLowerCase() : w)).join('') + ' \u00b7 ' + m[2] + ' points';
+      else if (/^Add my own points$/.test((b.textContent || '').trim())) b.textContent = 'My own points';
+    });
     $$('table.pom-table, table.tppt', root).forEach(t => {
       const tp = t.classList.contains('tppt'), dev = t.classList.contains('pdv');
       // The panel overview's small read-only preview is a .pom-table too: leave it.
@@ -1169,8 +1326,10 @@
       if (bar && bar.classList.contains('vn-pom-bar') && sid) pomSay(bar, sid);
     });
   }
-  /* Follow every classic redraw of the sheet (view switch, grade, seed, add). */
-  (function(){
+  /* Follow every classic redraw of the sheet (view switch, grade, seed, add).
+     Build 1007: the classic pomSelectStyle can arrive after this file runs,
+     so the wrap is tried again each time Fit opens the sheet. */
+  function wrapPom(){
     const f = window.pomSelectStyle;
     if (typeof f !== 'function' || f.__vn998) return;
     const w = function(styleId){
@@ -1193,7 +1352,8 @@
     };
     w.__vn998 = true;
     window.pomSelectStyle = w;
-  })();
+  }
+  wrapPom();
   VN.pomSheet = { decor: pomDecor, progress: pomProgress };
   /* Build 972: Fit is one list of fittings with one "+ Log a fitting".
      A fitting is a round (Proto, SMS1 …): its results (sampleLog), its fit
