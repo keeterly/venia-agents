@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '994',
+    version: '1001',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -201,6 +201,13 @@
     return b;
   }
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { closeMenu(); closeSheet(); } });
+  // Build 1001: on desktop the mouse wheel over a focused number box changed
+  // its value (a quote's size quantity went from 2 to 1). Let go of the box
+  // so the wheel scrolls the page instead.
+  document.addEventListener('wheel', ev => {
+    const a = document.activeElement;
+    if (a && a.tagName === 'INPUT' && a.type === 'number' && (ev.target === a || (a.contains && a.contains(ev.target)))) a.blur();
+  }, { passive: true, capture: true });
   document.addEventListener('click', ev => { if (!ev.target.closest('.vn-menu, .vn-dots')) closeMenu(); });
 
   /* ── the frame: title, one action, "…", segmented views ──────────────── */
@@ -514,9 +521,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'concepts', 'tracker', 'socphotos', 'insights', 'postplus', 'weekplan', 'socflow', 'receipts', 'prodlinks', 'enigma', 'sizes', 'runpage', 'connections', 'rolls', 'tabbar', 'gestures', 'undo', 'holds', 'keys'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=994';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1001';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=994'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=1001'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 

@@ -272,6 +272,7 @@
     const base = monthAt || (() => { const d = new Date(); d.setDate(1); d.setHours(12, 0, 0, 0); return d; })();
     monthAt = base;
     const y = base.getFullYear(), mo = base.getMonth();
+    // Build 999: each picture's label says the post's state in the shared word (VN.socPostWord).
     const first = new Date(y, mo, 1, 12), days = new Date(y, mo + 1, 0).getDate();
     const lead = (first.getDay() + 6) % 7, today = ymd(new Date());
     const by = {};
@@ -283,7 +284,7 @@
       const k = y + '-' + pad(mo + 1) + '-' + pad(n), list = by[k] || [];
       const past = k < today;
       h += '<div class="vn-sf-cell' + (k === today ? ' vn-sf-today' : '') + (past ? ' vn-sf-past' : '') + '" role="gridcell" data-day="' + k + '"><span class="vn-sf-n">' + n + '</span>'
-        + list.slice(0, 2).map(p => { const u = pic(p); return '<button type="button" class="vn-sf-pt' + (p.status === 'published' ? ' vn-sf-live' : '') + (u ? '' : ' vn-sf-none') + '" data-id="' + esc(p.id) + '" aria-label="' + esc((p.title || 'Post') + (p.status === 'published' ? ', posted' : '')) + '">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i>No photo</i>') + '</button>'; }).join('')
+        + list.slice(0, 2).map(p => { const u = pic(p); return '<button type="button" class="vn-sf-pt' + (p.status === 'published' ? ' vn-sf-live' : '') + (u ? '' : ' vn-sf-none') + '" data-id="' + esc(p.id) + '" aria-label="' + esc((p.title || 'Post') + ', ' + ((VN.socPostWord && VN.socPostWord(p)) || (p.status === 'published' ? 'Posted' : 'Planned')).toLowerCase()) + '">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i>No photo</i>') + '</button>'; }).join('')
         + (list.length > 2 ? '<span class="vn-sf-more">+' + (list.length - 2) + '</span>' : '')
         + '</div>';
     }

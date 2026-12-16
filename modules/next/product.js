@@ -1062,8 +1062,139 @@
     fitExtras(s);
     lend('pom', pane);
     selectFor('pom-style-select', s.id);
+    pomAuto[s.id] = false;   // Build 998: opening the sheet again may land on the fillable table again
     call('pomSelectStyle', s.id);
   }
+
+  /* ── Build 998: the measurement sheet, made plain ─────────────────────────
+     A designer typed M, lost the size header as the rows scrolled, read the
+     grey base column as locked, found no units and no grade button. This only
+     changes how the classic sheets look and calls the classic pomGrade; it
+     stores nothing and moves no data. Two tables get it: Fit › Measurements
+     (#pom-content, Graded and Development specs) and the spec sheet's
+     Measurements (#techpack-content .tppt).
+     - the size header stays in view while the rows scroll (the table scrolls
+       inside its own box, so the header can stick to it);
+     - the unit is in the header. The app reads and stores every measurement
+       as inches (measParse); there is no cm setting yet, so it says inches;
+     - the base column is the white, outlined one with a "Base" tag; the other
+       sizes say "Graded" and stay editable;
+     - one "Grade the other sizes" button above the table runs pomGrade (its
+       own questions and toasts), and the old one under the table steps aside;
+     - a style whose base column is still empty opens on the table you can
+       type in (Graded specs) once, instead of the read-only Development specs. */
+  const POM_UNIT = 'inches';
+  const pomAuto = Object.create(null);
+  const mVal = v => {
+    if (v === undefined || v === null || v === '') return false;
+    try { return !isNaN(window.measParse(v)); } catch(e){ return !isNaN(parseFloat(v)); }
+  };
+  /* What the base column holds and how many other sizes still need grading. */
+  function pomProgress(s){
+    if (!s) return null;
+    let bi = null; try { bi = window.pomBaseInfo(s); } catch(e){}
+    if (!bi || !bi.sizes) return null;
+    const pts = (ST().pom || {})[s.id] || [];
+    const based = pts.filter(p => p && mVal(p[bi.baseK]));
+    const left = bi.sizes.filter(z => z.toLowerCase() !== bi.baseK && based.some(p => !mVal(p[z.toLowerCase()]))).length;
+    return { sizes: bi.sizes, baseSz: bi.baseSz, baseK: bi.baseK, points: pts.length, based: based.length, left };
+  }
+  const nSizes = n => n + (n === 1 ? ' size' : ' sizes');
+  function pomSay(bar, sid){
+    const t = $('.vn-pom-say', bar); if (!t) return;
+    const pr = pomProgress(styleById(sid)); if (!pr) { t.textContent = ''; return; }
+    let msg;
+    if (!pr.based) msg = 'Type the ' + pr.baseSz + ' measurements in the Base column. The other sizes are graded from them.';
+    else msg = (pr.left ? 'Base size done, ' + nSizes(pr.left) + ' to grade.' : 'All sizes graded from ' + pr.baseSz + '.')
+      // pomGrade and the factory check skip a point with no base number; say so.
+      + (pr.based < pr.points ? ' ' + (pr.points - pr.based) + ' blank ' + (pr.points - pr.based === 1 ? 'point is' : 'points are') + ' left out.' : '');
+    if (t.textContent !== msg) t.textContent = msg;
+  }
+  function pomDecor(root){
+    if (!root || !H.classList.contains('vn-on')) return;
+    $$('table.pom-table, table.tppt', root).forEach(t => {
+      const tp = t.classList.contains('tppt'), dev = t.classList.contains('pdv');
+      // The panel overview's small read-only preview is a .pom-table too: leave it.
+      if (!tp && !t.closest('#pom-content')) return;
+      const head = t.tHead; if (!head || !head.rows.length) return;
+      const w = t.parentElement;
+      const hook = $('[onchange],[onclick]', t);
+      const m = hook && /\(\s*'([^']+)'/.exec(hook.getAttribute('onchange') || hook.getAttribute('onclick') || '');
+      const sid = m ? m[1] : null, s = sid ? styleById(sid) : null;
+      if (!t.__vn998) {
+        t.__vn998 = true;
+        t.classList.add('vn-pomt');
+        if (w && w !== root) w.classList.add('vn-pomw');
+        const lastRow = head.rows[head.rows.length - 1];
+        const th0 = lastRow && lastRow.cells[0];
+        if (th0 && !$('.vn-pom-unit', th0)) th0.insertAdjacentHTML('beforeend', '<span class="vn-pom-unit">' + POM_UNIT + '</span>');
+        const pr = !dev && s ? pomProgress(s) : null;
+        if (pr) {
+          const off = tp ? 2 : 1, row = head.rows[0], body = Array.from(t.tBodies[0] ? t.tBodies[0].rows : []);
+          pr.sizes.forEach((z, i) => {
+            const c = row.cells[off + i];
+            if (!c || String(c.textContent || '').trim().toUpperCase().indexOf(z.toUpperCase()) !== 0) return;
+            const base = z.toLowerCase() === pr.baseK;
+            if (base) { c.classList.add('vn-pom-bh'); const tag = $('.pom-base-tag', c); if (tag) tag.textContent = 'Base'; }
+            else { c.classList.add('vn-pom-gh'); c.insertAdjacentHTML('beforeend', '<span class="vn-pom-gtag">Graded</span>'); }
+            // Each box says which point and which size it is, so a number can't land in the wrong size unseen.
+            body.forEach(r => {
+              const cell = r.cells[off + i]; if (!cell) return;
+              if (!base) cell.classList.add('vn-pom-g');
+              const inp = $('input', cell); if (!inp) return;
+              const name = String((r.cells[0] && r.cells[0].textContent) || '').trim() || 'New point';
+              const lab = name + ', size ' + z + (base ? ' (base)' : '') + ', ' + POM_UNIT;
+              inp.setAttribute('aria-label', lab); inp.title = lab;
+            });
+          });
+          if (fn('pomGrade') && w && w !== root) {
+            const bar = document.createElement('div');
+            bar.className = 'vn-pom-bar' + (tp ? ' vn-pom-bar-tp' : '');
+            bar.innerHTML = '<span class="vn-pom-say"></span><button type="button" class="vn-pri vn-pom-grade">Grade the other sizes</button>';
+            $('button', bar).addEventListener('click', () => {
+              call('pomGrade', sid);                       // classic: asks before it overwrites, toasts what it did
+              if (tp) call('renderTechPack', sid);
+              VN.schedule();
+            });
+            w.parentNode.insertBefore(bar, w);
+            t.addEventListener('change', () => setTimeout(() => pomSay(bar, sid), 0));
+          }
+          // Say it once: the old grade button under the table steps aside (the
+          // "Regrade" in the stale-grade banner has no title and stays).
+          if (!tp) $$('button[onclick^="pomGrade"][title]', root).forEach(b => b.classList.add('vn-pom-old'));
+        }
+      }
+      if (dev) { const h1 = head.rows[0] && head.rows[0].offsetHeight; if (h1) t.style.setProperty('--vn-pom-h1', h1 + 'px'); }
+      const bar = w && w.previousElementSibling;
+      if (bar && bar.classList.contains('vn-pom-bar') && sid) pomSay(bar, sid);
+    });
+  }
+  /* Follow every classic redraw of the sheet (view switch, grade, seed, add). */
+  (function(){
+    const f = window.pomSelectStyle;
+    if (typeof f !== 'function' || f.__vn998) return;
+    const w = function(styleId){
+      const r = f.apply(this, arguments);
+      try {
+        const box = document.getElementById('pom-content');
+        const s = styleId ? styleById(styleId) : null;
+        const pr = s && H.classList.contains('vn-on') ? pomProgress(s) : null;
+        // Points but no base numbers, on the read-only Development specs: open
+        // the table you can type in, once per opening.
+        if (pr && pr.points && !pr.based && !pomAuto[s.id] && box && $('table.pdv', box) && fn('pomSetView')) {
+          pomAuto[s.id] = true;
+          window.pomSetView('graded');                   // redraws through this wrapper
+          return r;
+        }
+        if (pr && pr.points) pomAuto[s.id] = true;   // an empty sheet decides nothing yet: seeding it still lands on the table
+        pomDecor(box);
+      } catch(e){ console.warn('[VN product] pom', e); }
+      return r;
+    };
+    w.__vn998 = true;
+    window.pomSelectStyle = w;
+  })();
+  VN.pomSheet = { decor: pomDecor, progress: pomProgress };
   /* Build 972: Fit is one list of fittings with one "+ Log a fitting".
      A fitting is a round (Proto, SMS1 …): its results (sampleLog), its fit
      notes (fitNotes) and its photos. Logging one fills the classic forms'
@@ -1151,7 +1282,8 @@
     const body = '<div class="vn-fit-form vn-fit-log">'
       + '<label><span>Round</span><select data-f="round">' + rounds.map(r => '<option value="' + esc(r) + '"' + (r === cur ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select></label>'
       + '<label><span>Result</span><select data-f="result"><option value="">Not decided yet</option><option value="approved">Approved</option><option value="revise">Revise</option><option value="rejected">Rejected</option></select></label>'
-      + '<label class="vn-fit-wide"><span>What is off</span><textarea data-f="issue" rows="2" placeholder="e.g. waist tight, sleeve 2 cm long"></textarea></label>'
+      // Build 996: one line per issue; each line is filed as its own fit note.
+      + '<label class="vn-fit-wide"><span>What is off</span><textarea data-f="issue" rows="3" placeholder="e.g. waist tight&#10;sleeve 2 cm long"></textarea><small class="vn-fit-hint">One issue per line. Each line becomes its own fit note.</small></label>'
       + '<label><span>Size tried</span><input data-f="size" value="' + esc(s.baseSize || '') + '"></label>'
       + '<label><span>Pattern note</span><input data-f="note" placeholder="Optional"></label>'
       + '</div>';
@@ -1160,7 +1292,20 @@
       const v = k => { const el = $('[data-f="' + k + '"]', b); return el ? String(el.value || '').trim() : ''; };
       const rd = v('round'), res = v('result'), issue = v('issue'), note = v('note'), size = v('size');
       if (!res && !issue && !note) { call('showToast', 'Pick a result or say what is off', 'warning'); return; }
-      if (issue || note) { if (!call('fnAddFor', sid, rd, size, issue, note)) return; }
+      // Build 996: each line typed in "What is off" is its own fit note, so each
+      // can be marked done on its own. With one line the pattern note goes on
+      // it, as before; with several it is filed as a note of its own.
+      const seen = Object.create(null);
+      const lines = issue.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*\u2022]|\d+[.)])\s+/, '').trim())
+        .filter(l => { const k = l.toLowerCase(); if (!l || seen[k]) return false; seen[k] = 1; return true; });
+      if (lines.length <= 1) { if ((issue || note) && !call('fnAddFor', sid, rd, size, lines[0] || '', note)) return; }
+      else {
+        let n = 0;
+        lines.forEach(l => { if (call('fnAddFor', sid, rd, size, l, '')) n++; });
+        if (note && call('fnAddFor', sid, rd, size, '', note)) n++;
+        if (!n) return;
+        call('showToast', n + ' fit notes filed', 'success');
+      }
       if (res) {
         const r = $('#dp-sr-round'), x = $('#dp-sr-result'), n = $('#dp-sr-note');
         if (r && x) { r.value = rd; x.value = res; if (n) n.value = ''; call('dpAddSampleRound', sid); }

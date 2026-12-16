@@ -76,7 +76,20 @@
   function readiness(s){
     let r; try { r = window.tpReadiness(s); } catch(e){ r = null; }
     if (!r) return { items: [], missing: 0 };
-    return { missing: r.missing, items: (r.items || []).map(i => Object.assign({}, i, { label: lbl(i.label) })) };
+    const items = (r.items || []).map(i => Object.assign({}, i, { label: lbl(i.label) }));
+    // Build 996: open fit notes keep "Fit and pattern" open. One more item on
+    // the Pattern card, only while the style has fit notes not marked done.
+    const open = openFit(s);
+    if (open) items.push({ sec: 'pat', label: 'Fit notes (' + open + ' open)', need: open + (open === 1 ? ' fit note still open' : ' fit notes still open'), ok: false, fit: true });
+    return { missing: items.filter(i => !i.ok).length, items };
+  }
+  const plFit = n => n + (n === 1 ? ' fit note open' : ' fit notes open');
+  /* Build 996: fit notes not marked done (the Fit tab's own records). */
+  function openFit(s){ return ((s && s.fitNotes) || []).filter(n => n && n.status !== 'Resolved' && String(n.issue || n.note || '').trim()).length; }
+  /* "Needs a, b" for a row; an open-fit item reads as its own phrase. */
+  function needs(list){
+    const plain = list.filter(i => !i.need), own = list.filter(i => i.need).map(i => i.need);
+    return [plain.length ? 'Needs ' + plain.map(i => i.label.toLowerCase()).join(', ') : ''].concat(own).filter(Boolean).join(' · ');
   }
   function revLine(s){
     let last = null, pend = [];
@@ -86,6 +99,17 @@
     if (!last) return rev + ', not sent to a factory yet';
     let when = ''; try { when = window.veniaDate(last.at); } catch(e){ when = String(last.at || '').slice(0, 10); }
     return rev + ', sent ' + when + (pend.length ? ', with ' + pend.length + ' change' + (pend.length > 1 ? 's' : '') + ' since' : '');
+  }
+  /* Build 998: Measurements once the base size is in. The factory check
+     (classic tpReadiness) still wants every size graded; the row says how
+     far it got instead of "Needs base size measured, graded across…".
+     Returns null while the base column is empty (the classic words stand). */
+  function pomLine(s){
+    const pr = VN.pomSheet && VN.pomSheet.progress ? VN.pomSheet.progress(s) : null;
+    if (!pr || !pr.based) return null;
+    const n = pr.left, setBase = !String(s.baseSize || '').trim();
+    if (n) return 'Base size done, ' + n + (n === 1 ? ' size' : ' sizes') + ' to grade';
+    return setBase ? 'All sizes graded. Set ' + pr.baseSz + ' as the base size on the pattern card' : 'All sizes graded';
   }
   const tc = () => document.getElementById('techpack-content');
   const issueBtn = () => { const t = tc(); return t ? $('.tpbar button[onclick^="tpIssue"]', t) : null; };
@@ -124,7 +148,7 @@
       const nx = nextMissing(miss, V.focus);
       return '<div class="vn-tp-card vn-tp-focus">'
         + '<div class="vn-tp-fbar"><button type="button" class="vn-tp-back" data-a="list">‹ Checklist</button>'
-        + '<div class="vn-tp-ft"><b>' + esc(SEC_NAME[V.focus] || 'Section') + '</b><small>' + esc(!mine.length ? 'Optional for the factory' : left.length ? 'Still needs: ' + left.map(i => i.label.toLowerCase()).join(', ') : 'Done') + '</small></div>'
+        + '<div class="vn-tp-ft"><b>' + esc(SEC_NAME[V.focus] || 'Section') + '</b><small>' + esc(!mine.length ? 'Optional for the factory' : left.length ? ((V.focus === 'pom' && pomLine(s)) || needs(left).replace(/^Needs /, 'Still needs: ')) : 'Done') + '</small></div>'   // Builds 996 and 998
         + (nx ? '<button type="button" class="vn-tp-b" data-a="go" data-sec="' + esc(nx.sec) + '">Next: ' + esc(SEC_NAME[nx.sec] || nx.label) + '</button>' : '<button type="button" class="vn-tp-b" data-a="list">Done</button>')
         + '<button type="button" class="vn-dots vn-tp-dots vn-tp-fdots" aria-label="Preview, PDF and more" aria-haspopup="menu" data-a="more">…</button>'
         + '</div></div>';
@@ -151,14 +175,16 @@
       const its = items.filter(x => st.secs.some(y => y[0] === x.sec));
       const left = its.filter(x => !x.ok).length;
       h += '<div class="vn-tp-step"><div class="vn-tp-sh"><span class="vn-tp-n' + (its.length && !left ? ' done' : '') + '">' + (its.length && !left ? '✓' : (i + 1)) + '</span>'
-        + '<span>' + esc(st.n) + '</span><em>' + (its.length ? (left ? left + ' to do' : 'Done') : '') + '</em></div><div class="vn-list">';
+        + '<span>' + esc(st.n) + '</span><em>' + (its.length ? (left ? (left === 1 && its.some(x => x.fit) ? plFit(openFit(s)) : left + ' to do') : 'Done') : '') + '</em></div><div class="vn-list">';   // Build 996
       st.secs.forEach(x => {
         const sec = x[0], m = items.filter(y => y.sec === sec), l = m.filter(y => !y.ok);
         const snd = sec === 'cost' ? sendState(s) : null;
+        // Build 998: Measurements with the base size in reads as started, not as not done.
+        const pl = sec === 'pom' && l.length ? pomLine(s) : null;
         const state = snd ? '<span class="' + (snd.warn ? 'vn-tp-todo' : 'vn-tp-ok vn-tp-sent') + '">' + esc(snd.t) + '</span>'
-          : !m.length ? '<span class="vn-tp-opt">Optional</span>' : l.length ? '<span class="vn-tp-todo">' + l.length + ' to do</span>' : '<span class="vn-tp-ok">✓</span>';
-        const sub = l.length ? 'Needs ' + l.map(y => y.label.toLowerCase()).join(', ') : x[2];
-        h += '<button type="button" class="vn-row vn-tp-row" data-a="go" data-sec="' + sec + '"><span class="vn-tp-rn"><b>' + esc(x[1]) + '</b><small' + (l.length ? ' class="warn"' : '') + '>' + esc(sub) + '</small></span><span class="vn-rt">' + state + '</span><i aria-hidden="true">›</i></button>';
+          : !m.length ? '<span class="vn-tp-opt">Optional</span>' : pl ? '<span class="vn-tp-start">Started</span>' : l.length ? '<span class="vn-tp-todo">' + (l.length === 1 && l[0].fit ? openFit(s) + ' open' : l.length + ' to do') + '</span>' : '<span class="vn-tp-ok">✓</span>';   // Builds 996 and 998
+        const sub = pl || (l.length ? needs(l) : x[2]);   // Build 996: needs() names open fit notes; Build 998: base size line
+        h += '<button type="button" class="vn-row vn-tp-row" data-a="go" data-sec="' + sec + '"><span class="vn-tp-rn"><b>' + esc(x[1]) + '</b><small' + (l.length && !pl ? ' class="warn"' : '') + '>' + esc(sub) + '</small></span><span class="vn-rt">' + state + '</span><i aria-hidden="true">›</i></button>';
       });
       h += '</div></div>';
     });
@@ -259,6 +285,8 @@
     const h = none ? emptyHtml() : cardHtml(s);
     if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
     fitDoc();
+    // Build 998: the pack's measurement table gets the same plain sheet as Fit.
+    if (VN.pomSheet && VN.pomSheet.decor) { try { VN.pomSheet.decor(tc()); } catch(e){ console.warn('[VN techpack] pom', e); } }
   }
 
   /* Build 764: on a narrow screen the factory copy (a 760px-wide document)

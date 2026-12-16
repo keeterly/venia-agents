@@ -808,6 +808,9 @@
     const w = n.filter(x => x.k !== 'issue').map(x => x.w), iss = n.filter(x => x.k === 'issue').map(x => x.w);
     return [w.length ? 'Needs ' + andList(w) : '', iss.join('. ')].filter(Boolean).join('. ');
   }
+  // Build 1000: Today names a post going out today in the words its sheet uses.
+  VN.socPostState = (p) => safe(() => p.status === 'published' ? 'Posted'
+    : liveOf(p.id) ? 'Live on Instagram, mark it posted' : (needsLine(needs(p)) || 'Ready to post'), '');
   function socPlan(){
     const camp = socCampId();
     const all = socPosts().filter(p => !camp || p.campaignId === camp);
@@ -827,6 +830,17 @@
     return { all, planned: items, loose, posted: all.filter(p => p.status === 'published').length, camp: cn };
   }
   const trouble = (x) => x.late || x.n.length > 0 || x.clash > 0;
+  /* Build 999: one word for where a post stands, read by the post's sheet,
+     the calendar list, the grid and Today, so a post never reads "Ready" in
+     one place and "draft" in another. Display only; the stored status stays. */
+  function postWord(p, x){
+    if (!p) return '';
+    if (p.status === 'published') return 'Posted';
+    if (p.status === 'archived') return 'Archived';
+    if (p.status === 'proposed') return 'Suggested';
+    return (x && x.n ? x.n : needs(p)).length ? 'Planned' : 'Ready';
+  }
+  VN.socPostWord = (p) => safe(() => postWord(p), '');
   const openCap = (id) => { socOpenPost(id); setTimeout(() => { const t = document.getElementById('soc-p-cap'); if (t) try { t.focus(); } catch(e){} }, 80); };
   let mkNx = null;
   /* Build 817: planned posts that went live on Instagram (paired by caption,
@@ -976,6 +990,9 @@
     $$('.soc-grid .soc-tile[data-plan="1"]', sc).forEach(t => {
       const x = m[t.dataset.id], w = x ? tileWord(x) : '';
       if ((t.getAttribute('data-vn-miss') || '') !== w) { if (w) t.setAttribute('data-vn-miss', w); else t.removeAttribute('data-vn-miss'); }
+      // Build 999: a ready tile says "Ready", the word its sheet, the calendar and Today use.
+      const rd = !!(x && !w && !x.late && postWord(x.p, x) === 'Ready');
+      if (t.hasAttribute('data-vn-ready') !== rd) { if (rd) t.setAttribute('data-vn-ready', ''); else t.removeAttribute('data-vn-ready'); }
       const lt = !!(x && x.late);
       if (t.hasAttribute('data-vn-late') !== lt) { if (lt) t.setAttribute('data-vn-late', ''); else t.removeAttribute('data-vn-late'); }
       const k = $('.soc-tile-bot > .soc-chip:first-child', t);
@@ -1134,7 +1151,7 @@
           const want = pic ? '<img src="' + esc(pic) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i>No photo</i>';
           if (th.__h !== want) { th.__h = want; th.innerHTML = want; }
           const chips = $$(':scope > .soc-chip', b), st = chips[chips.length - 1];
-          const word = p.status === 'published' ? 'Posted' : p.status === 'proposed' ? 'Suggested' : x && x.n.length ? 'Planned' : 'Ready';
+          const word = postWord(p, x);   // Build 999: the shared word
           if (st && st !== chips[0] && st.textContent !== word) st.textContent = word;
         }
         const w = x && trouble(x) ? (x.late ? 'Was due, not marked as posted' : x.n.length ? needsLine(x.n) : 'Same day as another post') : '';
@@ -1363,6 +1380,10 @@
     else st = { text: 'Ready for ' + when, sub: 'It has a photo, a caption and a date.', label: 'Ready to post', act: 'ready' };
     // the classic "Blocked: No asset assigned" box says the same thing
     // Build 817: the panel above says it is posted; the classic note about it goes.
+    // Build 999: the classic "Status draft" line says the shared word ("Ready", "Planned", "Posted").
+    const stLine = $$(':scope > div', body).find(el => el.firstChild && el.firstChild.nodeType === 3 && /^Status\s*$/.test(el.firstChild.data) && el.querySelector(':scope > b'));
+    const stB = stLine && stLine.querySelector(':scope > b'), stW = postWord(p, x);
+    if (stB && stW && stB.textContent !== stW) stB.textContent = stW;
     const pubNote = $$(':scope > .soc-empty', body).find(b => /^This post is already published/.test(txt(b)));
     if (pubNote) setCls(pubNote, 'vn-mk-off', true);
     const box = $$(':scope > .soc-empty', body).find(b => /^Blocked/.test(txt(b)));

@@ -95,6 +95,15 @@ html.vn-on[data-vn-screen="cp"] #vci-pill{ display:none !important; }
 .vn-td-gh + .vn-td-setup{ margin-top:0; }
 html.vn-on .vn-td-hidcol{ display:none !important; }
 .vn-td-moremods{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0 16px; margin-top:6px; }
+/* Build 1000: the one cash line under the headline: quiet, one tap to Money's cash calendar */
+.vn-td-cash{ display:flex; align-items:center; gap:8px; width:100%; min-height:44px; margin:6px 0 0; padding:0 2px; border:0; background:none; font:inherit; color:var(--vn-ink,#000);
+  cursor:pointer; text-align:left; text-transform:none; letter-spacing:0; box-sizing:border-box; }
+.vn-td-cash:focus-visible{ outline:2px solid #000; outline-offset:2px; border-radius:8px; }
+.vn-td-cash-b{ flex:1 1 auto; min-width:0; display:flex; align-items:baseline; gap:8px; }
+.vn-td-cash-t{ flex:none; font-size:15px; font-weight:500; }
+.vn-td-cash.bad .vn-td-cash-t{ color:var(--vn-red,#c8102e); }
+.vn-td-cash-s{ flex:1 1 auto; min-width:0; font-size:13px; color:var(--vn-grey,#6b6b6b); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width:680px){ .vn-td-cash{ padding:4px 2px; } .vn-td-cash-b{ flex-direction:column; gap:2px; } .vn-td-cash-t{ flex:none; } }
 /* sheets */
 .vn-td-sh p{ margin:0 0 12px; font-size:15px; line-height:1.45; color:#222; }
 .vn-td-sh .vn-td-k{ font-size:13px; color:#6b6b6b; margin:0 0 6px; }
@@ -243,7 +252,63 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       r.detail = gaps || (r.nextItem ? 'A step due soon' : '');
       r.rawWhen = r.check && r.check.tone === 'bad' ? r.check.short : '';
       r.when = niceWhen(r.rawWhen);
+      // Build 1000: a confirmed run still needs you while it has gaps (fabric
+      // not ordered, work orders without a rate...), not only while it's late.
+      // It leaves Needs you once rsMissing is empty. Only while the classic row
+      // the gaps come from is still on the list (not snoozed or dropped).
+      let st = 'draft'; try { st = fn('rsStatusFor') ? window.rsStatusFor(po) : 'draft'; } catch(e){}
+      if (gaps && (r.keys.miss || r.keys.plan) && ['draft', 'cancelled', 'received'].indexOf(st) < 0) r.hot = true;
     });
+    // Build 1000: two runs of the same style read apart by fabric or colour.
+    const seenT = {};
+    out.forEach(r => { if (r.run) seenT[r.title] = (seenT[r.title] || 0) + 1; });
+    out.forEach(r => {
+      if (!r.run || seenT[r.title] < 2) return;
+      let s = null; try { s = fn('rsStyle') ? window.rsStyle(r.run) : null; } catch(e){}
+      const it = (r.run.items || [])[0] || {};
+      const tag = String((s && (s.fabric || s.fabrication || s.colour || s.color)) || it.colour || it.color || r.run.season || '').trim();
+      if (tag) r.title += ' · ' + tag;
+    });
+    const seen2 = {};
+    out.forEach(r => { if (r.run) seen2[r.title] = (seen2[r.title] || 0) + 1; });
+    out.forEach(r => {
+      if (!r.run || seen2[r.title] < 2) return;
+      const d = String(r.run.inStockBy || '').slice(0, 10), n = r.run.units || r.run.qty;
+      let dd = ''; try { dd = d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''; } catch(e){}
+      r.title += dd ? ' · in stock ' + dd : n ? ' · ' + n + ' units' : '';
+    });
+    // Build 1000: a post planned for today and not posted yet needs you, with
+    // what it still needs in Social's own words ("Needs a photo", "Ready to
+    // post"). The classic list has it as a quiet row ('mkp|id'); a post made
+    // since the classic list was drawn gets its own row. Snoozed or dropped
+    // posts stay off.
+    const postIds = Object.create(null);
+    if (modOn('social')) {
+      const t0 = ymdOf(new Date()), posts = (window.STATE && Array.isArray(STATE.mkPosts)) ? STATE.mkPosts.filter(Boolean) : [];
+      const dayOf = (p) => { try { return String((fn('socWhen') && window.socWhen(p)) || '').slice(0, 10); } catch(e){ return ''; } };
+      const state = (p) => { try { return VN.socPostState ? VN.socPostState(p) : ''; } catch(e){ return ''; } };
+      const isToday = (p) => p && ['published', 'archived'].indexOf(String(p.status || '')) < 0 && dayOf(p) === t0;
+      const known = Object.create(null);
+      (window.__todayAll || window.__todayItems || []).forEach(i => { if (i && i.key) known[i.key] = 1; });
+      const asPost = (r, p) => {
+        const s = state(p);
+        r.post = p; r.hot = true; r.calm = true; r.mod = 'social';
+        r.title = plain(p.title || '') || 'A post';
+        r.detail = s || 'Planned post'; r.sub = 'Social · ' + r.detail;
+        r.rawWhen = 'Today'; r.when = 'Today';
+        postIds[p.id] = 1;
+      };
+      out.forEach(r => {
+        const k = String(r.item && r.item.key || '').split('|');
+        if (k[0] !== 'mkp' || !k[1]) return;
+        const p = posts.find(x => x.id === k[1]);
+        if (isToday(p)) asPost(r, p);
+      });
+      posts.forEach(p => {
+        if (!isToday(p) || postIds[p.id] || known['mkp|' + p.id]) return;
+        const r = { key: '', mod: 'social' }; asPost(r, p); out.push(r);
+      });
+    }
     // Build 811: "N buyers to approach today" names only buyers who do not
     // already have their own row above it, and goes when none are left.
     const own = Object.create(null);
@@ -260,7 +325,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       r.sub = LABEL(r.mod) + ' · ' + short(r.detail);
     }
     const rows = out.filter(r => r.mod !== 'settings');
-    return { rows, setup: out.filter(r => r.mod === 'settings'), needs: rows.filter(r => r.hot), later: rows.filter(r => !r.hot) };
+    return { rows, setup: out.filter(r => r.mod === 'settings'), needs: rows.filter(r => r.hot), later: rows.filter(r => !r.hot), postIds };
   }
 
   /* ── drawing ──────────────────────────────────────────────────────────── */
@@ -294,8 +359,8 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     return '<button type="button" class="vn-row vn-td-row vn-g-row" data-r="' + esc(id) + '"' + (r.key ? ' data-k="' + esc(r.key) + '"' : '') + '>'
       + '<span class="vn-td-ic" aria-hidden="true">' + icn + '</span>'
       + '<span class="vn-td-b"><span class="vn-td-t">' + esc(r.title) + '</span><span class="vn-td-m">'
-      + (r.when ? '<span class="vn-td-wm' + (r.hot ? ' hot' : '') + '">' + esc(r.when) + (sub ? ' · ' : '') + '</span>' : '') + esc(sub) + '</span></span>'
-      + (r.when ? '<span class="vn-td-w' + (r.hot ? ' hot' : '') + '">' + esc(r.when) + '</span>' : '')
+      + (r.when ? '<span class="vn-td-wm' + (r.hot && !r.calm ? ' hot' : '') + '">' + esc(r.when) + (sub ? ' · ' : '') + '</span>' : '') + esc(sub) + '</span></span>'
+      + (r.when ? '<span class="vn-td-w' + (r.hot && !r.calm ? ' hot' : '') + '">' + esc(r.when) + '</span>' : '')
       + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
   }
   /* The modules, as grouped lists (Run · Make · Core). A row says what waits
@@ -567,6 +632,8 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     return d.toLocaleDateString('en-US', n > 300 ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
   }
   function later(code){ return () => { try { (new Function(code))(); } catch(e){ console.warn('[VN today] open', e); } }; }
+  // Build 1000: a post's own sheet in Social, the same route its Coming up row takes.
+  function openPost(id){ later("cpGoto('mk');setTimeout(function(){agNavGo('mk','social');setTimeout(function(){try{socOpenPost(" + JSON.stringify(String(id)) + ")}catch(e){}},220)},150)")(); }
   function comingUp(M){
     const S = window.STATE || {}, arr = (a) => Array.isArray(a) ? a.filter(Boolean) : [];
     const now = new Date(), t0 = ymdOf(now), end = new Date(now); end.setDate(end.getDate() + AHEAD);
@@ -626,12 +693,14 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     // Build 938: Social plans posts in mkPosts now (the old calendar is
     // empty), so the coming posts are listed from there too.
     if (modOn('social')) arr(S.mkPosts).forEach(p => {
-      if (!p || ['published', 'archived'].indexOf(String(p.status || '')) >= 0 || onList['mkp|' + p.id]) return;
+      if (!p || ['published', 'archived'].indexOf(String(p.status || '')) >= 0 || onList['mkp|' + p.id] || (M.postIds && M.postIds[p.id])) return;   // Build 1000: today's posts sit in Needs you
       let w = ''; try { w = fn('socWhen') ? window.socWhen(p) : ''; } catch(e){ w = ''; }
       const d = day10(w); if (!d) return;
       // Build 948: ready means it has a photo and a caption, not an approval step.
       let ready = false; try { ready = !!(fn('socThumb') && window.socThumb(p)) && !!String(((fn('socVariant') && window.socVariant(p)) || {}).caption || '').trim(); } catch(e){}
-      put({ date: d, title: plain(p.title || 'A post'), sub: 'Social · ' + (ready ? 'Ready to post' : 'Planned post'),
+      // Build 999: the same word as the post's sheet, the grid and the calendar.
+      let word = ''; try { word = VN.socPostWord ? VN.socPostWord(p) : ''; } catch(e){ word = ''; }
+      put({ date: d, title: plain(p.title || 'A post'), sub: 'Social · ' + (word || (ready ? 'Ready' : 'Planned')),
         mod: 'social', open: later("cpGoto('mk');setTimeout(function(){agNavGo('mk','social');setTimeout(function(){try{socOpenPost(" + q(p.id) + ")}catch(e){}},220)},150)") });
     });
     if (modOn('social')) arr(S.mkCalendar).forEach(e => {
@@ -655,7 +724,12 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const su = setupState();
     const M = model(), UP = comingUp(M);
     const upSig = UP.map(o => o.date + o.title + o.sub).join('|') + ymdOf(new Date());
-    const sig = [window.__todayItems, claude(), txt('cpl-season'), txt('cpl-stat-orders'), txt('cpl-stat-quotes'), txt('cpl-stat-leads'),
+    // Build 1000: one quiet cash line from Money's 90-day cash calendar, for
+    // whoever has Money (the same veniaModOn check as Today's other Money
+    // rows). No bank connected, no forecast: no line.
+    let cash = null;
+    try { cash = modOn('money') && VN.moneyCash ? VN.moneyCash.line() : null; } catch(e){ cash = null; }
+    const sig = [window.__todayItems, claude(), cash ? cash.text + cash.sub : '', M.needs.map(r => r.title + r.sub + r.when).join('|'), txt('cpl-season'), txt('cpl-stat-orders'), txt('cpl-stat-quotes'), txt('cpl-stat-leads'),
       (document.getElementById('hm-mods') || {}).__html, laterOpen, JSON.stringify(groupOpen), JSON.stringify(su), hiddenMods().join(','), upSig,
       (() => { try { const w = VN.weekPlan && VN.weekPlan.today(); return w ? w.key + w.sub : ''; } catch(e){ return ''; } })()];
     if (!force && lastSig && root.firstChild && sig.every((v, n) => v === lastSig[n])) return;
@@ -677,6 +751,9 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     else head = count + (count === 1 ? ' thing needs you' : ' things need you') + (overdue ? ', ' + overdue + ' overdue.' : '.');
     if (cN) head += ' <span>And ' + cN + ' change' + (cN === 1 ? '' : 's') + ' from Claude to look at.</span>';
     let list = '';
+    if (cash) list += '<button type="button" class="vn-td-cash' + (cash.tone ? ' ' + cash.tone : '') + '" data-cash="1">'
+      + '<span class="vn-td-cash-b"><span class="vn-td-cash-t">' + esc(cash.text) + '</span><span class="vn-td-cash-s">' + esc(cash.sub) + '</span></span>'
+      + '<span class="vn-td-chev" aria-hidden="true">›</span></button>';
     if (cN) list += '<div class="vn-list vn-td-list" style="margin-top:14px"><button type="button" class="vn-row vn-td-row" data-claude="1"><span class="vn-td-ic vn-claude" aria-hidden="true">✦</span>'
       + '<span class="vn-td-b"><span class="vn-td-t">From Claude</span><span class="vn-td-m">' + cN + ' proposed change' + (cN === 1 ? '' : 's') + ', nothing applied until you say yes</span></span>'
       + '<span class="vn-td-chev" aria-hidden="true">›</span></button></div>';
@@ -788,6 +865,8 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
   function openRow(r){
     const i = r.item;
     if (r.up) { VN.closeSheet(); arm('', r.title); r.open(); VN.schedule(); return; }
+    // Build 1000: today's post opens the post itself (as its Coming up row did).
+    if (r.post) { VN.closeSheet(); arm(r.key || '', r.title); openPost(r.post.id); VN.schedule(); return; }
     if (r.run) return openRun(r);
     // A row the classic Today handles in its own sheet (Build 701/716): open
     // that sheet, the classic row's tap, with the row's Done / Snooze / Drop
@@ -832,7 +911,9 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
   }
   function openRun(r){
     const po = r.run, ch = r.check, body = document.createElement('div'); body.className = 'vn-td-sh';
-    let h = '<p class="vn-td-k">' + esc(runKind(po).replace(/^./, c => c.toUpperCase())) + (po.vendor ? ' · ' + esc(po.vendor) : '') + (po.season ? ' · ' + esc(po.season) : '') + (r.hot ? ' · needs you' : '') + '</p>';
+    // Build 999: the run's state in the same word as its run page and Production ("Getting ready").
+    let sw = ''; try { sw = fn('rsStateWord') ? window.rsStateWord(po) : ''; } catch(e){ sw = ''; }
+    let h = '<p class="vn-td-k">' + esc(runKind(po).replace(/^./, c => c.toUpperCase())) + (sw ? ' · ' + esc(sw) : '') + (po.vendor ? ' · ' + esc(po.vendor) : '') + (po.season ? ' · ' + esc(po.season) : '') + (r.hot ? ' · needs you' : '') + '</p>';
     // Build 811: the warning in one line; the full reason one tap away.
     if (ch && ch.text) h += '<p class="vn-td-warn"' + (ch.tone === 'bad' ? ' style="color:#c8102e"' : '') + '>' + esc(niceWhen(ch.short) || ch.text)
       + (ch.short && ch.short !== ch.text ? ' <button type="button" class="vn-td-why" aria-expanded="false" aria-label="Why">ⓘ</button>' : '') + '</p>'
@@ -917,6 +998,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const t = ev.target.closest('button'); if (!t || !root.contains(t)) return;
     if (t.classList.contains('vn-dots')) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } openMenu(t); return; }
     if (t.dataset.add) { addSheet(); return; }
+    if (t.dataset.cash) { arm('', 'Cash'); try { VN.moneyCash.open(); } catch(e){ console.warn('[VN today] cash', e); } return; }   // Build 1000
     if (t.dataset.wp) { try { const w = VN.weekPlan && VN.weekPlan.today(); if (w) w.run(); } catch(e){} return; }
     if (t.dataset.claude) { const p = document.getElementById('vci-pill'); if (p) p.click(); else if (window.veniaClaudeInbox) window.veniaClaudeInbox.open(); return; }
     if (t.dataset.setup) { runSetup(t.dataset.setup); return; }
