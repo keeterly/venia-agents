@@ -8,7 +8,7 @@
        account, the picker key and the upload folder; ONE black button, the
        first thing still missing (else Upload a file); the setup steps sit
        behind ⓘ; Test the picker in "…".
-     · CLO3D: a list, not a wall of empty "No CLO3D file" tiles. Linked files
+     · CLO3D (only while CLO Connect is off, Build 1013): a list, not a wall of empty "No CLO3D file" tiles. Linked files
        first, then the rest; tap a product opens it (as before); "…" on a row
        links or updates the file and adds the render picture.
      · Care label: one title, the explanation behind ⓘ, one column on a phone,
@@ -153,6 +153,20 @@
   const STAT = { draft: 'Draft render', review: 'In review', approved: 'Approved' };
   function paintClo(){
     const page = document.getElementById('page-clo3d'); if (!page) return;
+    // Build 1013: with CLO Connect on, this page IS CLO Connect (Build 954):
+    // Get CLO plug-in, how to install it, and every version sent from CLO,
+    // linked or not, with earlier typed links folded underneath. The typed-link
+    // list below hid all of that in the new design; it now shows only while
+    // CLO Connect is off.
+    const cloOn = (() => { try { return typeof window.veniaModOn === 'function' && window.veniaModOn('cloconnect'); } catch(e){ return false; } })();
+    if (cloOn) {
+      page.classList.remove('vn-cx-clo');
+      const old = $(':scope > .vn-cx-clolist', page); if (old) old.remove();
+      head(page, 'clo3d-connect', '3D', 'Every version sent from CLO, newest first',
+        { title: '3D', html: '<p class="vn-body">Get the CLO plug-in here once, add it in CLO under Plugins, and pair it with the code it shows. Each computer that runs CLO pairs once.</p>'
+          + '<p class="vn-body">Everything sent from CLO is listed here, newest first: All, On a product, or Not linked yet. Each product’s own 3D row shows just its versions.</p>' }, null);
+      return;
+    }
     page.classList.add('vn-cx-clo');
     const styles = (ST().styles || []).filter(s => s && s.status !== 'archived');
     const linked = styles.filter(s => s.cloFile), rest = styles.filter(s => !s.cloFile);

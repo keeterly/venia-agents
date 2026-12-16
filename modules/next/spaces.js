@@ -164,7 +164,8 @@
     // On this device: Face ID, and (with Product on) the CLO plug-in.
     const fid = safe(() => !!localStorage.getItem('venia_faceid_cred'), false);
     out.push({ k: 'faceid', part: 'device', name: 'Face ID', what: 'Unlock with Face ID on this device', st: fid ? { w: 'On', tone: 'ok' } : { w: 'Off', tone: '' }, fix: 'Open', act: 'security' });
-    if (modsOn('product')) out.push({ k: 'clo', part: 'device', name: 'CLO plug-in', what: 'Paired once on each computer that runs CLO', st: { w: 'Per computer', tone: '' }, fix: 'Open', act: 'clo' });
+    // Build 1014: shown when CLO Connect is on; opens Product > 3D, where the plug-in, its install steps and every upload are.
+    if (modsOn('product') && modsOn('cloconnect')) out.push({ k: 'clo', part: 'device', name: 'CLO plug-in', what: 'Get it, pair each computer that runs CLO, and see every upload', st: { w: 'Per computer', tone: '' }, fix: 'Open', act: 'clo' });
     // coreOS keys (Build 968): the platform owner's; brands never set these.
     const KS = VN.coreKeys;
     if (KS && KS.admin()) {
