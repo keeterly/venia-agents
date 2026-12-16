@@ -691,23 +691,32 @@
     const o = ((window.STATE && STATE.slOrders) || []).find(x => x && x.id === oid);
     if (!o || !has('rsConfirmRuns') || !has('rsConfirmCheck')) return;
     const ready = [], skip = [];
-    draftRuns(o).forEach(x => { const g = safe(() => rsConfirmCheck(x.r.id), null); if (g === null) return; if (g) skip.push(Object.assign({ why: g.why }, x)); else ready.push(x); });
+    // Build 1002: a run whose calendar lands after its delivery is listed on
+    // its own and left out of the main button, with the day it really lands.
+    const miss = [];
+    draftRuns(o).forEach(x => { const g = safe(() => rsConfirmCheck(x.r.id), null); if (g === null) return; if (g) { skip.push(Object.assign({ why: g.why }, x)); return; }
+      const ck = has('rsDeliveryCheck') ? safe(() => rsDeliveryCheck(x.r), null) : null;
+      if (ck && ck.tone === 'bad') miss.push(Object.assign({ ck }, x)); else ready.push(x); });
     const due = o.deliveryDate || o.shipStart || '';
     const row = (x, sub, warn) => '<button type="button" class="vn-row vn-tr-row" data-run="' + esc(x.r.id) + '"><span class="vn-tr-sn"><b>' + esc(x.nm) + '</b><small' + (warn ? ' class="vn-tr-warn"' : '') + '>' + esc(sub) + '</small></span><i aria-hidden="true">›</i></button>';
     const late = (x) => !!(due && x.r.inStockBy && x.r.inStockBy > due);
     const t = new Date(), today = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
     const past = (x) => !!(x.r.inStockBy && x.r.inStockBy < today);
     const n = ready.length, runs = (k) => k + (k === 1 ? ' run' : ' runs');
-    const html = '<p class="vn-tr-cf">' + (n ? 'Each moves from Getting ready to Confirmed, as if you confirmed it on its page. Nothing is sent to the factory, and Money doesn’t change.' : 'Each of these needs one thing first. Open a run to add it.') + '</p>'
+    const html = '<p class="vn-tr-cf">' + (n ? 'Each moves from Getting ready to Confirmed, as if you confirmed it on its page. Nothing is sent to the factory, and Money doesn’t change.' : miss.length ? 'Their calendars land after this order’s delivery. Confirm them only if the delivery can move.' : 'Each of these needs one thing first. Open a run to add it.') + '</p>'
       + (n ? '<div class="vn-tr-h">' + esc('Confirms ' + runs(n)) + '</div><div class="vn-list">' + ready.map(x => row(x, (x.r.inStockBy ? 'In stock by ' + date(x.r.inStockBy) : 'Ready') + (past(x) ? ', a date already past' : late(x) ? ', after the ' + date(due) + ' delivery' : ''), late(x) || past(x))).join('') + '</div>' : '')
+      + (miss.length ? '<div class="vn-tr-h">' + esc(runs(miss.length) + ' won’t make the delivery') + '</div><div class="vn-list">' + miss.map(x => row(x, (x.ck.lands ? 'Lands ' + date(x.ck.lands) + '. ' : '') + (x.ck.short || 'Late') + '. Open it to plan from today or move the date.', true)).join('') + '</div>' : '')
       + (skip.length ? '<div class="vn-tr-h">' + esc('Skips ' + runs(skip.length)) + '</div><div class="vn-list">' + skip.map(x => row(x, x.why, true)).join('') + '</div>' : '');
-    const b = VN.sheet(n ? 'Confirm ' + runs(n) + '?' : 'No runs ready to confirm', html, n ? { action: { label: 'Confirm ' + n, run: () => {
-      const res = safe(() => rsConfirmRuns(ready.map(x => x.r.id)), { done: [], skipped: [] });
+    const go = (list) => () => {
+      const res = safe(() => rsConfirmRuns(list.map(x => x.r.id)), { done: [], skipped: [] });
       VN.closeSheet();
       const k = res.done.length, left = skip.length + res.skipped.length;
       if (has('showToast')) showToast(k ? 'Confirmed ' + runs(k) + (left ? '. ' + left + ' still ' + (left === 1 ? 'needs' : 'need') + ' something first' : '') : 'Nothing was confirmed', k ? 'success' : undefined);
       const mm = document.getElementById('sl-ord-modal'); if (mm) trailPanel(mm, o);
-    } } } : {});
+    };
+    const opts = n ? { action: { label: 'Confirm ' + n, run: go(ready) } } : miss.length ? { action: { label: 'Confirm anyway', run: go(miss) } } : {};
+    if (n && miss.length) opts.more = [{ label: 'Confirm the late ' + runs(miss.length) + ' too', run: go(ready.concat(miss)) }];
+    const b = VN.sheet(n ? 'Confirm ' + runs(n) + '?' : miss.length ? 'These runs won’t make the delivery' : 'No runs ready to confirm', html, opts);
     if (b) b.addEventListener('click', ev => { const r = ev.target.closest('[data-run]'); if (r) openRun(r.dataset.run); });
   }
   function trailPanel(m, o){
