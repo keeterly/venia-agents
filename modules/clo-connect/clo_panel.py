@@ -161,6 +161,56 @@ def forget_computer():
         pass
 
 
+# Build 1021: the first send of a CLO file picks its product; later sends of
+# the same file go to it without asking. Kept on this computer only, by a hash
+# of the workspace and the file's path, and never sent to coreOS.
+def product_memory_file():
+    return Path(os.environ.get("APPDATA") or Path.home()) / "coreOS" / "clo-products.json"
+
+
+def project_key(workspace):
+    try:
+        raw = importlib.import_module("utility_api").GetProjectFilePath()
+        if not raw or raw == "NULL":
+            return ""
+        path = str(Path(raw).resolve()).lower()
+    except Exception:
+        return ""
+    from hashlib import sha256
+    return sha256((str(workspace) + "|" + path).encode("utf-8")).hexdigest()
+
+
+def load_products_memory():
+    try:
+        data = json.loads(product_memory_file().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def recall_product(key):
+    entry = load_products_memory().get(key) if key else None
+    return entry.get("id") if isinstance(entry, dict) and isinstance(entry.get("id"), str) else None
+
+
+def remember_product(key, product_id):
+    if not key:
+        return
+    data = load_products_memory()
+    if product_id:
+        data[key] = {"id": product_id, "at": time.time()}
+    else:
+        data.pop(key, None)
+    # Keep the newest 300 files.
+    keep = sorted(data.items(), key=lambda item: -float((item[1] or {}).get("at", 0)))[:300]
+    try:
+        path = product_memory_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(keep)), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def computer_name():
     return re.sub(r"[^A-Za-z0-9 ._()-]", "", socket.gethostname() or "")[:60]
 
@@ -298,6 +348,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         gui_api.SetWidgetVisible(reset, name not in ("start", "upload"))
         gui_api.SetWidgetVisible(tools, name in ("start", "done"))
         gui_api.SetWidgetVisible(secondary, name != "upload")
+        gui_api.SetWidgetVisible(change, name == "review" and bool(state.get("products")) and bool(state.get("computer")))
 
     def start():
         if "folder" in state:
@@ -357,23 +408,63 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             return False
         save_computer(computer, answer.get("until"))
         style = ""
+        state.pop("products", None)
+        state.pop("remembered", None)
         if answer.get("live"):
             products = device_request(supabase_url, computer, "products").get("products") or []
             if products:
-                names = ["Not linked yet"] + [compact_name(p) for p in products]
-                choice = gui_api.AskChoice(TITLE, "Send this version to", names, 0)
-                if choice is None or choice < 0:
-                    show("Nothing was sent. Click Check my garment when you're ready.")
-                    return False
-                if choice > 0:
-                    style = products[choice - 1]["id"]
+                state["products"] = products
+                state["project_key"] = project_key(answer.get("workspace", ""))
+                known = recall_product(state["project_key"])
+                if any(p.get("id") == known for p in products):
+                    style = known
+                    state["remembered"] = True
+                else:
+                    choice = gui_api.AskChoice(TITLE, "Send this version to", ["Not linked yet"] +
+                                               [compact_name(p) for p in products], 0)
+                    if choice is None or choice < 0:
+                        show("Nothing was sent. Click Check my garment when you're ready.")
+                        return False
+                    if choice > 0:
+                        style = products[choice - 1]["id"]
+                        remember_product(state["project_key"], style)
+        return send_to(style)
+
+    def send_to(style):
         state["secret"] = secrets.token_hex(32)
-        sent = device_request(supabase_url, computer, "send",
+        state["style"] = style
+        sent = device_request(supabase_url, state["computer"], "send",
                               extra={"X-CLO-Send": state["secret"], "X-CLO-Style": style})
         if sent.get("state") != "approved":
             show(STATE_MESSAGES.get(sent.get("state"), sent.get("error") or "Connect again."))
             return False
         return True
+
+    def change_product():
+        # Build 1021: send this garment somewhere else, and remember that.
+        products = state.get("products") or []
+        if state.get("step") != "review" or not products or not state.get("computer"):
+            return
+        names = ["Not linked yet"] + [compact_name(p) for p in products]
+        current = next((i + 1 for i, p in enumerate(products) if p.get("id") == state.get("style")), 0)
+        choice = gui_api.AskChoice(TITLE, "Send this version to", names, current)
+        if choice is None or choice < 0 or choice == current:
+            return
+        style = products[choice - 1]["id"] if choice > 0 else ""
+        if not send_to(style):
+            return
+        remember_product(state.get("project_key", ""), style)
+        state["remembered"] = False
+        target = device_request(supabase_url, state["secret"], "status")
+        if target.get("state") != "approved":
+            show(STATE_MESSAGES.get(target.get("state"), "Connect again."))
+            return
+        place = "Not linked yet" if target["style"] == "Test upload" else target["style"]
+        lines = state["summary"].split("\n")
+        lines[0] = target["workspaceName"] + "  /  " + place
+        lines = [line for line in lines if not line.startswith("Same product as")]
+        state.update(destination=target, place=place, summary="\n".join(lines))
+        show(state["summary"])
 
     def prepare():
         if state.get("computer"):
@@ -407,6 +498,8 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         for item in manifest["findings"]:
             key = item["capability"]
             lines.append(labels.get(key, key.title()) + " — " + item["status"])
+        if state.get("remembered"):
+            lines.insert(1, "Same product as this file's last send. Change product to pick another.")
         state["summary"] = "\n".join(lines)
         state["place"] = place
         step("review", "2 / 3   Check before sending", "Send test upload" if preview else "Send")
@@ -639,6 +732,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
 
     primary = gui_api.AddButton(publish_group, "Connect to coreOS", advance)
     reset = gui_api.AddButton(publish_group, "Start over", start)
+    change = gui_api.AddButton(publish_group, "Change product", change_product)
     gui_api.AddSeparator(window)
     tools = gui_api.AddGroup(window, "Your products")
     library_note = gui_api.AddLabel(tools, "Search by name or code.")

@@ -37,6 +37,26 @@ export async function renderReview(body, blob, signal, item, workspace) {
     find('.pom').hidden = false;
     find('.pom pre').textContent = extracts.pom;
   }
+  // Build 1019-1020: a version on a product can fill that product's
+  // measurements and flats, inside coreOS, with you choosing what to copy.
+  const shell = window.parent !== window && window.frameElement?.dataset.cloFrame === '1';
+  const onProduct = shell && item?.style_id;
+  const host = name => { try { return onProduct && typeof parent[name] === 'function' ? parent[name] : null; } catch { return null; } };
+  const useHost = async (button, name, args) => {
+    const fn = host(name);
+    if (!fn) return;
+    const label = button.textContent;
+    button.disabled = true;
+    try { await fn(window, args); } catch (error) { if (!signal.aborted) warn(error.message || 'Could not copy this into the product.'); }
+    finally { button.disabled = false; button.textContent = label; }
+  };
+  if (extracts.pom && host('veniaCloUseMeasurements')) {
+    const use = el('button', 'Use these measurements');
+    use.className = 'primary use-pom';
+    use.title = 'Pick which points to copy into this product\u2019s spec';
+    use.onclick = () => useHost(use, 'veniaCloUseMeasurements', { workspace, item, csv: extracts.pom, sizes, signal });
+    find('.assets').prepend(use);
+  }
   fact('Files', formats.join(' · '));
   const assigned = new Map(list(assignments?.pattern_to_fabric_indices).map(a => [a.pattern_index, a.fabric_index]));
   for (const piece of pieces) {
@@ -115,12 +135,20 @@ export async function renderReview(body, blob, signal, item, workspace) {
     for (const thumb of strip.querySelectorAll('[data-set]')) thumb.hidden = thumb.dataset.set !== option.dataset.set;
     strip.querySelector('[data-set]:not([hidden])')?.click();
   };
-  function select(button, url) {
+  const flats = find('.use-flat');
+  let shownImage = null;
+  if (flats && host('veniaCloUseFlat')) for (const button of flats.querySelectorAll('button')) {
+    button.onclick = () => shownImage && useHost(button, 'veniaCloUseFlat',
+      { workspace, item, view: button.dataset.view, blob: shownImage.blob, name: shownImage.name, signal });
+  }
+  function select(button, url, image) {
     for (const b of strip.children) b.setAttribute('aria-pressed', String(b === button));
     placeholder.hidden = true;
     canvas.hidden = reset.hidden = Boolean(url);
     snapshot.hidden = !url;
     save.hidden = !url;
+    shownImage = image || null;
+    if (flats) flats.hidden = !(image && image.schematic && host('veniaCloUseFlat'));
     if (url) {
       save.href = url;
       save.download = button.dataset.filename;
@@ -150,7 +178,7 @@ export async function renderReview(body, blob, signal, item, workspace) {
     thumb.alt = button.title;
     thumb.src = url;
     button.append(thumb);
-    button.onclick = () => select(button, url);
+    button.onclick = () => select(button, url, image);
     strip.append(button);
     if (!button.hidden) first ||= button;
   }

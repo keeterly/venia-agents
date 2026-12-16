@@ -1,4 +1,4 @@
-import { renderReview } from './review.js?v=958';
+import { renderReview } from './review.js?v=1021';
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',
@@ -19,7 +19,7 @@ const bucket = 'venia-clo-connect';
 const requestedWorkspace = new URLSearchParams(location.search).get('workspace');
 const requestedStyle = new URLSearchParams(location.search).get('style');
 let requestedRevision = new URLSearchParams(location.search).get('revision');
-let activeReview;
+let activeReview, versionNo = new Map();
 let sb, workspaces = [], styles = [], connected = false, loading = 0;
 
 function status(message) { ui.status.textContent = message; }
@@ -82,7 +82,7 @@ async function review(item) {
   ui.review.hidden = false;
   ui['get-archive'].onclick = () => download(item, ui['get-archive']);
   ui.stamp.textContent = 'From CLO · ' + when(item.created_at);   // Build 989: no code to decode
-  ui['revision-title'].textContent = nameOf(item);
+  ui['revision-title'].textContent = nameOf(item) + (versionNo.has(item.id) ? ' · Version ' + versionNo.get(item.id) : '');
   body.textContent = 'Opening this version…';
   ui.review.focus({ preventScroll: true });
   ui.review.scrollIntoView({ block: 'start' });
@@ -136,6 +136,15 @@ function paintUploads() {
   ui.count.textContent = matches.length + (matches.length === 1 ? ' version' : ' versions');
   ui.more.hidden = matches.length <= visibleCount;
   ui.revisions.replaceChildren();
+  // Build 1021: a product's versions count up from its first, so "Version 3"
+  // means the same garment everywhere it shows.
+  const number = versionNo = new Map(), seen = new Map();
+  for (const row of [...uploads].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) {
+    if (row.style_id == null) continue;
+    const n = (seen.get(row.style_id) || 0) + 1;
+    seen.set(row.style_id, n);
+    number.set(row.id, n);
+  }
   for (const row of matches.slice(0, visibleCount)) {
     const item = document.createElement('li');
     const label = document.createElement('button');
@@ -144,7 +153,7 @@ function paintUploads() {
     // Build 988: a version reads as when it came from CLO, then what it is
     // for (its product, or Not linked yet) and its size. No code to decode.
     const title = document.createElement('strong');
-    title.textContent = when(row.created_at);
+    title.textContent = (number.has(row.id) ? 'Version ' + number.get(row.id) + ' · ' : '') + when(row.created_at);
     const date = document.createElement('small');
     // Build 1008: on a product's own 3D, every version is that product's.
     date.textContent = (requestedStyle ? [(row.bytes / 1048576).toFixed(1) + ' MB'] : [nameOf(row), (row.bytes / 1048576).toFixed(1) + ' MB']).join(' · ');
