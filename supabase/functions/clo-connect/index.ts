@@ -10,7 +10,7 @@ Deno.serve(async function connect(req: Request) {
   // Build 1018: hello / connected / products / send are a computer approved in
   // coreOS's CLO module for 24 hours. status / prepare / publish are one garment.
   const computerActions = ['hello', 'connected', 'products', 'send'];
-  if (!['status', 'prepare', 'publish', 'library', ...computerActions].includes(action)) return reply({ error: 'Unknown action.' }, 400);
+  if (!['status', 'prepare', 'publish', 'library', 'new-product', ...computerActions].includes(action)) return reply({ error: 'Unknown action.' }, 400);
   const match = /^([a-f0-9]{64})$/.exec(req.headers.get('x-clo-device') || '');
   if (!match) return reply({ error: 'Start a new connection in CLO.' }, 401);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(match[1]));
@@ -22,6 +22,8 @@ Deno.serve(async function connect(req: Request) {
   }
   // Build 1039: a connected computer's product library, for its whole 24 hours.
   if (action === 'library') return library(req, device, origin, service);
+  // Build 1042: CLO asks coreOS for a new product, then checks whether it was made.
+  if (action === 'new-product') return newProduct(req, device, origin, service);
   if (computerActions.includes(action)) {
     let sendDevice = null;
     if (action === 'send') {
@@ -129,7 +131,7 @@ function photoFor(url: string, origin: string) {
 
 async function library(req: Request, device: string, origin: string, service: string) {
   const what = req.headers.get('x-clo-library') || '';
-  if (!['catalog', 'download', 'inline-photo'].includes(what)) return reply({ error: 'Unknown library request.' }, 400);
+  if (!['catalog', 'download', 'inline-photo', 'details'].includes(what)) return reply({ error: 'Unknown library request.' }, 400);
   const revision = req.headers.get('x-clo-revision') || null;
   const style = (req.headers.get('x-clo-style') || '').slice(0, 120) || null;
   const call = (path: string, body: unknown) => fetch(origin + path, {
@@ -148,8 +150,9 @@ async function library(req: Request, device: string, origin: string, service: st
         const { photoUrl: _drop, ...rest } = s;
         return { ...rest, photo: photo.startsWith('data:image/') ? 'inline:' + s.id : photoFor(photo, origin) };
       });
-      return reply({ state: 'approved', workspace: body.workspace, expires: body.expires, styles });
+      return reply({ state: 'approved', workspace: body.workspace, expires: body.expires, live: body.live === true, styles });
     }
+    if (what === 'details') return reply({ state: 'approved', style: body.style, pom: Array.isArray(body.pom) ? body.pom : [] });
     if (what === 'inline-photo') {
       const photo = photoFor(String(body.photoUrl || ''), origin);
       return photo.startsWith('data:') ? reply({ state: 'approved', photo }) : reply({ error: 'No photo.' }, 404);
@@ -161,6 +164,36 @@ async function library(req: Request, device: string, origin: string, service: st
       return reply({ error: 'Could not start the download. Try again.' }, 502);
     }
     return reply({ state: 'approved', url: origin + '/storage/v1' + signed.signedURL, bytes: body.bytes });
+  } catch {
+    return reply({ error: 'coreOS could not answer. Try again.' }, 503);
+  }
+}
+
+// A header carries text as URL-encoded UTF-8, so names like "Ethérea" survive.
+function headerText(req: Request, name: string, limit: number) {
+  try { return decodeURIComponent(req.headers.get(name) || '').slice(0, limit); } catch { return ''; }
+}
+
+async function newProduct(req: Request, device: string, origin: string, service: string) {
+  const what = req.headers.get('x-clo-new') || '';
+  if (!['ask', 'check'].includes(what)) return reply({ error: 'Unknown request.' }, 400);
+  const ask = req.headers.get('x-clo-ask') || null;
+  try {
+    const response = await fetch(origin + '/rest/v1/rpc/venia_clo_computer_new_product', {
+      method: 'POST',
+      headers: { apikey: service, Authorization: 'Bearer ' + service, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device, action: what, name: headerText(req, 'x-clo-name', 80) || null,
+        season: headerText(req, 'x-clo-season', 20) || null, category: headerText(req, 'x-clo-category', 60) || null,
+        ask, computer: (req.headers.get('x-clo-computer') || '').slice(0, 120) }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message = typeof body?.message === 'string' && body.message.length < 160 && !/[<>]/.test(body.message)
+        ? body.message : 'coreOS could not answer. Try again.';
+      return reply({ error: message }, 400);
+    }
+    return reply(body);
   } catch {
     return reply({ error: 'coreOS could not answer. Try again.' }, 503);
   }

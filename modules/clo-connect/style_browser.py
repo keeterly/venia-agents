@@ -10,6 +10,23 @@ import time
 import zlib
 
 PAGE_SIZE = 6
+CATEGORIES = ["Tops", "Bottoms", "Outerwear", "Dresses", "Accessories"]
+
+
+def picked(choice):
+    """The index CLO's AskChoice picked, or None. Build 1038: it answers with
+    an object (accepted, selectedIndex); tests may pass a plain number."""
+    if choice is None or isinstance(choice, bool):
+        return None
+    if isinstance(choice, int):
+        return choice if choice >= 0 else None
+    if not getattr(choice, "accepted", False):
+        return None
+    try:
+        index = int(getattr(choice, "selectedIndex", -1))
+    except (TypeError, ValueError):
+        return None
+    return index if index >= 0 else None
 
 
 def compact_label(value, limit=28):
@@ -17,10 +34,12 @@ def compact_label(value, limit=28):
     return label if len(label) <= limit else label[:limit - 1] + "…"
 
 
-def match_styles(styles, query, season, linked):
+def match_styles(styles, query, season, linked, hide_archived=False):
     terms = query.casefold().split()
     matches = []
     for style in styles:
+        if hide_archived and style.get("archived"):
+            continue
         if linked and not style["revisions"]:
             continue
         if season and style["season"] != season:
@@ -41,10 +60,37 @@ def empty_photo():
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
+def pom_lines(details, limit=40):
+    """Build 1043: a product's measurement chart as text to read in CLO."""
+    style = details.get("style") or {}
+    sizes = [x.strip() for x in str(style.get("sizes") or "").split(",") if x.strip()]
+    rows = [r for r in details.get("pom") or [] if isinstance(r, dict) and r.get("point")]
+    if not rows:
+        return []
+    keys = [k for k in sizes if any(str(r.get(k.lower(), "")).strip() for r in rows)]
+    if not keys:
+        keys = sorted({k for r in rows for k in r if k not in ("id", "point", "tol", "comment")})
+    lines = ["Measurements · " + "  ".join(k.upper() for k in keys) + "  · tolerance"]
+    for row in rows[:limit]:
+        values = "  ".join(str(row.get(k.lower(), row.get(k, "–")) or "–") for k in keys)
+        tol = row.get("tol")
+        lines.append(compact_label(row["point"], 26) + "   " + values + (("   ±" + str(tol)) if tol not in (None, "") else ""))
+    if len(rows) > limit:
+        lines.append("… %d more in coreOS" % (len(rows) - limit))
+    return lines
+
+
 class StyleBrowser:
-    def __init__(self, gui, catalog, initial, fetch_photo, download, on_close):
+    def __init__(self, gui, catalog, initial, fetch_photo, download, on_close, pick=None, recent=(), details=None):
         self.gui = gui
-        self.styles = sorted(catalog["styles"], key=lambda s: (s["name"].casefold(), s["code"], s["id"]))
+        # Build 1041: products you sent to from this computer come first.
+        order = {sid: i for i, sid in enumerate(recent or ())}
+        self.recent = set(order)
+        self.styles = sorted(catalog["styles"], key=lambda s: (order.get(s["id"], len(order)), s["name"].casefold(), s["code"], s["id"]))
+        self.categories = sorted({s["category"] for s in self.styles if s.get("category")}) or CATEGORIES
+        self.fetch_details = details
+        self.pick = None
+        self.can_new = False
         self.expires = catalog["expires"] / 1000
         self.fetch_photo, self.download, self.on_close = fetch_photo, download, on_close
         self.seasons = [""] + sorted({s["season"] for s in self.styles if s["season"]})
@@ -56,11 +102,18 @@ class StyleBrowser:
         self.pool = ThreadPoolExecutor(max_workers=PAGE_SIZE)
         self.jobs = {}
         self.painted = {}
-        self.window = gui.CreateToolWindow("coreOS  /  " + compact_label(catalog["workspace"]) + "  /  Styles", 840, 660)
+        self.window = gui.CreateToolWindow("coreOS  /  " + compact_label(catalog["workspace"]) + "  /  Library", 840, 680)
         if not self.window:
             self.dispose()
             raise RuntimeError("CLO could not open the style library.")
         gui.SetWindowCloseCallback(self.window, self.dispose)
+        # Build 1041: sending opens this same library. This row says so and
+        # holds the two choices that aren't one product.
+        self.pick_row = gui.AddRow(self.window)
+        self.pick_note = gui.AddLabel(self.pick_row, "Send this garment to…")
+        self.unlinked = gui.AddButton(self.pick_row, "Not linked yet", lambda: self.choose(""))
+        self.new_button = gui.AddButton(self.pick_row, "+ New product", self.new_product)
+        gui.AddButton(self.pick_row, "Cancel", lambda: self.choose(None))
         self.search = gui.AddRow(self.window)
         self.field = gui.AddTextInput(self.search, initial, "Name, code, colour or fabric", self.search_changed)
         self.season_filter = gui.AddDropdown(self.search, ["All seasons"] + self.seasons[1:], 0, self.season_changed)
@@ -76,7 +129,8 @@ class StyleBrowser:
             title = gui.AddLabel(box, "")
             meta = gui.AddLabel(box, "")
             action = gui.AddButton(box, "View style", lambda index=i: self.select(index))
-            self.cards.append((box, image, title, meta, action))
+            send = gui.AddButton(box, "Send here", lambda index=i: self.send_card(index))
+            self.cards.append((box, image, title, meta, action, send))
         self.nav = gui.AddRow(self.window)
         self.prev = gui.AddButton(self.nav, "‹ Previous", lambda: self.move(-1))
         self.pages = gui.AddLabel(self.nav, "")
@@ -88,10 +142,63 @@ class StyleBrowser:
         self.revisions = gui.AddDropdown(self.detail, ["No linked revisions"], 0)
         actions = gui.AddRow(self.detail)
         self.back = gui.AddButton(actions, "‹ Back to results", self.results)
-        self.add = gui.AddButton(actions, "Choose files", self.open_revision)
+        self.add = gui.AddButton(actions, "Get files", self.open_revision)
+        self.send_detail = gui.AddButton(actions, "Send this garment here", lambda: self.selected and self.choose(self.selected))
         self.notice = gui.AddLabel(self.window, "")
-        self.results()
+        self.set_pick(pick)
         gui.ShowWindow(self.window)
+
+    def set_pick(self, pick, can_new=True):
+        """Build 1041: pick(choice) gets "" (Not linked yet), a product, a new
+        product ({"new": True, ...}) or None (cancelled). No pick: browsing."""
+        self.pick, self.can_new = pick, bool(pick and can_new)
+        if not self.window:
+            return
+        self.gui.SetWidgetVisible(self.pick_row, bool(pick))
+        self.gui.SetWidgetVisible(self.new_button, self.can_new)
+        self.gui.SetWidgetVisible(self.send_detail, bool(pick) and self.selected is not None)
+        if self.selected is None:
+            self.results()
+
+    def choose(self, choice):
+        pick, self.pick, self.can_new = self.pick, None, False
+        if self.window:
+            self.gui.SetWidgetVisible(self.pick_row, False)
+            self.gui.SetWidgetVisible(self.send_detail, False)
+            if self.selected is None:
+                self.results()
+        if pick:
+            pick(choice)
+
+    def send_card(self, index):
+        if self.pick and self.valid() and index < len(self.visible):
+            self.choose(self.visible[index])
+
+    def new_product(self):
+        # Build 1042: CLO asks coreOS for one new product; coreOS makes it
+        # once someone there chooses Create product.
+        if not self.pick or not self.can_new:
+            return
+        gui = self.gui
+        answer = gui.AskText("New product", "Name for the new product")
+        if not getattr(answer, "accepted", False):
+            return
+        name = " ".join(str(getattr(answer, "value", "")).split())[:60]
+        if not name:
+            self.status("Give the new product a name.")
+            return
+        seasons = self.seasons[1:]
+        season = ""
+        if seasons:
+            index = picked(gui.AskChoice("New product", "Season for " + compact_label(name, 40), seasons + ["No season"], 0))
+            if index is None:
+                return
+            season = seasons[index] if index < len(seasons) else ""
+        index = picked(gui.AskChoice("New product", "Category for " + compact_label(name, 40), self.categories + ["Decide in coreOS"], 0))
+        if index is None:
+            return
+        category = self.categories[index] if index < len(self.categories) else ""
+        self.choose({"new": True, "name": name, "season": season, "category": category})
 
     def dispose(self):
         if self.window is None:
@@ -105,9 +212,12 @@ class StyleBrowser:
         self.styles = []
         self.visible = []
         self.selected = None
-        self.fetch_photo = self.download = None
+        self.fetch_photo = self.download = self.fetch_details = None
         self.folder.cleanup()
+        pick, self.pick = self.pick, None
         self.on_close()
+        if pick:
+            pick(None)
 
     def valid(self):
         if self.window and time.time() >= self.expires:
@@ -151,24 +261,25 @@ class StyleBrowser:
         gui.SetWidgetVisible(self.detail, False)
         gui.SetWidgetVisible(self.nav, True)
         gui.SetWidgetVisible(self.search, True)
-        matches = match_styles(self.styles, self.term, self.season, self.linked)
+        matches = match_styles(self.styles, self.term, self.season, self.linked, hide_archived=bool(self.pick))
         pages = max(1, (len(matches) + PAGE_SIZE - 1) // PAGE_SIZE)
         self.page = min(self.page, pages - 1)
         start = self.page * PAGE_SIZE
         self.visible = matches[start:start + PAGE_SIZE]
-        gui.SetWidgetText(self.summary, ("%d of %d styles" % (len(matches), len(self.styles))) if matches else
-                          "No matching styles. Try a different name or clear the filters.")
+        gui.SetWidgetText(self.summary, ("%d of %d products" % (len(matches), len(self.styles))) if matches else
+                          "No matching products. Try a different name or clear the filters.")
         gui.SetWidgetText(self.pages, "Page %d of %d" % (self.page + 1, pages))
         gui.SetWidgetEnabled(self.prev, self.page > 0)
         gui.SetWidgetEnabled(self.next, self.page + 1 < pages)
-        for i, (box, image, title, meta, action) in enumerate(self.cards):
+        for i, (box, image, title, meta, action, send) in enumerate(self.cards):
             gui.SetWidgetVisible(box, i < len(self.visible))
             if i >= len(self.visible):
                 continue
             style = self.visible[i]
             gui.SetWidgetText(title, compact_label(style["name"]))
             count = len(style["revisions"])
-            gui.SetWidgetText(action, ("View %d revision%s" % (count, "s" if count != 1 else "")) if count else "Style details")
+            gui.SetWidgetText(action, ("Details · %d version%s" % (count, "s" if count != 1 else "")) if count else "Details")
+            gui.SetWidgetVisible(send, bool(self.pick))
         self.paint_photos(0.04 if typing else 0.65)
 
     def paint_photos(self, timeout):
@@ -185,13 +296,15 @@ class StyleBrowser:
         wait([self.jobs[url] for url in urls], timeout=timeout)
         missing = False
         for i, style in enumerate(self.visible):
-            box, image, title, meta, action = self.cards[i]
+            box, image, title, meta, action, send = self.cards[i]
             loaded = self.set_photo(image, style)
             missing |= bool(style["photo"] and not loaded)
             identity = " · ".join(filter(None, (style["code"], style["season"])))
             variant = " · ".join(filter(None, (style["colors"], style["fabric"])))
             photo_note = "" if loaded else ("Photo unavailable" if style["photo"] else "No photo")
             lines = [compact_label(identity or style["category"]), compact_label(variant)]
+            if style["id"] in self.recent:
+                lines.append("Sent from this computer")
             if photo_note:
                 lines.append(photo_note)
             self.gui.SetWidgetText(meta, "\n".join(filter(None, lines)))
@@ -246,7 +359,12 @@ class StyleBrowser:
             wait([self.jobs[s["photo"]]], timeout=0.5)
         gui.SetWidgetVisible(self.large, self.set_photo(self.large, s))
         details = " · ".join(filter(None, (s["code"], s["season"], s["category"], s["colors"], s["fabric"])))
-        gui.SetWidgetText(self.info, textwrap.fill(details.replace("<", "‹"), 78))
+        lines = [textwrap.fill(details.replace("<", "‹"), 78)]
+        if s.get("sizes"):
+            lines.append("Sizes " + s["sizes"].replace("<", "‹"))
+        lines += [line.replace("<", "‹") for line in self.product_details(s)]
+        gui.SetWidgetText(self.info, "\n".join(lines))
+        gui.SetWidgetVisible(self.send_detail, bool(self.pick))
         labels = [r["created_at"][:16].replace("T", " ") + " UTC  ·  " + r["id"][:8] +
                   "  ·  %.1f MB" % (r["bytes"] / 1048576) for r in s["revisions"]]
         gui.SetWidgetVisible(self.revisions, bool(labels))
@@ -254,8 +372,21 @@ class StyleBrowser:
         if labels:
             gui.SetWidgetItems(self.revisions, labels)
             gui.SetWidgetSelectedIndex(self.revisions, 0)
-        self.status("Newest first. Choose a revision to see its files." if labels else
-                    "No CLO files linked to this style. Test uploads stay separate.")
+        self.status("Newest first. Choose a version, then Get files." if labels else
+                    "No CLO versions on this product yet.")
+
+    def product_details(self, style):
+        # Build 1043: the measurement chart from coreOS, to read while you fit.
+        if not self.fetch_details:
+            return []
+        try:
+            task = self.pool.submit(self.fetch_details, style["id"])
+            wait([task], timeout=2)
+            if not task.done() or task.exception():
+                return ["Measurements are still loading. Open this product again in a moment."]
+            return pom_lines(task.result() or {})
+        except Exception:
+            return []
 
     def open_revision(self):
         if not self.valid() or not self.selected or not self.selected["revisions"]:
@@ -268,4 +399,4 @@ class StyleBrowser:
         self.busy = busy
         self.gui.SetWidgetEnabled(self.revisions, not busy)
         self.gui.SetWidgetEnabled(self.back, not busy)
-        self.gui.SetWidgetText(self.add, "Check download" if busy else "Choose files")
+        self.gui.SetWidgetText(self.add, "Check download" if busy else "Get files")
