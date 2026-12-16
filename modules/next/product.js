@@ -76,7 +76,8 @@
     { grp: 'out', label: 'Export products (CSV)', go: () => call('exportCSV') },
     { grp: 'out', label: 'Activity log', go: () => goPage('activity'), is: () => curPage() === 'activity' },
     { grp: 'out', label: 'Drive and integrations', go: () => goPage('gdrive'), is: () => curPage() === 'gdrive' },
-    { grp: 'out', label: '3D', go: () => goPage('clo3d'), is: () => curPage() === 'clo3d' },
+    /* Build 1016: with CLO on, its plug-in and every upload are the CLO module, not a Product page. */
+    { grp: 'out', label: '3D', when: () => { try { return !window.veniaModOn('cloconnect'); } catch(e){ return true; } }, go: () => goPage('clo3d'), is: () => curPage() === 'clo3d' },
     { grp: 'out', label: 'Care label template', go: () => goPage('carelabel'), is: () => curPage() === 'carelabel' }
   ];
   /* The same list with its headings, in the frame's more format. */
