@@ -57,6 +57,16 @@
           q.kind = 'carousel';
           Object.keys(q.variants || {}).forEach(k => { const v = q.variants[k]; if (v && (!v.format || v.format === 'single')) v.format = 'carousel'; });
         }
+        // Build 1015: the sheet no longer shows Format for a post with photos,
+        // so the photos decide it both ways: 2+ carousel, one video a reel,
+        // one photo a single post. A story or a document keeps its format.
+        if (ids.length && ['single', 'carousel', 'reel', ''].indexOf(q.kind || '') >= 0) {
+          const want = ids.length > 1 ? 'carousel' : (one && one.mediaType === 'video') ? 'reel' : 'single';
+          if (q.kind !== want) {
+            q.kind = want;
+            Object.keys(q.variants || {}).forEach(k => { const v = q.variants[k]; if (v && ['single', 'carousel', 'reel', '', undefined].indexOf(v.format) >= 0) v.format = want; });
+          }
+        }
         if (q.kind === 'carousel') {
           const old = {};
           ((q.carousel && q.carousel.slides) || []).forEach(s => { if (s && s.assetId && !old[s.assetId]) old[s.assetId] = s; });
@@ -71,6 +81,7 @@
     if (k && q && k.value !== q.kind && !k.disabled) k.value = q.kind;
     try { if (typeof socRender === 'function') socRender(); } catch(e){}
     paintAll();
+    try { if (window.VN && VN.socFlow && VN.socFlow.dressNow) VN.socFlow.dressNow(); } catch(e){}   // Build 1015
     return true;
   }
 

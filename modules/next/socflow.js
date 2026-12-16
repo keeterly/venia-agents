@@ -27,7 +27,17 @@
    (photos or videos) and a note for each frame, keeps its own row of circles
    above the grid instead of a grid tile, and sits beside posts on the
    calendar. A story on the same day as a post is normal, so only two stories
-   or two posts on one day are named as a clash. */
+   or two posts on one day are named as a clash.
+
+   Build 1015 (Keeter, Dec 15: "Build fix 4"; earlier, on fix 4: "don't we
+   need format? Or is it automatically understood"): a shorter post sheet.
+   Platform goes (Instagram is the only one in use; the record keeps it).
+   Format shows only where it can't be told from the photos: a day blocked
+   out with no photo yet, a story or a document. Otherwise one photo is a
+   single post, one video a reel and two or more a carousel, set as photos
+   change (socphotos.js). The status and version line goes; Enigma's reason
+   stays as one grey line. Archive no longer asks first: it archives and
+   shows Undo. */
 (function(){
   if (window.__vnSocFlow) return; window.__vnSocFlow = true;
   const H = document.documentElement;
@@ -243,6 +253,7 @@
     if (save && save.textContent !== 'Done') { save.textContent = 'Done'; save.classList.add('vn-sf-done'); }
     const cancel = btns.find(b => /socSheetClose\('soc-post-modal'\)/.test(b.getAttribute('onclick') || '') && /cancel/i.test(b.textContent || ''));
     if (cancel) cancel.classList.add('vn-sf-off');
+    try { shorten(m, id); } catch(e){ console.warn('[VN socflow]', e); }
     // Build 1011: a story's words are notes for the frames, not a caption
     const cap = document.getElementById('soc-p-cap');
     const lt = cap && cap.previousElementSibling;
@@ -275,6 +286,51 @@
     };
     new MutationObserver(hook).observe(document.body, { childList: true });
     hook();
+  })();
+  /* ── 1015: a shorter post sheet ──────────────────────────────────────── */
+  const setOff = (el, off) => { if (el && el.classList.contains('vn-sf-off') !== !!off) el.classList.toggle('vn-sf-off', !!off); };
+  function shorten(m, id){
+    const p = post(id); if (!p) return;
+    const body = $('.modal-body', m); if (!body) return;
+    const plat = document.getElementById('soc-p-plat'), kind = document.getElementById('soc-p-kind');
+    const pf = plat && plat.parentElement, kf = kind && kind.parentElement;
+    setOff(pf, true);
+    const k = (kind && kind.value) || p.kind || 'single';
+    const showKind = p.status !== 'published' && (!(p.assetIds || []).length || k === 'story' || k === 'document');
+    setOff(kf, !showKind);
+    const row = kf && kf.parentElement;
+    if (row && row !== body) { setOff(row, !showKind); if (!row.classList.contains('vn-sf-one')) row.classList.add('vn-sf-one'); }
+    const st = $$(':scope > div', body).find(el => el.firstChild && el.firstChild.nodeType === 3 && /^Status\s*$/.test(el.firstChild.data));
+    setOff(st, true);
+    // Enigma's reason, once the weekly plan's bar (which shows it) is gone
+    const want = p.agentRationale && p.status !== 'proposed' ? 'Enigma’s reason: ' + String(p.agentRationale).slice(0, 400) : '';
+    let why = $(':scope > .vn-sf-why', body);
+    if (!want) { if (why) why.remove(); }
+    else {
+      if (!why) { why = document.createElement('p'); why.className = 'vn-sub vn-sf-why'; }
+      if (why.textContent !== want) why.textContent = want;
+      if (st && why.previousElementSibling !== st) st.insertAdjacentElement('afterend', why);
+    }
+  }
+  function dressNow(){ const m = document.getElementById('soc-post-modal'); if (m) try { dress(m); } catch(e){} }
+  // Archive: no pop-up; the post goes and Undo is offered.
+  (function wrapArchive(){
+    if (!has('socArchivePost')) { setTimeout(wrapArchive, 800); return; }
+    if (window.socArchivePost.__vn1015) return;
+    const o = window.socArchivePost;
+    const w = function(id){
+      if (!on() || !window.VN || typeof VN.undoBar !== 'function') return o.apply(this, arguments);
+      const p = post(id); if (!p || p.status === 'published') return o.apply(this, arguments);
+      if (pend === id) flush();
+      try { mkPostUpdate(id, { status: 'archived' }); } catch(e){ toast((e && e.message) || 'That did not save'); return; }
+      try { if (window.SOC && Array.isArray(SOC.sel)) SOC.sel = SOC.sel.filter(x => x !== id); } catch(e){}
+      try { if (has('socSheetClose')) socSheetClose('soc-post-modal'); } catch(e){}
+      try { if (has('socRender')) socRender(); } catch(e){}
+      VN.undoBar('Archived: ' + (p.title || (isStory(p) ? 'story' : 'post')), () => { if (has('mkSocialUndo') && mkSocialUndo()) { try { socRender(); } catch(e){} VN.schedule(); } });
+      VN.schedule();
+    };
+    w.__vn1015 = true; window.socArchivePost = w;
+    setTimeout(wrapArchive, 3000);
   })();
   // however the sheet closes, what was typed is saved first
   (function wrapClose(){
@@ -405,5 +461,5 @@
   })();
 
   window.VN = window.VN || {};
-  VN.socFlow = { newPost, blockOut, nextFree, flush, _t: { makePost, fromDevice, fromLibrary, monthHTML, storiesHTML, queue, taken } };
+  VN.socFlow = { newPost, blockOut, nextFree, flush, dressNow, _t: { makePost, fromDevice, fromLibrary, monthHTML, storiesHTML, queue, taken } };
 })();
