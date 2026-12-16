@@ -20,7 +20,7 @@
   const isPhone = () => window.matchMedia && window.matchMedia('(max-width:680px)').matches;
 
   const VN = window.VN = {
-    version: '1015',
+    version: '1017',
     mods: Object.create(null),
     esc, $, $$, isPhone,
     /* cfg: { title, views:[{label, nav|go, is, badge}], more:[{label, nav|go}],
@@ -284,7 +284,7 @@
   /* ── the desktop top bar: at laptop widths the four Make modules fold into
      one "Make" menu (CSS shows it below 1320px). Each item clicks the app's
      own top-bar button, so routing is exactly the classic one. ────────── */
-  const MAKE = ['social', 'boards', 'patterncad', 'brainstorm'];
+  const MAKE = ['social', 'boards', 'cloconnect', 'patterncad', 'brainstorm'];
   function paintMake(){
     const nav = document.getElementById('cp-spaces'); if (!nav) return;
     const first = $('.cp-space[data-space="social"]', nav) || $('.cp-space[data-space="boards"]', nav);
@@ -313,7 +313,7 @@
   // rest; read that from the same switches the app uses).
   function makeButtons(){
     const nav = document.getElementById('cp-spaces'); if (!nav) return [];
-    const scr = { social: 'mk', boards: 'boards', patterncad: 'patterncad' };
+    const scr = { social: 'mk', boards: 'boards', cloconnect: 'cloconnect', patterncad: 'patterncad' };
     return MAKE.map(sp => $('.cp-space[data-space="' + sp + '"]', nav)).filter(x => {
       if (!x) return false;
       const sp = x.dataset.space;
@@ -331,7 +331,7 @@
      when one is off, the next module takes its place. A module with no tab
      yet gets one drawn from VENIA_MODS. Classic design untouched. */
   // Build 887: Brand first in the usual phone tabs (a person's own pick is kept).
-  const TAB_PREF = ['brand', 'sales', 'product', 'goods', 'press', 'money', 'sourcing', 'social', 'boards', 'brainstorm', 'dr4ft'];
+  const TAB_PREF = ['brand', 'sales', 'product', 'goods', 'press', 'money', 'sourcing', 'social', 'boards', 'brainstorm', 'cloconnect', 'dr4ft'];
   const TAB_ICON = {
     sourcing: '<circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.6"/><path d="M12 4.6v4.8"/>',
     social: '<rect x="4.6" y="4.6" width="6" height="6" rx="1"/><rect x="13.4" y="4.6" width="6" height="6" rx="1"/><rect x="4.6" y="13.4" width="6" height="6" rx="1"/><rect x="13.4" y="13.4" width="6" height="6" rx="1"/>',
@@ -475,6 +475,8 @@
     ],
     primary: (act, btns) => btns.find(b => /file\s+\d+|^file\b/i.test(label(b))) || btns.find(b => b.classList.contains('ag-btn-primary')) || null
   });
+  // Build 1016: CLO, its own module again. Its page has its own filters.
+  VN.module('cloconnect', { title: 'CLO' });
   VN.module('src', {
     title: 'Sourcing',
     views: [
@@ -521,9 +523,9 @@
      listed here so a new module file never needs a change to the app itself. */
   ['money', 'voice', 'sourcing', 'spaces', 'techpack', 'production', 'goods', 'brainstorm', 'brand', 'concepts', 'tracker', 'socphotos', 'insights', 'postplus', 'weekplan', 'socflow', 'receipts', 'prodlinks', 'enigma', 'sizes', 'runpage', 'connections', 'rolls', 'tabbar', 'gestures', 'undo', 'holds', 'keys'].forEach(function(n){
     if (document.querySelector('script[data-vn-file="' + n + '"]')) return;
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1015';
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1017';
     l.setAttribute('data-vn-file', n); document.head.appendChild(l);
-    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=1015'; sc.async = false;
+    const sc = document.createElement('script'); sc.src = '/modules/next/' + n + '.js?b=1017'; sc.async = false;
     sc.setAttribute('data-vn-file', n); document.head.appendChild(sc);
   });
 

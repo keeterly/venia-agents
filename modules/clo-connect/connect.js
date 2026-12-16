@@ -323,7 +323,12 @@ async function start() {
     ui.mode.hidden = true;
   }
   if (embedded) document.body.classList.add('embedded');
-  if (embedded === 'page') document.body.classList.add('page-view');
+  if (embedded === 'page') {
+    document.body.classList.add('page-view');
+    // Build 1017: one line at the top: how to install on the left, Get CLO plug-in on the right.
+    const head = document.querySelector('main > header'), howto = document.querySelector('main > details.install');
+    if (head && howto) head.prepend(howto);
+  }
   if (requestedStyle) document.body.classList.add('style-view');
   // Build 954: the 3D page keeps its own filters (All, On a product, Not linked yet).
   ui.scope.hidden = !moduleView || !!requestedStyle;
