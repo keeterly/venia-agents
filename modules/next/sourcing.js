@@ -446,6 +446,8 @@
     ev.preventDefault(); ev.stopPropagation();
     const id = b.dataset.shrink; VN.closeSheet(); setTimeout(() => shrinkSheet(id), 0);
   }, true);
+  // Build 993: search opens a material's own sheet, not just the list.
+  window.vnOpenMaterial = function(id){ openMaterial(id); };
   function openMaterial(id){
     const d = rows(); const r = d && d.rows.find(x => x.m.id === id);
     if (r) { openFabric(id); return; }
