@@ -235,6 +235,18 @@ def recall_product(key):
     return entry.get("id") if isinstance(entry, dict) and isinstance(entry.get("id"), str) else None
 
 
+def recent_products(limit=6):
+    """Build 1041: products this computer sent to lately, newest first."""
+    out = []
+    for _key, entry in sorted(load_products_memory().items(), key=lambda item: -float((item[1] or {}).get("at", 0))):
+        pid = entry.get("id") if isinstance(entry, dict) else None
+        if isinstance(pid, str) and pid not in out:
+            out.append(pid)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def remember_product(key, product_id):
     if not key:
         return
@@ -450,9 +462,10 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                 forget_computer()
             return False
         save_computer(computer, answer.get("until"))
-        style = ""
         state.pop("products", None)
         state.pop("remembered", None)
+        if state.get("ask"):
+            return check_new_product()
         if answer.get("live"):
             products = device_request(supabase_url, computer, "products").get("products") or []
             if products:
@@ -460,18 +473,71 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                 state["project_key"] = project_key(answer.get("workspace", ""))
                 known = recall_product(state["project_key"])
                 if any(p.get("id") == known for p in products):
-                    style = known
                     state["remembered"] = True
-                else:
-                    choice = chosen_index(gui_api.AskChoice(TITLE, "Send this version to", ["Not linked yet"] +
-                                                            [compact_name(p) for p in products], 0))
-                    if choice is None or choice > len(products):
-                        show("Nothing was sent. Click Check my garment when you're ready.")
-                        return False
-                    if choice > 0:
-                        style = products[choice - 1]["id"]
-                        remember_product(state["project_key"], style)
-        return send_to(style)
+                    return send_to(known)
+                # Build 1041: choose in the coreOS library, not a long list.
+                library_pick(picked_for_send, can_new=True)
+                show("Choose where this garment goes in the coreOS library window.")
+                return False
+        return send_to("")
+
+    def picked_for_send(choice):
+        try:
+            if choice is None:
+                show("Nothing was sent. Click Check my garment when you're ready.")
+                return
+            if isinstance(choice, dict) and choice.get("new"):
+                return ask_new_product(choice)
+            style = choice["id"] if isinstance(choice, dict) else ""
+            if style:
+                remember_product(state.get("project_key", ""), style)
+            if send_to(style):
+                finish_prepare()
+        except Exception as error:
+            show(str(error))
+
+    def ask_new_product(choice):
+        # Build 1042: coreOS makes the product once someone there chooses
+        # Create product; then Check my garment sends to it.
+        answer = device_request(supabase_url, state["computer"], "new-product", extra={
+            "X-CLO-New": "ask", "X-CLO-Name": quote(choice["name"], safe=""),
+            "X-CLO-Season": quote(choice.get("season", ""), safe=""),
+            "X-CLO-Category": quote(choice.get("category", ""), safe=""), "X-CLO-Computer": computer_name()})
+        if answer.get("state") != "approved":
+            show(STATE_MESSAGES.get(answer.get("state"), answer.get("error") or "Connect again."))
+            return
+        state["ask"] = {"id": answer["ask"], "name": answer.get("name") or choice["name"]}
+        show("In coreOS, open CLO and choose Create product for " + state["ask"]["name"] +
+             ". Then click Check my garment here.")
+        webbrowser.open(site + "/?cloOpen=1")
+
+    def check_new_product():
+        ask = state["ask"]
+        answer = device_request(supabase_url, state["computer"], "new-product",
+                                extra={"X-CLO-New": "check", "X-CLO-Ask": ask["id"]})
+        result = answer.get("state")
+        if result in ("dismissed", "expired", "missing"):
+            state.pop("ask")
+            show(ask["name"] + " wasn't made in coreOS. Click Check my garment to choose again.")
+            return False
+        if result != "approved":
+            show(STATE_MESSAGES.get(result, "Connect again."))
+            return False
+        if not answer.get("done") or not answer.get("style"):
+            show("Waiting for coreOS. Open CLO there and choose Create product for " + ask["name"] +
+                 ", then click Check my garment here.")
+            return False
+        try:
+            sent = send_to(answer["style"])
+        except RuntimeError as error:
+            if "no longer in coreOS" in str(error):
+                show("coreOS is still saving " + ask["name"] + ". Click Check my garment again in a moment.")
+                return False
+            raise
+        if sent:
+            state.pop("ask")
+            remember_product(state.get("project_key", ""), answer["style"])
+        return sent
 
     def send_to(style):
         state["secret"] = secrets.token_hex(32)
@@ -485,34 +551,46 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
 
     def change_product():
         # Build 1021: send this garment somewhere else, and remember that.
-        products = state.get("products") or []
-        if state.get("step") != "review" or not products or not state.get("computer"):
+        # Build 1041: chosen in the coreOS library window.
+        if state.get("step") != "review" or not state.get("products") or not state.get("computer"):
             return
-        names = ["Not linked yet"] + [compact_name(p) for p in products]
-        current = next((i + 1 for i, p in enumerate(products) if p.get("id") == state.get("style")), 0)
-        choice = chosen_index(gui_api.AskChoice(TITLE, "Send this version to", names, current))
-        if choice is None or choice >= len(names) or choice == current:
-            return
-        style = products[choice - 1]["id"] if choice > 0 else ""
-        if not send_to(style):
-            return
-        remember_product(state.get("project_key", ""), style)
-        state["remembered"] = False
-        target = device_request(supabase_url, state["secret"], "status")
-        if target.get("state") != "approved":
-            show(STATE_MESSAGES.get(target.get("state"), "Connect again."))
-            return
-        place = "Not linked yet" if target["style"] == "Test upload" else target["style"]
-        lines = state["summary"].split("\n")
-        lines[0] = target["workspaceName"] + "  /  " + place
-        lines = [line for line in lines if not line.startswith("Same product as")]
-        state.update(destination=target, place=place, summary="\n".join(lines))
-        show(state["summary"])
+        library_pick(changed_to, can_new=False)
+        show("Choose where this garment goes in the coreOS library window.\n\n" + state["summary"])
+
+    def changed_to(choice):
+        try:
+            if choice is None or state.get("step") != "review":
+                if state.get("summary"):
+                    show(state["summary"])
+                return
+            style = choice["id"] if isinstance(choice, dict) and not choice.get("new") else ""
+            if style == (state.get("style") or ""):
+                show(state["summary"])
+                return
+            if not send_to(style):
+                return
+            remember_product(state.get("project_key", ""), style)
+            state["remembered"] = False
+            target = device_request(supabase_url, state["secret"], "status")
+            if target.get("state") != "approved":
+                show(STATE_MESSAGES.get(target.get("state"), "Connect again."))
+                return
+            place = "Not linked yet" if target["style"] == "Test upload" else target["style"]
+            lines = state["summary"].split("\n")
+            lines[0] = target["workspaceName"] + "  /  " + place
+            lines = [line for line in lines if not line.startswith("Same product as")]
+            state.update(destination=target, place=place, summary="\n".join(lines))
+            show(state["summary"])
+        except Exception as error:
+            show(str(error))
 
     def prepare():
         if state.get("computer"):
             if not send_from_computer():
                 return
+        finish_prepare()
+
+    def finish_prepare():
         target = device_request(supabase_url, state["secret"], "status")
         if target.get("state") != "approved":
             show(state.get("code", "") + "\n\n" + STATE_MESSAGES.get(target.get("state"), "Connect again."))
@@ -634,7 +712,25 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     # secret only in this panel and perform all network work off the UI thread.
     session = {}
 
-    def library_status(message, action="Browse products"):
+    def library_pick(pick, can_new):
+        # Build 1041: sending picks a product in the same library window you
+        # browse. It opens (or comes forward) in pick mode.
+        gallery = session.get("gallery")
+        if gallery and gallery.valid():
+            gallery.set_pick(pick, can_new)
+            gui_api.ShowWindow(gallery.window)
+            return
+        session["pick"] = (pick, can_new)
+        if not session.get("pending"):
+            session["secret"] = state["computer"]
+            lookup("catalog")
+
+    def drop_pick():
+        waiting = session.pop("pick", None)
+        if waiting:
+            waiting[0](None)
+
+    def library_status(message, action="Open coreOS library"):
         import textwrap
         gui_api.SetWidgetText(library_note, textwrap.fill(message, 34))
         gui_api.SetWidgetText(search_button, action)
@@ -703,6 +799,9 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             grant = session["secret"]
             by_computer = not preview and grant == (state.get("computer") or load_computer())
 
+            def details(style_id):
+                return computer_library(supabase_url, grant, "details", style=style_id) if by_computer else {}
+
             def thumbnail(url):
                 if url.startswith("inline:"):
                     if by_computer:
@@ -711,8 +810,12 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                         url = library_request(site, grant, "inline-photo", style=url[7:])["photo"]
                 return fetch_photo(url, supabase_url)
 
-            session["gallery"] = StyleBrowser(gui_api, result, initial, thumbnail, request_files, close_gallery)
-            library_status("Your products are open in CLO.", "Show products")
+            pick, can_new = session.pop("pick", (None, False))
+            session["gallery"] = StyleBrowser(gui_api, result, initial, thumbnail, request_files, close_gallery,
+                                              recent=recent_products(), details=details if by_computer else None)
+            if pick:
+                session["gallery"].set_pick(pick, can_new and result.get("live") is True)
+            library_status("The coreOS library is open in CLO.", "Show coreOS library")
         elif action == "download":
             folder, path = result
             with folder:
@@ -720,9 +823,11 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                     message = choose_asset(path, gui_api, importlib.import_module)
                     gallery.status(message + " · Review before saving." if message else "No files added.")
         elif action == "waiting":
+            drop_pick()
             library_status("Type " + (state.get("code") or "the code") +
-                           " in coreOS (open CLO there), then choose Open products.", "Open products")
+                           " in coreOS (open CLO there), then choose Open coreOS library.", "Open coreOS library")
         elif action == "expired":
+            drop_pick()
             if gallery:
                 gui_api.CloseWindow(gallery.window)
             used = session.get("secret")
@@ -732,6 +837,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         elif gallery:
             gallery.status("Download failed. Try again or use Add from Downloads.")
         else:
+            drop_pick()
             library_status("Library request failed. Try again or use Downloads.")
 
     def request_files(revision):
@@ -772,15 +878,15 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                     start()
                     connect()
                     session["secret"] = state["computer"]
-                    library_status("Type " + state.get("code", "") + " in coreOS (open CLO there), then choose Open products.",
-                                   "Open products")
+                    library_status("Type " + state.get("code", "") + " in coreOS (open CLO there), then choose Open coreOS library.",
+                                   "Open coreOS library")
                     return
                 live = state.get("secret") and state.get("step") in ("pair", "review") and state.get("secret") != session.get("dead")
                 if not live:
                     start()
                     connect()
                 session["secret"] = state["secret"]
-                library_status("Approve " + state["code"] + " in coreOS, then choose Open products.", "Open products")
+                library_status("Approve " + state["code"] + " in coreOS, then choose Open coreOS library.", "Open coreOS library")
             elif session.get("pending"):
                 finish_lookup()
             else:
@@ -792,14 +898,15 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     reset = gui_api.AddButton(publish_group, "Start over", start)
     change = gui_api.AddButton(publish_group, "Change product", change_product)
     gui_api.AddSeparator(window)
-    tools = gui_api.AddGroup(window, "Your products")
-    library_note = gui_api.AddLabel(tools, "Search by name or code.")
+    # Build 1041: one coreOS library for sending and getting files.
+    tools = gui_api.AddGroup(window, "coreOS library")
+    library_note = gui_api.AddLabel(tools, "Search by name, code or colour.")
 
     def update_term(value):
         session["term"] = value
 
     query = gui_api.AddTextInput(tools, "", "Name or code", update_term)
-    search_button = gui_api.AddButton(tools, "Browse products", browse)
+    search_button = gui_api.AddButton(tools, "Open coreOS library", browse)
     gui_api.AddButton(tools, "Add from Downloads", pull)
     secondary = gui_api.AddGroup(window, "Tools")
     gui_api.AddButton(secondary, "See versions in coreOS", revisions)

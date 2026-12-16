@@ -112,6 +112,91 @@ class PluginTests(unittest.TestCase):
             updater.run_current(PREVIEW, manifest["id"], {"__coreos_updated__": True}, lambda: opened.append("again"))
         check.assert_not_called()
 
+    def test_new_product_from_clo_waits_for_coreos(self):
+        # Build 1042: CLO asks coreOS for a new product; it sends only once
+        # someone in coreOS chose Create product.
+        import json, os, tempfile
+        from urllib.parse import unquote
+        site = "https://creator.veniacollection.com"
+        live = self.host.folder / "live-new"
+        live.mkdir()
+        build_download(live / "admin.zip", site)
+        appdata = tempfile.TemporaryDirectory()
+        self.addCleanup(appdata.cleanup)
+        environ = patch.dict(os.environ, {"APPDATA": appdata.name})
+        environ.start()
+        self.addCleanup(environ.stop)
+        computer = "c" * 64
+        (Path(appdata.name) / "coreOS").mkdir()
+        (Path(appdata.name) / "coreOS" / "clo-connect.json").write_text(json.dumps({"secret": computer, "until": time.time() + 3600}))
+        self.gui.reset_mock()
+        self.gui.AddButton.side_effect = lambda parent, label, callback: callback
+        self.gui.AskConfirm.return_value = True
+        self.gui.GetWidgetValue.return_value = ""
+        self.gui.GetWidgetSelectedIndex.return_value = 0
+        self.gui.AskText.return_value = Mock(accepted=True, value="  New   Coat ")
+        self.gui.AskChoice.return_value = Mock(accepted=True, selectedIndex=0)
+        self.browser.reset_mock()
+        env = {"__coreos_updated__": True}
+        exec(compile((live / "coreos_clo_connect.py").read_bytes(), "coreos_clo_connect.py", "exec"), env)
+        advance = self.gui.AddButton.call_args_list[0].args[2]
+        ask = {"done": False}
+        calls = []
+
+        def server(_url, secret, action, size=None, extra=None):
+            calls.append((secret, action, dict(extra or {})))
+            if action == "connected":
+                return {"state": "approved", "live": True, "until": "2099-01-01T00:00:00Z"}
+            if action == "products":
+                return {"state": "approved", "products": [{"id": "s1", "name": "Ada", "code": "VN-1"}]}
+            if action == "library":
+                return {"state": "approved", "live": True, **self.style_catalog()}
+            if action == "new-product" and extra["X-CLO-New"] == "ask":
+                return {"state": "approved", "ask": "a" * 8 + "-aaaa-aaaa-aaaa-" + "a" * 12, "name": "New Coat"}
+            if action == "new-product":
+                return {"state": "approved", "name": "New Coat", "done": ask["done"], "style": "sNEW" if ask["done"] else None}
+            if action == "send":
+                return {"state": "approved"}
+            if action == "status":
+                return {"state": "approved", "workspaceName": "VENIA", "workspace": "main", "style": "New Coat"}
+            raise AssertionError(action)
+
+        env["device_request"] = Mock(side_effect=server)
+        env["publish_package"] = Mock(return_value="receipt")
+        advance()
+        for _ in range(40):
+            if self.gui.CreateToolWindow.call_count:
+                break
+            time.sleep(0.05)
+        [c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == "+ New product"][-1]()
+        asked = [c for c in calls if c[1] == "new-product"]
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked[0][0], computer)
+        self.assertEqual(unquote(asked[0][2]["X-CLO-Name"]), "New Coat")
+        self.assertEqual(asked[0][2]["X-CLO-Season"], "Core")
+        self.assertEqual(asked[0][2]["X-CLO-Category"], "Top")
+        self.browser.open.assert_called_with(site + "/?cloOpen=1")
+        # Not made in coreOS yet: nothing is sent.
+        advance()
+        self.assertNotIn("send", [c[1] for c in calls])
+        self.assertIn("Create product", " ".join(c.args[1] for c in self.gui.SetWidgetText.call_args_list[-3:]))
+        ask["done"] = True
+        advance()
+        sent = [c for c in calls if c[1] == "send"]
+        self.assertEqual([c[2]["X-CLO-Style"] for c in sent], ["sNEW"])
+        memory = json.loads((Path(appdata.name) / "coreOS" / "clo-products.json").read_text())
+        self.assertEqual([v["id"] for v in memory.values()], ["sNEW"])
+
+    def test_product_details_show_the_measurement_chart(self):
+        # Build 1043: a product's chart from coreOS, to read in CLO.
+        lines = self.env["pom_lines"]({"style": {"sizes": "XS,S,M,L,XL"}, "pom": [
+            {"id": "p1", "point": "Waist", "s": 31, "m": 33, "l": 35, "tol": 0.5},
+            {"id": "p2", "point": "Hip <b>", "s": 38, "m": 40, "l": "", "tol": ""}]})
+        self.assertEqual(lines[0], "Measurements · S  M  L  · tolerance")
+        self.assertEqual(lines[1], "Waist   31  33  35   ±0.5")
+        self.assertEqual(lines[2], "Hip ‹b>   38  40  –")
+        self.assertEqual(self.env["pom_lines"]({"style": {}, "pom": []}), [])
+
     def test_choice_results_from_clo(self):
         # Build 1038: the real CLO crash was comparing this object with 0.
         pick = self.env["chosen_index"]
@@ -132,7 +217,7 @@ class PluginTests(unittest.TestCase):
     def test_find_style_and_pull_without_changing_publish_target(self):
         def button(label):
             return next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == label)
-        browse = button("Browse products")
+        browse = button("Open coreOS library")
         browse()
         # Build 956: browsing starts the same connection as sending.
         opened = self.browser.open.call_args.args[0]
@@ -149,9 +234,9 @@ class PluginTests(unittest.TestCase):
         self.addCleanup(self.gui.SetWindowCloseCallback.call_args.args[1])
         self.assertEqual(self.gui.AddImage.call_count, 7)
         self.gui.AskChoice.assert_not_called()
-        self.assertIn("2 of 10 styles", [c.args[1] for c in self.gui.SetWidgetText.call_args_list])
+        self.assertIn("2 of 10 products", [c.args[1] for c in self.gui.SetWidgetText.call_args_list])
         button("View style")()
-        button("Choose files")()
+        button("Get files")()
         requests = self.env["library_request"].call_args_list
         self.assertEqual([c.args[2] for c in requests], ["catalog", "download"])
         self.assertEqual([c.kwargs for c in requests], [{}, {"revision": "r1"}])
@@ -166,7 +251,7 @@ class PluginTests(unittest.TestCase):
         self.advance()
         self.assertEqual(self.browser.open.call_count, 1)
         self.env["library_request"] = Mock(return_value=self.style_catalog())
-        browse = button("Browse products")
+        browse = button("Open coreOS library")
         browse()
         browse()
         self.addCleanup(lambda: self.gui.SetWindowCloseCallback.call_args and self.gui.SetWindowCloseCallback.call_args.args[1]())
@@ -194,7 +279,7 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(len(view.visible), 6)
         view.next()
         self.assertEqual([s["id"] for s in view.visible], ["s6", "s7", "s8", "s9"])
-        view.cards[3][-1]()
+        view.cards[3][4]()
         self.assertEqual(view.selected["id"], "s9")
         view.open_revision()
         view.download.assert_not_called()
@@ -334,8 +419,8 @@ class PluginTests(unittest.TestCase):
         self.gui.reset_mock()
         self.gui.AddButton.side_effect = lambda parent, label, callback: callback
         self.gui.AskConfirm.return_value = True
-        # Build 1038: CLO answers AskChoice with an object, not a number.
-        self.gui.AskChoice.return_value = Mock(accepted=True, selectedIndex=2)
+        self.gui.GetWidgetValue.return_value = ""
+        self.gui.GetWidgetSelectedIndex.return_value = 0
         self.browser.reset_mock()
         env = {"__coreos_updated__": True}
         exec(compile((live / "coreos_clo_connect.py").read_bytes(), "coreos_clo_connect.py", "exec"), env)
@@ -375,8 +460,27 @@ class PluginTests(unittest.TestCase):
         # Not approved yet: nothing is packaged or sent.
         advance()
         self.assertNotIn("send", [c[1] for c in calls])
+        env["library_request"] = Mock(side_effect=AssertionError("old library grant"))
+
+        def tap(label, nth=-1):
+            [c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == label][nth]()
+
+        def library_open():
+            for _ in range(40):
+                if self.gui.CreateToolWindow.call_count:
+                    return
+                time.sleep(0.05)
         sessions["approved"] = True
         advance()
+        # Build 1041: CLO asks where to send in the coreOS library, read over
+        # this computer's 24-hour connection (not the old browser grant).
+        library_open()
+        self.assertNotIn("send", [c[1] for c in calls])
+        library = [c for c in calls if c[1] == "library"]
+        self.assertEqual([(c[0], c[2]["X-CLO-Library"]) for c in library], [(computer, "catalog")])
+        self.assertIn("Studio  /  Library", " ".join(str(c.args[0]) for c in self.gui.CreateToolWindow.call_args_list))
+        self.gui.AskChoice.assert_not_called()
+        tap("Send here", 2)       # Dinah, third card
         sent = [c for c in calls if c[1] == "send"]
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0][0], computer)
@@ -396,7 +500,7 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(len([c for c in calls if c[1] == "send"]), 1)
         self.assertNotEqual([c for c in calls if c[1] == "send"][0][2]["X-CLO-Send"], send_secret)
         # Build 1021: the same CLO file goes to the same product without asking.
-        self.assertEqual(self.gui.AskChoice.call_count, 1)
+        self.assertEqual(self.gui.CreateToolWindow.call_count, 1)
         self.assertEqual([c for c in calls if c[1] == "send"][0][2]["X-CLO-Style"], "s2")
         self.assertIn("Same product", " ".join(c.args[1] for c in self.gui.SetWidgetText.call_args_list[-3:]))
         memory = json.loads((Path(appdata.name) / "coreOS" / "clo-products.json").read_text())
@@ -404,34 +508,17 @@ class PluginTests(unittest.TestCase):
         self.assertNotIn(self.host.current if hasattr(self.host, "current") else "", json.dumps(memory))
         # Change product sends this garment elsewhere and remembers the new pick.
         change = next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == "Change product")
-        self.gui.AskChoice.return_value = Mock(accepted=False, selectedIndex=1)
         calls.clear()
         change()
-        self.assertEqual(calls, [])  # Cancel in CLO's picker changes nothing.
-        self.gui.AskChoice.return_value = Mock(accepted=True, selectedIndex=1)
+        tap("Cancel")
+        self.assertEqual(calls, [])  # Cancel in the library changes nothing.
         change()
+        tap("Send here", 1)       # Atlas, s1
+        self.assertEqual(self.gui.CreateToolWindow.call_count, 1)  # the same window, not a new one
         self.assertEqual([c[1] for c in calls], ["send", "status"])
         self.assertEqual(calls[0][2]["X-CLO-Style"], "s1")
         memory = json.loads((Path(appdata.name) / "coreOS" / "clo-products.json").read_text())
         self.assertEqual([v["id"] for v in memory.values()], ["s1"])
-        # Build 1039: Your products uses the same 24-hour connection through
-        # coreOS's CLO endpoint, not the old 30-minute browser grant.
-        env["library_request"] = Mock(side_effect=AssertionError("old library grant"))
-        browse = next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == "Browse products")
-        self.gui.GetWidgetValue.return_value = ""
-        self.gui.GetWidgetSelectedIndex.return_value = 0
-        calls.clear()
-        browse()
-        for _ in range(20):
-            if [c for c in calls if c[1] == "library"]:
-                break
-            time.sleep(0.05)
-        browse()
-        library = [c for c in calls if c[1] == "library"]
-        self.assertEqual(len(library), 1)
-        self.assertEqual(library[0][0], computer)
-        self.assertEqual(library[0][2]["X-CLO-Library"], "catalog")
-        self.assertIn("Studio  /  Styles", " ".join(str(c.args[0]) for c in self.gui.CreateToolWindow.call_args_list))
         env["library_request"].assert_not_called()
         # Disconnected in coreOS: CLO forgets the computer and shows a new code.
         sessions["approved"] = "ended"
