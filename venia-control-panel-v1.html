@@ -1687,6 +1687,11 @@ html:not(.has-cloconnect) [data-space="cloconnect"]{display:none!important}
 html.has-cloconnect .sm-clo-old{display:none!important}
 dialog.clo-import{margin:auto;border:0;border-radius:16px;width:min(460px,94vw);padding:24px;color:var(--ink);font-size:15px;line-height:1.5;font-family:inherit}
 dialog.clo-import::backdrop{background:#0006}
+dialog.clo-pom{width:min(760px,96vw)}
+.clo-pom-opts{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}.clo-pom-opts select{margin-left:6px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;font:inherit}
+.clo-pom-wrap{max-height:52vh;overflow:auto;border-top:1px solid var(--border)}
+.clo-pom table{width:100%;border-collapse:collapse;font-size:13px}.clo-pom td{padding:8px 6px;border-bottom:1px solid var(--border);vertical-align:top;white-space:nowrap}.clo-pom thead td{font-weight:600;position:sticky;top:0;background:var(--bg,#fff)}
+.clo-pom td small{display:block;color:var(--muted);font-size:11px}.clo-pom td:nth-child(2){white-space:normal;min-width:140px}
 .clo-import form{display:grid;gap:14px}
 .clo-import input{display:block;width:100%;margin-top:6px;padding:10px;border:1px solid var(--border);font:inherit}
 .clo-import ul{padding-left:18px}.clo-import ul:empty{display:none}
@@ -4506,11 +4511,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1018';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1021';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1018'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1021'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4644,8 +4649,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=1018">
-<script src="/modules/goods/goods.js?b=1018" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=1021">
+<script src="/modules/goods/goods.js?b=1021" defer></script>
 </head>
 <body>
 <script>
@@ -4803,7 +4808,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '1018';
+  const BUILD = '1021';
   const BUILD_DATE = '2026.12.16';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -17748,6 +17753,188 @@ function cloStyleToggle(details){
     if (!details.querySelector('iframe')) details.append(cloFrame(details.dataset.style));
   } else details.querySelector('iframe')?.remove();
 }
+// ── CLO INTO THE PRODUCT (Builds 1019-1020) ─────────────────────────────────
+// A CLO version that is on a product can fill that one product's measurements
+// (the rows you tick) and its front or back flat. Nothing copies by itself.
+async function cloUseCheck(source, workspace, item){
+  const frames = [...document.querySelectorAll('iframe[data-clo-frame]')];
+  if (!frames.some(f => f.contentWindow === source)) throw new Error('Open this version in coreOS.');
+  if (workspace !== window.VENIA_TENANT) throw new Error('Open the workspace this version came from.');
+  if (!window.veniaModOn('cloconnect')) throw new Error('Turn on CLO in Settings to use this.');
+  if (typeof moduleWritable === 'function' && !moduleWritable('product')) throw new Error('Only someone who can edit Product can copy this.');
+  const client = window.__sbClient;
+  if (!client || !item || !/^[a-f0-9-]{36}$/.test(String(item.id))) throw new Error('Refresh CLO and try again.');
+  const r = await client.from('venia_clo_revisions').select('id,style_id').eq('workspace_id', workspace).eq('id', item.id).maybeSingle();
+  if (r.error || !r.data) throw new Error('This version is no longer available.');
+  const styleId = r.data.style_id;
+  if (!styleId) throw new Error('This version isn’t on a product yet.');
+  const style = (STATE.styles || []).find(x => x.id === styleId);
+  if (!style) throw new Error('That product is no longer in coreOS.');
+  return style;
+}
+let cloUseBusy = false;
+window.veniaCloUseMeasurements = async function(source, { workspace, item, csv, sizes, signal }){
+  if (cloUseBusy) return;
+  cloUseBusy = true;
+  try {
+    const style = await cloUseCheck(source, workspace, item);
+    const { parsePom, guessUnit, toSixteenths } = await import('/modules/clo-connect/pom.js?v=1021');
+    let ours = expandSizes(style.sizes);
+    if (!ours.length) ours = ['XS','S','M','L','XL'];
+    const parsed = parsePom(csv, [...ours, ...(sizes || [])]);
+    if (!parsed.rows.length) throw new Error('CLO’s measurement file had no points coreOS could read. Check it under Points of measure.');
+    let base = -1;
+    if (style.baseSize) { const bs = String(style.baseSize).toUpperCase(); base = ours.findIndex(sz => new RegExp('\\b' + sz + '\\b').test(bs)); }
+    if (base < 0) base = Math.floor((ours.length - 1) / 2);
+    const existing = STATE.pom[style.id] || [];
+    const keyOf = t => String(t || '').trim().toLowerCase();
+    const dlg = document.createElement('dialog');
+    dlg.className = 'clo-import clo-pom';
+    const form = document.createElement('form');
+    form.method = 'dialog';
+    const h = document.createElement('h2'); h.textContent = 'Measurements from CLO';
+    const lead = document.createElement('p');
+    lead.textContent = 'Tick the points to copy into ' + (style.name || 'this product') + '’s spec. Values are rounded to the nearest 1/16 in. Points you don’t tick stay as they are.';
+    const opts = document.createElement('div'); opts.className = 'clo-pom-opts';
+    const unitSel = document.createElement('select');
+    for (const [v, t] of [['mm','Millimetres'],['cm','Centimetres'],['in','Inches']]) unitSel.append(new Option(t, v));
+    unitSel.value = parsed.unit || guessUnit(parsed);
+    const unitLab = document.createElement('label'); unitLab.textContent = 'CLO measured in ';
+    unitLab.append(unitSel); opts.append(unitLab);
+    let sizeSel = null;
+    if (parsed.shape === 'single') {
+      sizeSel = document.createElement('select');
+      ours.forEach(sz => sizeSel.append(new Option(sz, sz)));
+      sizeSel.value = ours[base];
+      const l = document.createElement('label'); l.textContent = 'These are for size ';
+      l.append(sizeSel); opts.append(l);
+    }
+    const wrap = document.createElement('div'); wrap.className = 'clo-pom-wrap';
+    const table = document.createElement('table');
+    wrap.append(table);
+    const foot = document.createElement('div');
+    const cancel = document.createElement('button'); cancel.className = 'btn btn-ghost'; cancel.value = 'cancel'; cancel.textContent = 'Cancel'; cancel.formNoValidate = true;
+    const go = document.createElement('button'); go.className = 'btn btn-primary'; go.value = 'copy';
+    foot.append(cancel, go);
+    form.append(h, lead, opts, wrap, foot);
+    dlg.append(form);
+    const fmt = v => (v === '' || v == null || !isFinite(measParse(v))) ? '—' : measFmt(v);
+    const valuesFor = row => {
+      const unit = unitSel.value, out = {};
+      if (parsed.shape === 'single') { if (isFinite(row.value)) out[sizeSel.value.toLowerCase()] = toSixteenths(row.value, unit); }
+      else ours.forEach(sz => { const v = row.values[sz.toUpperCase()]; if (isFinite(v)) out[sz.toLowerCase()] = toSixteenths(v, unit); });
+      return out;
+    };
+    const paint = () => {
+      table.replaceChildren();
+      const head = table.createTHead().insertRow();
+      const all = document.createElement('input'); all.type = 'checkbox'; all.title = 'Tick all';
+      head.insertCell().append(all);
+      head.insertCell().textContent = 'Point';
+      const shown = parsed.shape === 'single' ? [sizeSel.value] : ours.filter(sz => parsed.sizes.includes(sz.toUpperCase()));
+      shown.forEach(sz => { head.insertCell().textContent = sz; });
+      const body = table.createTBody();
+      const boxes = [];
+      parsed.rows.forEach((row, i) => {
+        const tr = body.insertRow();
+        const match = existing.find(p => keyOf(p.point) === keyOf(row.name));
+        const vals = valuesFor(row);
+        const changed = Object.keys(vals).some(k => !match || measParse(match[k]) !== vals[k]);
+        const box = document.createElement('input'); box.type = 'checkbox'; box.dataset.i = i; box.disabled = !changed || !Object.keys(vals).length;
+        boxes.push(box);
+        tr.insertCell().append(box);
+        const name = tr.insertCell();
+        const b = document.createElement('b'); b.textContent = row.name; name.append(b);
+        const note = document.createElement('small'); note.textContent = !Object.keys(vals).length ? 'No values for these sizes' : !match ? 'New point' : changed ? 'Changes the spec' : 'Same as the spec';
+        name.append(note);
+        shown.forEach(sz => {
+          const k = sz.toLowerCase(), td = tr.insertCell();
+          td.textContent = fmt(vals[k]);
+          if (match && match[k] !== '' && match[k] != null && measParse(match[k]) !== vals[k]) {
+            const was = document.createElement('small'); was.textContent = 'was ' + fmt(match[k]); td.append(was);
+          }
+        });
+      });
+      const count = () => { const n = boxes.filter(x => x.checked).length; go.textContent = n ? 'Copy ' + n + (n === 1 ? ' point' : ' points') : 'Copy'; go.disabled = !n; };
+      all.onchange = () => { boxes.forEach(x => { if (!x.disabled) x.checked = all.checked; }); count(); };
+      boxes.forEach(x => x.onchange = count);
+      count();
+    };
+    unitSel.onchange = paint;
+    if (sizeSel) sizeSel.onchange = paint;
+    paint();
+    document.body.append(dlg);
+    const close = () => dlg.close('cancel');
+    signal?.addEventListener('abort', close, { once: true });
+    try {
+      dlg.showModal();
+      await new Promise(resolve => dlg.addEventListener('close', resolve, { once: true }));
+    } finally {
+      signal?.removeEventListener('abort', close);
+      dlg.remove();
+    }
+    if (dlg.returnValue !== 'copy') return;
+    const picked = [...table.querySelectorAll('tbody input:checked')].map(x => parsed.rows[Number(x.dataset.i)]);
+    if (!picked.length) return;
+    await cloUseCheck(source, workspace, item);
+    const before = JSON.parse(JSON.stringify(STATE.pom[style.id] || []));
+    if (!STATE.pom[style.id]) STATE.pom[style.id] = [];
+    const sheet = STATE.pom[style.id];
+    picked.forEach(row => {
+      const vals = valuesFor(row);
+      let p = sheet.find(x => keyOf(x.point) === keyOf(row.name));
+      if (!p) {
+        p = { id: 'pp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), point: row.name,
+          tol: isFinite(row.tol) ? toSixteenths(row.tol, unitSel.value) : 0.25, comment: 'From CLO' };
+        ours.forEach(sz => { p[sz.toLowerCase()] = ''; });
+        sheet.push(p);
+      }
+      Object.assign(p, vals);
+    });
+    save();
+    const after = () => { try { if (typeof currentPomStyleId !== 'undefined' && currentPomStyleId === style.id) pomSelectStyle(style.id); } catch(e){} tpImgAfter(style.id); };
+    after();
+    const msg = 'Copied ' + picked.length + (picked.length === 1 ? ' point' : ' points') + ' from CLO';
+    if (window.VN && VN.undoBar) VN.undoBar(msg, () => { STATE.pom[style.id] = before; save(); after(); });
+    else showToast(msg, 'success');
+  } finally {
+    cloUseBusy = false;
+  }
+};
+// A CLO view, on white (CLO's schematic PNGs can be see-through), as the
+// product's front or back flat. A flat already there is replaced only after
+// you say so, and Undo puts it back.
+window.veniaCloUseFlat = async function(source, { workspace, item, view, blob, signal }){
+  if (cloUseBusy) return;
+  cloUseBusy = true;
+  try {
+    if (view !== 'front' && view !== 'back') return;
+    if (Object.prototype.toString.call(blob) !== '[object Blob]' || !/^image\/(png|jpeg)$/.test(blob.type) || blob.size > 20 * 1024 * 1024) throw new Error('This picture can’t be used as a flat.');
+    const style = await cloUseCheck(source, workspace, item);
+    const word = view === 'front' ? 'Front' : 'Back';
+    const had = (style.sketchUrls || {})[view] || '';
+    if (had && !confirm(word + ' flat: replace the one ' + (style.name || 'this product') + ' has now with this CLO view?')) return;
+    if (signal?.aborted) return;
+    const bmp = await createImageBitmap(blob);
+    const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+    const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(bmp, 0, 0);
+    const jpeg = await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.9));
+    if (!jpeg || typeof window.veniaUploadBlob !== 'function') throw new Error('Could not add the flat. Try again.');
+    const url = await new Promise(res => window.veniaUploadBlob('sketch-' + style.id + '-' + view, jpeg, u => res(u)));
+    if (!url) throw new Error('Could not upload the flat. Check your connection and try again.');
+    const now = await cloUseCheck(source, workspace, item);
+    if (now.id !== style.id) return;
+    if (!style.sketchUrls) style.sketchUrls = {};
+    style.sketchUrls[view] = url;
+    save();
+    tpImgAfter(style.id);
+    const msg = word + ' flat added from CLO';
+    if (window.VN && VN.undoBar) VN.undoBar(msg, () => { if (!style.sketchUrls) style.sketchUrls = {}; style.sketchUrls[view] = had; save(); tpImgAfter(style.id); });
+    else showToast(msg, 'success');
+  } finally {
+    cloUseBusy = false;
+  }
+};
 function renderClo3d(filter='all') {
   // Build 954: with CLO Connect on, this page is "3D": every version sent from
   // CLO, newest first, with View 3D and Open in Dr4ft. Typed file names from

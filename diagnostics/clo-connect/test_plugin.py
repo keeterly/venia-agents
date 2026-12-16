@@ -320,6 +320,22 @@ class PluginTests(unittest.TestCase):
         self.assertNotIn("hello", [c[1] for c in calls])
         self.assertEqual(len([c for c in calls if c[1] == "send"]), 1)
         self.assertNotEqual([c for c in calls if c[1] == "send"][0][2]["X-CLO-Send"], send_secret)
+        # Build 1021: the same CLO file goes to the same product without asking.
+        self.assertEqual(self.gui.AskChoice.call_count, 1)
+        self.assertEqual([c for c in calls if c[1] == "send"][0][2]["X-CLO-Style"], "s2")
+        self.assertIn("Same product", " ".join(c.args[1] for c in self.gui.SetWidgetText.call_args_list[-3:]))
+        memory = json.loads((Path(appdata.name) / "coreOS" / "clo-products.json").read_text())
+        self.assertEqual([v["id"] for v in memory.values()], ["s2"])
+        self.assertNotIn(self.host.current if hasattr(self.host, "current") else "", json.dumps(memory))
+        # Change product sends this garment elsewhere and remembers the new pick.
+        change = next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == "Change product")
+        self.gui.AskChoice.return_value = 1
+        calls.clear()
+        change()
+        self.assertEqual([c[1] for c in calls], ["send", "status"])
+        self.assertEqual(calls[0][2]["X-CLO-Style"], "s1")
+        memory = json.loads((Path(appdata.name) / "coreOS" / "clo-products.json").read_text())
+        self.assertEqual([v["id"] for v in memory.values()], ["s1"])
         # Disconnected in coreOS: CLO forgets the computer and shows a new code.
         sessions["approved"] = "ended"
         start_over()
