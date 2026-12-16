@@ -22,6 +22,15 @@ let activeReview;
 let sb, workspaces = [], styles = [], connected = false, loading = 0;
 
 function status(message) { ui.status.textContent = message; }
+// Build 1008: inside a product (embed=style) the frame is as tall as what it
+// shows, so nothing scrolls inside a box; opening a version brings it into view.
+const toHost = msg => { try { if (window.parent !== window) window.parent.postMessage(Object.assign({ cloFrame: true }, msg), location.origin); } catch { /* no host */ } };
+if (embedded === 'style' || params.has('style')) {
+  let lastH = 0;
+  const sendH = () => { const h = Math.ceil(document.documentElement.getBoundingClientRect().height); if (Math.abs(h - lastH) > 1) { lastH = h; toHost({ height: h }); } };
+  try { new ResizeObserver(sendH).observe(document.documentElement); } catch { /* old browser keeps the fixed height */ }
+  window.addEventListener('load', sendH);
+}
 function value(result) {
   if (result.error) throw result.error;
   return result.data;
@@ -76,6 +85,7 @@ async function review(item) {
   body.textContent = 'Opening this version…';
   ui.review.focus({ preventScroll: true });
   ui.review.scrollIntoView({ block: 'start' });
+  toHost({ reveal: true });
   try {
     const blob = value(await sb.storage.from(bucket).download(item.object_path, {}, { signal, cache: 'no-store' }));
     if (signal.aborted) return;
@@ -135,7 +145,8 @@ function paintUploads() {
     const title = document.createElement('strong');
     title.textContent = when(row.created_at);
     const date = document.createElement('small');
-    date.textContent = [nameOf(row), (row.bytes / 1048576).toFixed(1) + ' MB'].join(' · ');
+    // Build 1008: on a product's own 3D, every version is that product's.
+    date.textContent = (requestedStyle ? [(row.bytes / 1048576).toFixed(1) + ' MB'] : [nameOf(row), (row.bytes / 1048576).toFixed(1) + ' MB']).join(' · ');
     info.append(title, date);
     const chevron = document.createElement('span');
     chevron.className = 'vn-chev';
@@ -158,7 +169,7 @@ function paintUploads() {
   if (!matches.length) {
     const empty = document.createElement('li');
     empty.textContent = uploads.length ? 'No matching versions.' : requestedStyle ?
-      'No 3D versions for this product yet.' : 'Nothing sent from CLO yet. Get the plug-in to start.';
+      'No 3D versions yet. In CLO, send one and pick this product.' : 'Nothing sent from CLO yet. Get the plug-in to start.';
     ui.revisions.append(empty);
   }
 }
