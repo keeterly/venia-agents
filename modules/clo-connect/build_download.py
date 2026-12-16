@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from build_panel import build
+import re
+
+from build_panel import build, write_manifest
 from clo_panel import SITE
 
 MODULE = Path(__file__).resolve().parent
@@ -37,6 +39,7 @@ def build_download(output, site, admin=False):
     output.parent.mkdir(parents=True, exist_ok=True)
     panel = output.with_name("coreos_clo_connect.py")
     build(panel, site)
+    write_manifest(panel, plugin_build())
     # Designers only need the plugin, never the administrator SQL or CLI setup.
     plugin = output.with_name("clo-connect-plugin.zip")
     with ZipFile(plugin, "w", compression=ZIP_DEFLATED) as archive:
@@ -58,6 +61,12 @@ def build_download(output, site, admin=False):
         archive.write(panel, panel.name)
         function = "supabase/functions/clo-connect/index.ts"
         archive.write(REPO / function, function)
+
+
+def plugin_build():
+    """The coreOS build number, shown when CLO updates itself."""
+    match = re.search(r"BUILD\s*=\s*'(\d+)'", (REPO / "venia-control-panel-v1.html").read_text(encoding="utf-8"))
+    return match.group(1) if match else ""
 
 
 def download_site(env):

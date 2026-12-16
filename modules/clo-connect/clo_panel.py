@@ -50,6 +50,48 @@ def library_request(site, secret, action, **fields):
         return json.load(response)
 
 
+def chosen_index(choice):
+    """Build 1038: CLO's AskChoice answers with a CloApiGuiChoiceResult
+    (accepted, selectedIndex), not a number. None means nothing was picked."""
+    if choice is None or isinstance(choice, bool):
+        return None
+    if isinstance(choice, int):
+        return choice if choice >= 0 else None
+    if not getattr(choice, "accepted", False):
+        return None
+    try:
+        index = int(getattr(choice, "selectedIndex", -1))
+    except (TypeError, ValueError):
+        return None
+    return index if index >= 0 else None
+
+
+class LibraryEnded(Exception):
+    """The computer's 24-hour connection ended, was disconnected or is gone."""
+
+
+class LibraryWaiting(Exception):
+    """The computer's code has not been typed in coreOS yet."""
+
+
+def computer_library(supabase_url, secret, action, revision=None, style=None):
+    # Build 1039: browsing rides on the same 24-hour computer connection as
+    # sending, through coreOS's own CLO endpoint, so it no longer stops after
+    # 30 minutes or breaks when the plug-in's site address differs.
+    extra = {"X-CLO-Library": action}
+    if revision:
+        extra["X-CLO-Revision"] = revision
+    if style:
+        extra["X-CLO-Style"] = style
+    result = device_request(supabase_url, secret, "library", extra=extra)
+    state = result.get("state")
+    if state == "waiting":
+        raise LibraryWaiting()
+    if state != "approved":
+        raise LibraryEnded(state)
+    return result
+
+
 def fetch_photo(url, origin):
     # Product uploads are public JPEG/PNG files. No desktop grant, arbitrary
     # external URLs, redirects or local paths are passed to the image loader.
@@ -346,7 +388,8 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         # The native API exposes button text, not a pixel height property.
         gui_api.SetWidgetText(primary, action)
         gui_api.SetWidgetVisible(reset, name not in ("start", "upload"))
-        gui_api.SetWidgetVisible(tools, name in ("start", "done"))
+        # Build 1038: Your products stays in reach while you connect and check.
+        gui_api.SetWidgetVisible(tools, name != "upload")
         gui_api.SetWidgetVisible(secondary, name != "upload")
         gui_api.SetWidgetVisible(change, name == "review" and bool(state.get("products")) and bool(state.get("computer")))
 
@@ -420,9 +463,9 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                     style = known
                     state["remembered"] = True
                 else:
-                    choice = gui_api.AskChoice(TITLE, "Send this version to", ["Not linked yet"] +
-                                               [compact_name(p) for p in products], 0)
-                    if choice is None or choice < 0:
+                    choice = chosen_index(gui_api.AskChoice(TITLE, "Send this version to", ["Not linked yet"] +
+                                                            [compact_name(p) for p in products], 0))
+                    if choice is None or choice > len(products):
                         show("Nothing was sent. Click Check my garment when you're ready.")
                         return False
                     if choice > 0:
@@ -447,8 +490,8 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             return
         names = ["Not linked yet"] + [compact_name(p) for p in products]
         current = next((i + 1 for i, p in enumerate(products) if p.get("id") == state.get("style")), 0)
-        choice = gui_api.AskChoice(TITLE, "Send this version to", names, current)
-        if choice is None or choice < 0 or choice == current:
+        choice = chosen_index(gui_api.AskChoice(TITLE, "Send this version to", names, current))
+        if choice is None or choice >= len(names) or choice == current:
             return
         style = products[choice - 1]["id"] if choice > 0 else ""
         if not send_to(style):
@@ -606,6 +649,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     def lookup(action, **fields):
         pending = session["pending"] = Queue()
         secret = session["secret"]
+        computer_secret = not preview and secret == (state.get("computer") or load_computer())
         if action == "catalog":
             library_status("Loading products. Check again in a moment.", "Show results")
         else:
@@ -615,7 +659,10 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         def worker():
             folder = None
             try:
-                result = library_request(site, secret, action, **fields)
+                if computer_secret:
+                    result = computer_library(supabase_url, secret, action, **fields)
+                else:
+                    result = library_request(site, secret, action, **fields)
                 if action == "download":
                     folder = tempfile.TemporaryDirectory(prefix="coreos-library-")
                     path = Path(folder.name) / ("clo-" + fields["revision"] + ".zip")
@@ -625,7 +672,12 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             except Exception as error:
                 if folder:
                     folder.cleanup()
-                pending.put(("expired" if isinstance(error, HTTPError) and error.code == 403 else "error", None))
+                if isinstance(error, LibraryWaiting):
+                    pending.put(("waiting", None))
+                elif isinstance(error, LibraryEnded) or (isinstance(error, HTTPError) and error.code == 403):
+                    pending.put(("expired", None))
+                else:
+                    pending.put(("error", None))
 
         task = Thread(target=worker, daemon=True)
         task.start()
@@ -649,10 +701,14 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         if action == "catalog":
             initial = session.pop("term", gui_api.GetWidgetValue(query)).strip()
             grant = session["secret"]
+            by_computer = not preview and grant == (state.get("computer") or load_computer())
 
             def thumbnail(url):
                 if url.startswith("inline:"):
-                    url = library_request(site, grant, "inline-photo", style=url[7:])["photo"]
+                    if by_computer:
+                        url = computer_library(supabase_url, grant, "inline-photo", style=url[7:])["photo"]
+                    else:
+                        url = library_request(site, grant, "inline-photo", style=url[7:])["photo"]
                 return fetch_photo(url, supabase_url)
 
             session["gallery"] = StyleBrowser(gui_api, result, initial, thumbnail, request_files, close_gallery)
@@ -663,6 +719,9 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                 if gallery and gallery.valid():
                     message = choose_asset(path, gui_api, importlib.import_module)
                     gallery.status(message + " · Review before saving." if message else "No files added.")
+        elif action == "waiting":
+            library_status("Type " + (state.get("code") or "the code") +
+                           " in coreOS (open CLO there), then choose Open products.", "Open products")
         elif action == "expired":
             if gallery:
                 gui_api.CloseWindow(gallery.window)
@@ -701,9 +760,8 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                     library_status("Wait until sending finishes, then browse.")
                     return
                 if not preview:
-                    # Build 1018: browsing rides on this computer's approval
-                    # (30 minutes of browsing after each code). Once it ends,
-                    # a new code approves the computer again.
+                    # Build 1039: browsing rides on this computer's 24-hour
+                    # approval. Once it ends, a new code approves it again.
                     computer = state.get("computer") or load_computer()
                     if computer and computer != session.get("dead"):
                         session["secret"] = computer

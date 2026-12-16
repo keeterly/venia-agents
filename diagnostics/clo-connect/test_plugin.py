@@ -38,7 +38,8 @@ class PluginTests(unittest.TestCase):
         self.opened = Event()
         browser.open.side_effect = lambda url: self.opened.set() if "revision=" in url else True
         self.browser = browser
-        self.env = {}
+        # Build 1039: these tests run the installed copy; updates are tested below.
+        self.env = {"__coreos_updated__": True}
         modules = patch.dict(sys.modules, {"gui_api": self.gui, "webbrowser": browser, **self.host.modules})
         modules.start()
         self.addCleanup(modules.stop)
@@ -56,6 +57,69 @@ class PluginTests(unittest.TestCase):
                                           "Karst Henley", "Karst Long Sleeve", "Tee", "Tee"])]
         rows[6]["revisions"] = [dict(id="r1", created_at="2026-12-15T12:00:00Z", bytes=10)]
         return dict(workspace="Studio", styles=rows, expires=(time.time() + 1800) * 1000)
+
+    def test_plugin_updates_itself_from_its_own_site(self):
+        # Build 1039: CLO opens the newest plug-in from coreOS, checks it,
+        # keeps it, and falls back to the installed copy if anything is off.
+        import json, tempfile
+        with patch.object(sys, "path", [str(MODULE), *sys.path]):
+            import updater
+        folder = self.host.folder
+        manifest = json.loads((folder / "clo-panel.json").read_text())
+        installed = (folder / "coreos_clo_connect.py").read_bytes()
+        self.assertIn('\n_COREOS_PANEL_ID = "%s"\n' % manifest["id"], installed.decode())
+        newer = installed.replace(b"coreOS Connect for CLO", b"coreOS Connect for CLO 2")
+        newer_id = "b" * 64
+        newer = newer.replace(manifest["id"].encode(), newer_id.encode())
+        served = {"manifest": json.dumps({"id": newer_id, "sha256": updater._hashlib.sha256(newer).hexdigest(),
+                                          "build": "1040"}).encode(), "panel": newer}
+        asked = []
+
+        def fetch(url, limit, timeout):
+            asked.append(url)
+            if served.get("down"):
+                raise OSError("offline")
+            return served["manifest"] if url.endswith("/clo-panel.json") else served["panel"]
+        cache = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, cache, True)
+        # Same plug-in as the site: nothing is downloaded.
+        same = dict(served, manifest=json.dumps({"id": manifest["id"], "sha256": manifest["sha256"]}).encode())
+        self.assertIsNone(updater.newer_panel(PREVIEW, manifest["id"], lambda u, l, t: same["manifest"], cache))
+        # Newer on the site: downloaded from that site only, checked and kept.
+        code, build = updater.newer_panel(PREVIEW, manifest["id"], fetch, cache)
+        self.assertEqual(build, "1040")
+        self.assertIn("coreOS Connect for CLO 2", code)
+        self.assertTrue(all(u.startswith(PREVIEW + "/modules/clo-connect/downloads/") for u in asked))
+        self.assertTrue((cache / "coreos_clo_connect.py").exists())
+        # Offline later: the kept copy opens without the network.
+        served["down"] = True
+        self.assertIn("CLO 2", updater.newer_panel(PREVIEW, manifest["id"], fetch, cache)[0])
+        # A download that doesn't match the manifest is never run.
+        served.pop("down")
+        updater.forget_update(cache)
+        served["panel"] = newer + b"\nprint('changed')\n"
+        self.assertIsNone(updater.newer_panel(PREVIEW, manifest["id"], fetch, cache))
+        self.assertFalse((cache / "coreos_clo_connect.py").exists())
+        # A newer copy that fails to open still leaves CLO with the panel.
+        opened = []
+        with patch.object(updater, "newer_panel", return_value=("raise RuntimeError('x')", "1040")), \
+                patch.object(updater, "forget_update") as forget:
+            updater.run_current(PREVIEW, manifest["id"], {}, lambda: opened.append("installed"))
+        self.assertEqual(opened, ["installed"])
+        forget.assert_called_once()
+        # Code opened from an update never checks for updates again.
+        with patch.object(updater, "newer_panel") as check:
+            updater.run_current(PREVIEW, manifest["id"], {"__coreos_updated__": True}, lambda: opened.append("again"))
+        check.assert_not_called()
+
+    def test_choice_results_from_clo(self):
+        # Build 1038: the real CLO crash was comparing this object with 0.
+        pick = self.env["chosen_index"]
+        self.assertEqual(pick(Mock(accepted=True, selectedIndex=3)), 3)
+        self.assertIsNone(pick(Mock(accepted=False, selectedIndex=3)))
+        self.assertIsNone(pick(Mock(accepted=True, selectedIndex=-1)))
+        self.assertIsNone(pick(None))
+        self.assertEqual(pick(0), 0)
 
     def test_live_plugin_points_at_the_live_address(self):
         # Build 1037: the live build must not use Netlify's main-- address.
@@ -270,9 +334,10 @@ class PluginTests(unittest.TestCase):
         self.gui.reset_mock()
         self.gui.AddButton.side_effect = lambda parent, label, callback: callback
         self.gui.AskConfirm.return_value = True
-        self.gui.AskChoice.return_value = 2
+        # Build 1038: CLO answers AskChoice with an object, not a number.
+        self.gui.AskChoice.return_value = Mock(accepted=True, selectedIndex=2)
         self.browser.reset_mock()
-        env = {}
+        env = {"__coreos_updated__": True}
         exec(compile((live / "coreos_clo_connect.py").read_bytes(), "coreos_clo_connect.py", "exec"), env)
         advance = self.gui.AddButton.call_args_list[0].args[2]
         sessions = {"approved": False}
@@ -295,6 +360,8 @@ class PluginTests(unittest.TestCase):
                 return {"state": "approved"}
             if action == "status":
                 return {"state": "approved", "workspaceName": "VENIA", "workspace": "main", "style": "Dinah"}
+            if action == "library":
+                return {"state": "approved", **self.style_catalog()}
             raise AssertionError(action)
 
         env["device_request"] = Mock(side_effect=server)
@@ -337,13 +404,35 @@ class PluginTests(unittest.TestCase):
         self.assertNotIn(self.host.current if hasattr(self.host, "current") else "", json.dumps(memory))
         # Change product sends this garment elsewhere and remembers the new pick.
         change = next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == "Change product")
-        self.gui.AskChoice.return_value = 1
+        self.gui.AskChoice.return_value = Mock(accepted=False, selectedIndex=1)
         calls.clear()
+        change()
+        self.assertEqual(calls, [])  # Cancel in CLO's picker changes nothing.
+        self.gui.AskChoice.return_value = Mock(accepted=True, selectedIndex=1)
         change()
         self.assertEqual([c[1] for c in calls], ["send", "status"])
         self.assertEqual(calls[0][2]["X-CLO-Style"], "s1")
         memory = json.loads((Path(appdata.name) / "coreOS" / "clo-products.json").read_text())
         self.assertEqual([v["id"] for v in memory.values()], ["s1"])
+        # Build 1039: Your products uses the same 24-hour connection through
+        # coreOS's CLO endpoint, not the old 30-minute browser grant.
+        env["library_request"] = Mock(side_effect=AssertionError("old library grant"))
+        browse = next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == "Browse products")
+        self.gui.GetWidgetValue.return_value = ""
+        self.gui.GetWidgetSelectedIndex.return_value = 0
+        calls.clear()
+        browse()
+        for _ in range(20):
+            if [c for c in calls if c[1] == "library"]:
+                break
+            time.sleep(0.05)
+        browse()
+        library = [c for c in calls if c[1] == "library"]
+        self.assertEqual(len(library), 1)
+        self.assertEqual(library[0][0], computer)
+        self.assertEqual(library[0][2]["X-CLO-Library"], "catalog")
+        self.assertIn("Studio  /  Styles", " ".join(str(c.args[0]) for c in self.gui.CreateToolWindow.call_args_list))
+        env["library_request"].assert_not_called()
         # Disconnected in coreOS: CLO forgets the computer and shows a new code.
         sessions["approved"] = "ended"
         start_over()
