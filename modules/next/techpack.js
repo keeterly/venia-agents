@@ -115,14 +115,14 @@
   const issueBtn = () => { const t = tc(); return t ? $('.tpbar button[onclick^="tpIssue"]', t) : null; };
   const onPage = () => C.kind === 'page';
 
-  /* The page and the tab say "Spec sheet"; the fashion word stays as a hint. */
-  const EYE = '<div class="vn-tp-eye">Spec sheet <span>tech pack</span></div>';
+  /* Build 1044: the page and the tab say "Tech Pack" (Keeter's word). */
+  const EYE = '<div class="vn-tp-eye">Tech Pack</div>';
   /* No product picked (or none yet): one line, one action. */
   function emptyHtml(){
     const any = ((window.STATE || {}).styles || []).some(x => x && x.status !== 'archived');
     return '<div class="vn-tp-card vn-tp-none">' + EYE
-      + '<div class="vn-tp-h">Pick a product to see its spec sheet</div>'
-      + '<div class="vn-tp-sub">' + (any ? 'Choose one above. Its materials, measurements and making notes are here.' : 'No products yet. Add one and its spec sheet starts here.') + '</div>'
+      + '<div class="vn-tp-h">Pick a product to see its tech pack</div>'
+      + '<div class="vn-tp-sub">' + (any ? 'Choose one above. Its materials, measurements and making notes are here.' : 'No products yet. Add one and its tech pack starts here.') + '</div>'
       + '<div class="vn-tp-acts">' + (any ? '<button type="button" class="vn-pri" data-a="pick">Pick a product</button>' : '<button type="button" class="vn-pri" data-a="add">Add your first product</button>') + '</div></div>';
   }
   function cardHtml(s){
@@ -130,7 +130,7 @@
     const total = items.length, ok = items.filter(i => i.ok).length, miss = items.filter(i => !i.ok);
     const mode = tpMode();
     // On the page the filter row has the one "…"; in the panel the card has it.
-    const dots = onPage() ? '' : '<button type="button" class="vn-dots vn-tp-dots" aria-label="More spec sheet actions" aria-haspopup="menu" data-a="more">…</button>';
+    const dots = onPage() ? '' : '<button type="button" class="vn-dots vn-tp-dots" aria-label="More tech pack actions" aria-haspopup="menu" data-a="more">…</button>';
     if (mode === 'print') {
       const inner = !!window.__vnTpInternal;
       return '<div class="vn-tp-card vn-tp-print">'
@@ -466,9 +466,9 @@
     let tools = $(':scope > .vn-tp-tools', f);
     if (!tools) {
       tools = document.createElement('div'); tools.className = 'vn-tp-tools';
-      tools.innerHTML = '<div class="vn-seg-in vn-tp-seg" role="tablist" aria-label="Spec sheet view">'
+      tools.innerHTML = '<div class="vn-seg-in vn-tp-seg" role="tablist" aria-label="Tech pack view">'
         + MODES.map(m => '<button type="button" role="tab" data-m="' + m[0] + '">' + esc(m[1]) + '</button>').join('') + '</div>'
-        + '<button type="button" class="vn-dots vn-tp-pgdots" aria-label="More spec sheet actions" aria-haspopup="menu">…</button>';
+        + '<button type="button" class="vn-dots vn-tp-pgdots" aria-label="More tech pack actions" aria-haspopup="menu">…</button>';
       tools.addEventListener('click', ev => {
         const d = ev.target.closest('.vn-tp-pgdots');
         if (d) { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(d, moreItems()); return; }
@@ -621,7 +621,7 @@
     if (!(cl.codes || []).length && !String(cl.additional || '').trim()) { try { VN.toast('Pick the care symbols first, then save them as a template.'); } catch(e){} return; }
     let fibre = String(cl.fiber || st.fiberContent || '').trim();
     if (!fibre) { try { fibre = String(window.deriveFiberContent(st.id) || '').trim(); } catch(e){} }
-    const b = VN.sheet('Save as a template', '<p class="care-tpl-p">Saves this label\'s symbols, extra line, standard, fold and size. Products made of the same fabric get it offered on their spec sheet.</p>'
+    const b = VN.sheet('Save as a template', '<p class="care-tpl-p">Saves this label\'s symbols, extra line, standard, fold and size. Products made of the same fabric get it offered on their tech pack.</p>'
       + '<label class="care-tpl-f"><span>Name</span><input class="care-tpl-name" maxlength="60" value="' + esc(fibre ? fibre.split(/[·,]/)[0].trim() : (st.name || '')) + '"></label>',
       { action: { label: 'Save', run: () => {
         const inp = b && b.querySelector('.care-tpl-name'); const name = String((inp && inp.value) || '').trim() || 'Care label';

@@ -422,7 +422,7 @@
       sub: 'Each opens on its Materials tab. Add its list, then Next.',
       list: () => (ST().styles || []).filter(x => x && x.status !== 'archived' && x.status !== 'concept' && !hasBom(x)) },
     label: { title: 'Fibre or origin missing', short: 'Care label', tab: 'techpack',
-      sub: 'Each opens on its Spec sheet. Add fibre content and origin, then Next.',
+      sub: 'Each opens on its Tech Pack. Add fibre content and origin, then Next.',
       list: () => (ST().styles || []).filter(x => x && ['production', 'active', 'sale'].includes(x.status)
         && (!x.fiberContent || !(typeof window.styleCooOwn === 'function' ? window.styleCooOwn(x) : (x.coo || x.origin)))) }
   };
@@ -493,7 +493,7 @@
       // Build 777: what happens after the first product, in order.
       + '<ol class="vn-first-steps"><li><b>Add a product</b><span>A name, season and category to start.</span></li>'
       + '<li><b>Give it a price and a materials list</b><span>The margin works itself out from what it costs.</span></li>'
-      + '<li><b>Make its spec sheet</b><span>Everything a maker needs, ready to send.</span></li></ol></div>';
+      + '<li><b>Make its tech pack</b><span>Everything a maker needs, ready to send.</span></li></ol></div>';
   }
   function paintFirst(p){
     const pg = document.getElementById(p === 'dashboard' ? 'page-dashboard' : 'page-styles'); if (!pg) return;
@@ -747,7 +747,7 @@
   }
 
   /* ── THE STYLE PANEL AS THE CONTAINER ─────────────────────────────────── */
-  const TABS = [['overview', 'Overview'], ['techpack', 'Spec sheet'], ['materials', 'Materials'], ['fit', 'Fit'], ['cost', 'Cost']];
+  const TABS = [['overview', 'Overview'], ['techpack', 'Tech Pack'], ['materials', 'Materials'], ['fit', 'Fit'], ['cost', 'Cost']];
   const STAGES = ['concept', 'design', 'sms', 'development', 'production', 'active'];
   const STAGE_L = { concept: 'Concept', design: 'Design', sms: 'Samples', development: 'Development', production: 'Production', active: 'Active', sale: 'On sale', archived: 'Archived' };
   const dp = { tab: 'overview', sid: null, open: false };
@@ -1122,7 +1122,7 @@
       if (fuse) {
         fuse.classList.add('vn-bom-gone');
         rows.push({ k: 'fuse', t: (it.matName || 'This fabric') + ' is the only main fabric, cut Self / Fuse', a: 'Choose', run: () => {
-          const b = VN.sheet('Self / Fuse', '<p class="vn-bom-why">Only ' + esc(it.matName || 'this line') + ' is cut, as Self / Fuse, so the spec sheet says to block-fuse the whole garment. If only some pieces are fused, move it to Self.</p>'
+          const b = VN.sheet('Self / Fuse', '<p class="vn-bom-why">Only ' + esc(it.matName || 'this line') + ' is cut, as Self / Fuse, so the tech pack says to block-fuse the whole garment. If only some pieces are fused, move it to Self.</p>'
             + '<div class="vn-bom-pick"><button type="button" class="vn-pri" data-b="bomFuseToSelf">Move to Self</button><button type="button" class="vn-q" data-b="bomFuseOk">It\u2019s all fused</button></div>');
           if (b) b.addEventListener('click', ev => { const x = ev.target.closest('[data-b]'); if (!x) return; const c = $('button[onclick^="' + x.dataset.b + '"]', fuse); VN.closeSheet(); if (c) c.click(); });
         } });
@@ -1660,19 +1660,19 @@
     const st = s.status || 'concept', i = STAGES.indexOf(st);
     const at = k => i >= STAGES.indexOf(k);
     if (st === 'archived') return { text: 'Archived', sub: 'Restore it from More to work on it again.' };
-    if (!s.photoUrl && !at('sms')) return { text: 'Add a photo or sketch', sub: 'It shows on the line, the spec sheet and the wholesale catalogue.', act: 'photo', label: 'Add photo' };
+    if (!s.photoUrl && !at('sms')) return { text: 'Add a photo or sketch', sub: 'It shows on the line, the tech pack and the wholesale catalogue.', act: 'photo', label: 'Add photo' };
     if (!(+s.retail > 0)) return { text: 'Set a price', sub: 'The retail and wholesale price. The margin works itself out.', act: 'cost', label: 'Set price' };
     if (at('design') && !hasBom(s)) return { text: 'Add a materials list', sub: 'Fabric, trims and labels, and what each costs.' + (s.fabric ? ' Its fabric goes in first.' : ''), act: 'materials', label: 'Open materials' };
     const r = tpReady(s);
     if (r && r.items.length) {
       const miss = r.items.filter(x => !x.ok).length, ok = r.items.length - miss;
-      if (st === 'design' && miss > r.items.length / 2) return { text: 'Start the spec sheet', sub: ok + ' of ' + r.items.length + ' things a factory needs are in.', act: 'techpack', label: 'Open spec sheet' };
-      if ((st === 'sms' || st === 'development') && miss) return { text: 'Finish the spec sheet', sub: plural(miss, 'thing', 'things') + ' a factory still needs.', act: 'techpack', label: 'Open spec sheet' };
-      if (at('production') && r.items.some(x => /fib|fiber/i.test(x.label) && !x.ok)) return { text: 'Add fibre content and origin', sub: 'Needed on the care label before it ships.', act: 'techpack', label: 'Open spec sheet' };
+      if (st === 'design' && miss > r.items.length / 2) return { text: 'Start the tech pack', sub: ok + ' of ' + r.items.length + ' things a factory needs are in.', act: 'techpack', label: 'Open tech pack' };
+      if ((st === 'sms' || st === 'development') && miss) return { text: 'Finish the tech pack', sub: plural(miss, 'thing', 'things') + ' a factory still needs.', act: 'techpack', label: 'Open tech pack' };
+      if (at('production') && r.items.some(x => /fib|fiber/i.test(x.label) && !x.ok)) return { text: 'Add fibre content and origin', sub: 'Needed on the care label before it ships.', act: 'techpack', label: 'Open tech pack' };
     }
     if (at('development') && !(+s.cogs > 0)) return { text: 'Add the cost to make', sub: 'What one costs you to make, so the margin is real.', act: 'cost', label: 'Open cost' };
     const cl = checklist(s), nx = cl.find(c => !c.done);
-    if (nx) { const t = tabFor(nx.text); return { text: nx.text, sub: 'Tick it on the checklist when it is done.', fromList: true, act: t || 'checklist', label: t === 'techpack' ? 'Open spec sheet' : t === 'materials' ? 'Open materials' : t === 'fit' ? 'Open fit' : t === 'cost' ? 'Open cost' : 'See checklist' }; }
+    if (nx) { const t = tabFor(nx.text); return { text: nx.text, sub: 'Tick it on the checklist when it is done.', fromList: true, act: t || 'checklist', label: t === 'techpack' ? 'Open tech pack' : t === 'materials' ? 'Open materials' : t === 'fit' ? 'Open fit' : t === 'cost' ? 'Open cost' : 'See checklist' }; }
     if (i >= 0 && i < STAGES.length - 1) return { text: 'Move it to ' + STAGE_L[STAGES[i + 1]], sub: 'Everything for ' + (STAGE_L[st] || st).toLowerCase() + ' is done.', act: 'advance', label: 'Move to ' + STAGE_L[STAGES[i + 1]] };
     return { text: st === 'sale' ? 'On sale' : 'Ready to sell', sub: 'Nothing left to do on this product.' };
   }
@@ -2007,7 +2007,7 @@
     if (!(+s.retail > 0)) out.push({ text: 'No price', tab: 'cost' });
     if (!hasBom(s)) out.push({ text: 'No materials list', tab: 'materials' });
     const r = tpReady(s);
-    if (r && r.items) { const miss = r.items.filter(x => !x.ok); if (miss.length) out.push({ text: (miss.length === 1 ? 'Spec sheet: ' + String(miss[0].label || '').toLowerCase() : 'Spec sheet: ' + miss.length + ' things missing'), tab: 'techpack' }); }
+    if (r && r.items) { const miss = r.items.filter(x => !x.ok); if (miss.length) out.push({ text: (miss.length === 1 ? 'Tech pack: ' + String(miss[0].label || '').toLowerCase() : 'Tech pack: ' + miss.length + ' things missing'), tab: 'techpack' }); }
     const g = costGaps(s);
     if (g.length) out.push({ text: 'Margin not ready: ' + g[0].text, tab: g[0].go === 'materials' ? 'materials' : 'cost' });
     return out;

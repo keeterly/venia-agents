@@ -334,7 +334,7 @@
      section's own "Open …" button, setOpenContacts / setOpenCareLabel). */
   const GO = {
     'set-contacts': { btn: 'set-contacts-go', name: 'Media contacts', sub: 'They live in Press, under Contacts' },
-    'set-carelabel': { btn: 'set-carelabel-go', name: 'Care label template', sub: 'It lives in Product, beside the spec sheets' }
+    'set-carelabel': { btn: 'set-carelabel-go', name: 'Care label template', sub: 'It lives in Product, beside the tech packs' }
   };
   function paintGo(id){
     const g = GO[id], sec = document.getElementById(id), c = sec && $(':scope > .ag-content', sec);
