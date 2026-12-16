@@ -4808,7 +4808,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '1037';
+  const BUILD = '1038';
   const BUILD_DATE = '2026.12.16';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -4966,6 +4966,9 @@ window.veniaYmd = veniaYmd;
     // copy was lost would reach Shopify, Claude and Stripe with nothing to
     // show them, and fail quietly. Check once the app is up.
     setTimeout(function(){ try { if (window.veniaACCheckDevice) window.veniaACCheckDevice('unlock'); } catch (e) {} }, 1500);
+    // Build 1038: the second sign-in screen waits until the gate is down, so
+    // it only appears when this device truly has no account session.
+    setTimeout(function(){ try { if (window.veniaEnsureSignIn) window.veniaEnsureSignIn(); } catch (e) {} }, 400);
   }
   // Build 700: checks a typed code against the gate, without unlocking
   // anything, so the access-code sheet can say "that didn't match" at once.
@@ -5137,9 +5140,10 @@ window.veniaYmd = veniaYmd;
     } catch (e) {}
     return null;
   }
-  window.vagContinue = function(){
+  window.vagContinue = async function(){
     const s = storedSession();
     if (!s) { vagNotMe(); return; }
+    if (!(await sessionAlive())) { needPassword(); return; }
     window.veniaAuthUser = s.user;
     vagHideForms();
     unlock();
@@ -5183,9 +5187,35 @@ window.veniaYmd = veniaYmd;
         allowCredentials:[{ type:'public-key', id: unb64u(id), transports:['internal'] }],
         userVerification:'required'
       }});
-      unlock();                       // Face ID verified the device owner
-    } catch(e){ if(manual) vagMsg('Face ID didn’t work. Sign in with your email and password.', true); }
+    } catch(e){ if(manual) vagMsg('Face ID didn’t work. Sign in with your email and password.', true); return; }
+    // Build 1038: Face ID proves it's you on this device, but the workspace
+    // also needs the account session. If that has lapsed, ask for the password
+    // here, once, instead of opening the app onto a second sign-in screen.
+    if (!(await sessionAlive())) { needPassword(); return; }
+    unlock();                         // Face ID verified the device owner
   };
+  // Build 1038: is the account session on this device still good? Unknown
+  // (no client yet, network down) counts as yes, so nobody is locked out.
+  async function sessionAlive(){
+    if (!storedSession()) return false;
+    const c = await waitClient(6000);
+    if (!c || !c.auth) return true;
+    try {
+      const r = await c.auth.getSession();
+      if (r && r.error && !/refresh|invalid|expired|not found/i.test(r.error.message || '')) return true;
+      return !!(r && r.data && r.data.session);
+    } catch (e) { return true; }
+  }
+  function needPassword(){
+    $('vag-faceid').classList.remove('show');
+    $('vag-divider').classList.remove('show');
+    const c = $('vag-continue'); if (c) c.classList.remove('show');
+    vagShowForms();
+    const s = storedSession();
+    const em = $('vag-si-email'); if (em && s && s.user && s.user.email && !em.value) em.value = String(s.user.email).toLowerCase();
+    vagMsg('Sign in once more on this device to carry on.');
+    try { ((em && em.value) ? $('vag-si-pw') : em).focus(); } catch (e) {}
+  }
 
   // ── Passcode submit ──
   // Reveal, and put the caret back where it was. Changing `type` re-creates the
@@ -5283,7 +5313,9 @@ window.veniaYmd = veniaYmd;
       return;
     }
     let faceShown = false;
-    if (localStorage.getItem(CRED) && await platformAuth()) {
+    // Build 1038: with no account session on this device, Face ID alone can't
+    // open the workspace, so the sign-in form is the one step.
+    if (localStorage.getItem(CRED) && storedSession() && await platformAuth()) {
       $('vag-faceid').classList.add('show');
       $('vag-divider').classList.add('show');
       faceShown = true;
@@ -76324,13 +76356,26 @@ window.veniaModulesRender = async function(){
     // invite her to guess at a VENIA account she must never have.
     if (window.VENIA_SHARE || window.VENIA_PAY || window.VENIA_AGENT) return;
     if (window.VENIA_RECOVERY) return;   // she is setting a password, not entering
+    // Build 1038: while the front-door gate is up, the gate IS the sign-in.
+    // Putting this screen up behind it meant signing in twice: once on the
+    // gate, then again here when the gate came down. unlock() calls back.
+    var gate = document.getElementById('venia-auth-gate');
+    if (gate && !gate.classList.contains('hidden')) return;
     var tries = 0;
     (function wait(){
       var c = sb();
       if (!c || !c.auth){ if (tries++ < 25) setTimeout(wait, 400); return; }
-      hasSession().then(function(ok){ if (!ok) show(); });
+      watchSignIn(c);
+      hasSession().then(function(ok){ if (!ok) show(); else hide(); });
     })();
   };
+  // Signed in anywhere on this page (the gate, a sibling tab): take this down.
+  var watching = null;
+  function watchSignIn(c){
+    if (watching === c) return;
+    watching = c;
+    try { c.auth.onAuthStateChange(function(ev, ses){ if (ses && ses.user) hide(); }); } catch (e) {}
+  }
   document.addEventListener('DOMContentLoaded', function(){
     var tries = 0;
     (function waitGate(){
