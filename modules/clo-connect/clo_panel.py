@@ -9,7 +9,9 @@ from pathlib import Path
 from queue import Empty, Queue
 import re
 import secrets
+import socket
 import tempfile
+import time
 from threading import Thread
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlsplit
@@ -82,10 +84,11 @@ def fetch_revision(info, origin, path):
         raise ValueError("Incomplete library file.")
 
 
-def device_request(supabase_url, secret, action, size=None):
+def device_request(supabase_url, secret, action, size=None, extra=None):
     headers = {"X-CLO-Device": secret}
     if size is not None:
         headers["X-CLO-Archive-Bytes"] = str(size)
+    headers.update(extra or {})
     request = Request(supabase_url + "/functions/v1/clo-connect?action=" + action,
                       headers=headers, method="POST")
     try:
@@ -121,8 +124,50 @@ def upload_archive(url, archive):
         connection.close()
 
 
+# Build 1018: a computer approved in coreOS's CLO module stays connected for
+# 24 hours. Its secret is kept only on this computer, in the user's own
+# app-data folder, and coreOS can end it any time with Disconnect.
+def computer_file():
+    return Path(os.environ.get("APPDATA") or Path.home()) / "coreOS" / "clo-connect.json"
+
+
+def load_computer():
+    try:
+        data = json.loads(computer_file().read_text(encoding="utf-8"))
+        if re.fullmatch(r"[a-f0-9]{64}", str(data.get("secret", ""))) and float(data.get("until", 0)) > time.time():
+            return data["secret"]
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def save_computer(secret, until):
+    try:
+        stamp = time.time() + 86400
+        if until:
+            from datetime import datetime
+            stamp = min(stamp, datetime.fromisoformat(str(until).replace("Z", "+00:00")).timestamp())
+        path = computer_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"secret": secret, "until": stamp}), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def forget_computer():
+    try:
+        computer_file().unlink()
+    except OSError:
+        pass
+
+
+def computer_name():
+    return re.sub(r"[^A-Za-z0-9 ._()-]", "", socket.gethostname() or "")[:60]
+
+
 STATE_MESSAGES = {
-    "waiting": "Approve in your browser, then try again.",
+    "waiting": "Type the code in coreOS (open CLO there), approve it, then try again.",
+    "ended": "This computer was disconnected in coreOS. Click Start over to connect again.",
     "expired": "This connection expired. Click Connect to start again.",
     "revoked": "Publishing access changed. Check workspace access and connect again.",
     "missing_style": "That product is no longer in coreOS. Connect again and choose another.",
@@ -211,6 +256,11 @@ def prepare_package(directory, collect=run_desktop):
     return archive, manifest
 
 
+def compact_name(product):
+    label = " · ".join(str(x) for x in (product.get("code"), product.get("name")) if x)
+    return label[:60] or str(product.get("id", ""))
+
+
 def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     from hashlib import sha256
 
@@ -260,6 +310,33 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
              "\n\nSave your project, then connect. You check the files before anything is sent.")
 
     def connect():
+        if preview:
+            return connect_in_browser()
+        # Build 1018: approve this computer once in coreOS's CLO module; it
+        # stays connected for 24 hours, so later sends go straight through.
+        saved = load_computer()
+        if saved:
+            try:
+                if device_request(supabase_url, saved, "connected").get("state") == "approved":
+                    state["computer"] = saved
+                    step("pair", "1 / 3   Connected for today", "Check my garment")
+                    return prepare()
+            except Exception:
+                pass
+            forget_computer()
+        state["computer"] = secrets.token_hex(32)
+        answer = device_request(supabase_url, state["computer"], "hello", extra={"X-CLO-Computer": computer_name()})
+        if answer.get("state") == "approved":
+            step("pair", "1 / 3   Connected for today", "Check my garment")
+            return prepare()
+        state["code"] = answer.get("code") or sha256(state["computer"].encode("ascii")).hexdigest()[:8].upper()
+        step("pair", "1 / 3   Approve in coreOS", "Check my garment")
+        show("In coreOS, open CLO and type this code\n\n" + state["code"] +
+             "\n\nOne approval connects this computer for 24 hours. Then click Check my garment.")
+        webbrowser.open(site + "/?cloOpen=1")
+
+    def connect_in_browser():
+        # Preview sites keep the browser approval for private test uploads.
         # Build 956: one approval covers sending and browsing your products.
         state["secret"] = secrets.token_hex(32)
         device = sha256(state["secret"].encode("ascii")).hexdigest()
@@ -270,10 +347,41 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         show("Match this code in coreOS\n\n" + state["code"] + "\n\nReturn here after approving.")
         webbrowser.open(browser + "#" + device)
 
+    def send_from_computer():
+        computer = state["computer"]
+        answer = device_request(supabase_url, computer, "connected")
+        if answer.get("state") != "approved":
+            show(state.get("code", "") + "\n\n" + STATE_MESSAGES.get(answer.get("state"), "Connect again."))
+            if answer.get("state") in ("ended", "expired", "revoked"):
+                forget_computer()
+            return False
+        save_computer(computer, answer.get("until"))
+        style = ""
+        if answer.get("live"):
+            products = device_request(supabase_url, computer, "products").get("products") or []
+            if products:
+                names = ["Not linked yet"] + [compact_name(p) for p in products]
+                choice = gui_api.AskChoice(TITLE, "Send this version to", names, 0)
+                if choice is None or choice < 0:
+                    show("Nothing was sent. Click Check my garment when you're ready.")
+                    return False
+                if choice > 0:
+                    style = products[choice - 1]["id"]
+        state["secret"] = secrets.token_hex(32)
+        sent = device_request(supabase_url, computer, "send",
+                              extra={"X-CLO-Send": state["secret"], "X-CLO-Style": style})
+        if sent.get("state") != "approved":
+            show(STATE_MESSAGES.get(sent.get("state"), sent.get("error") or "Connect again."))
+            return False
+        return True
+
     def prepare():
+        if state.get("computer"):
+            if not send_from_computer():
+                return
         target = device_request(supabase_url, state["secret"], "status")
         if target.get("state") != "approved":
-            show(state["code"] + "\n\n" + STATE_MESSAGES.get(target.get("state"), "Connect again."))
+            show(state.get("code", "") + "\n\n" + STATE_MESSAGES.get(target.get("state"), "Connect again."))
             return
         if preview and target["style"] != "Test upload":
             raise RuntimeError("Only test uploads are allowed in this preview. Start over.")
@@ -465,8 +573,9 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         elif action == "expired":
             if gallery:
                 gui_api.CloseWindow(gallery.window)
+            used = session.get("secret")
             session.clear()
-            session["dead"] = state.get("secret")
+            session["dead"] = used if used and used == (state.get("computer") or load_computer()) else state.get("secret")
             library_status("The connection ended. Connect again to browse.", "Connect")
         elif gallery:
             gallery.status("Download failed. Try again or use Add from Downloads.")
@@ -497,6 +606,23 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
                 # one that is waiting or approved; otherwise start one.
                 if state.get("step") == "upload":
                     library_status("Wait until sending finishes, then browse.")
+                    return
+                if not preview:
+                    # Build 1018: browsing rides on this computer's approval
+                    # (30 minutes of browsing after each code). Once it ends,
+                    # a new code approves the computer again.
+                    computer = state.get("computer") or load_computer()
+                    if computer and computer != session.get("dead"):
+                        session["secret"] = computer
+                        lookup("catalog")
+                        return
+                    if computer:
+                        forget_computer()
+                    start()
+                    connect()
+                    session["secret"] = state["computer"]
+                    library_status("Type " + state.get("code", "") + " in coreOS (open CLO there), then choose Open products.",
+                                   "Open products")
                     return
                 live = state.get("secret") and state.get("step") in ("pair", "review") and state.get("secret") != session.get("dead")
                 if not live:
