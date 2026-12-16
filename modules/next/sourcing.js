@@ -40,7 +40,7 @@
     // and all purchase orders (Product > Production) stay one tap away.
     more: [
       { label: 'Add material', go: () => call('openMatModal'), when: () => !tabOn('materials') },
-      { label: 'Log a roll from its tag', go: () => call('vnRollLog', {}), when: () => !!fn('vnRollLog') },   // Build 858
+      { label: 'Log a roll', go: () => call('vnRollLog', {}), when: () => !!fn('vnRollLog') },   // Build 858; Build 997: scan or type, so not only from its tag
       { label: 'Add supplier', go: () => call('openVendorModal'), when: () => !tabOn('suppliers') },
       { label: 'Ask a supplier for a sample or quote', go: () => call('srcAskOpen'), when: () => !tabOn('asks') },
       /* Build 859: the classic "✦ Source suppliers" left the filter row. */
@@ -402,7 +402,7 @@
   function rollsRow(m){
     if (!m || !isCloth(m) || !fn('vnRollLog')) return '';
     const w = rollsWords(m);
-    return '<div class="vn-list"><button type="button" class="vn-row vn-src-shr" data-rolls="' + esc(m.id) + '"><span class="vn-src-nm"><b>Lots and rolls</b><small>' + esc(w || 'Log a roll from its tag when one arrives') + '</small></span>'
+    return '<div class="vn-list"><button type="button" class="vn-row vn-src-shr" data-rolls="' + esc(m.id) + '"><span class="vn-src-nm"><b>Lots and rolls</b><small>' + esc(w || 'Log a roll when one arrives') + '</small></span>'
       + '<i class="vn-src-chev" aria-hidden="true"></i></button></div>';
   }
   function rollsSheet(id){

@@ -102,7 +102,21 @@
   }
 
   /* ── capture ────────────────────────────────────────────────────────────── */
+  // Build 997: ask first, scan the tag or type it in. A person at a desk with
+  // no tag photo can still log a roll; typing opens the same review sheet.
   function capture(ctx){
+    if (!(window.VN && VN.sheet)) { pick(ctx); return; }
+    const body = sheet('Log a roll', '<div class="vn-list vn-rl-how">'
+      + '<button type="button" class="vn-row" data-rl-how="scan"><span><b>Scan the tag</b><small>Take or pick a photo of the roll’s tag. Enigma reads it.</small></span></button>'
+      + '<button type="button" class="vn-row" data-rl-how="type"><span><b>Type it in</b><small>Enter the roll number and length yourself.</small></span></button>'
+      + '</div>');
+    body.addEventListener('click', ev => {
+      const b = ev.target.closest && ev.target.closest('[data-rl-how]'); if (!b) return;
+      if (b.getAttribute('data-rl-how') === 'scan') { closeSheet(); pick(ctx); }
+      else review({ readable: true, rollNo: '', lot: '', length: null, unit: 'yd', quality: '', supplier: '' }, ctx || {}, { blob: null, preview: '', up: Promise.resolve(''), typed: true }, '');
+    });
+  }
+  function pick(ctx){
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none';
     document.body.appendChild(inp);
@@ -127,24 +141,25 @@
     const sug = suggest(tag, ctx);
     const best = sug[0] || null;
     const all = mats().slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-    const pickId = best ? best.m.id : '';
+    // Build 997: typed in, nothing is read, so pick a fabric only when it was opened from one (its order or its page).
+    const pickId = best && !(job.typed && !ctx.poId && !ctx.matId) ? best.m.id : '';
     const opt = (m) => '<option value="' + esc(m.id) + '"' + (m.id === pickId ? ' selected' : '') + '>' + esc(m.name || 'Fabric') + (m.supplier ? ' · ' + esc(m.supplier) : '') + '</option>';
     const sugIds = sug.slice(0, 3).map(x => x.m.id);
     const matSel = '<select class="vn-rc-in" data-f="mat">' + (pickId ? '' : '<option value="" selected>Pick the fabric…</option>')
       + (sugIds.length ? '<optgroup label="Suggested">' + sugIds.map(id => opt(matById(id))).join('') + '</optgroup>' : '')
       + '<optgroup label="All fabrics">' + all.filter(m => sugIds.indexOf(m.id) < 0).map(opt).join('') + '</optgroup>'
-      + '<option value="__new">New fabric from this tag…</option></select>';
+      + '<option value="__new">' + (job.typed ? 'A new fabric…' : 'New fabric from this tag…') + '</option></select>';
     const dup = dupOf(tag.rollNo);
     const html = '<div class="vn-rc vn-rl">'
       + (note ? '<p class="vn-rc-note">' + esc(note) + '</p>' : '')
-      + '<div class="vn-rc-top"><button type="button" class="vn-rc-photo" data-rl="photo" aria-label="Open the tag photo"><img src="' + esc(job.preview) + '" alt=""></button>'
+      + '<div class="vn-rc-top">' + (job.preview ? '<button type="button" class="vn-rc-photo" data-rl="photo" aria-label="Open the tag photo"><img src="' + esc(job.preview) + '" alt=""></button>' : '')   // Build 997: no photo when typed in
       + '<div class="vn-rc-fields">'
       +   '<div class="vn-rc-2"><label>Roll number<input class="vn-rc-in" data-f="rollNo" value="' + esc(tag.rollNo) + '" placeholder="As on the tag"></label>'
       +   '<label>Mill lot<input class="vn-rc-in" data-f="lot" value="' + esc(tag.lot) + '" placeholder="If printed"></label></div>'
       +   '<div class="vn-rc-2"><label>Length<input class="vn-rc-in" inputmode="decimal" data-f="length" value="' + (tag.length == null ? '' : esc(tag.length)) + '" placeholder="0"></label>'
       +   '<label>Unit<select class="vn-rc-in" data-f="unit"><option value="yd"' + (tag.unit !== 'm' ? ' selected' : '') + '>yd</option><option value="m"' + (tag.unit === 'm' ? ' selected' : '') + '>m</option></select></label></div>'
       + '</div></div>'
-      + '<p class="vn-rc-sub vn-rl-read">' + esc([tag.quality, tag.content, tag.width, tag.netKg ? 'net ' + num(tag.netKg) + ' kg' : (tag.grossKg ? num(tag.grossKg) + ' kg' : ''), tag.origin ? 'made in ' + tag.origin : '', tag.supplier].filter(Boolean).join(' · ') || 'Nothing else printed') + '</p>'
+      + (job.typed ? '' : '<p class="vn-rc-sub vn-rl-read">' + esc([tag.quality, tag.content, tag.width, tag.netKg ? 'net ' + num(tag.netKg) + ' kg' : (tag.grossKg ? num(tag.grossKg) + ' kg' : ''), tag.origin ? 'made in ' + tag.origin : '', tag.supplier].filter(Boolean).join(' · ') || 'Nothing else printed') + '</p>')
       + (dup ? '<p class="vn-rc-note vn-rl-dup">Roll ' + esc(tag.rollNo) + ' is already logged on ' + esc(dup.m.name || 'a fabric') + (dup.r.at ? ' on ' + esc((() => { try { return veniaDate(dup.r.at); } catch(e){ return dup.r.at; } })()) : '') + '. If this is another roll, check the number on its tag.</p>' : '')
       + '<div class="vn-rc-h">Fabric</div>'
       + '<label class="vn-rl-f">' + matSel + '</label>'
@@ -165,7 +180,7 @@
       $('.vn-rl-new', el).hidden = !isNew;
       const s = sug.find(x => x.m.id === id);
       $('.vn-rl-why', el).textContent = isNew ? 'A new fabric is added to Sourcing with this roll.'
-        : !id ? (sug.length ? '' : 'This tag doesn’t match a fabric in Sourcing. Pick the fabric it is, or start a new one from the tag.')
+        : !id ? (job.typed ? 'Pick the fabric this roll is.' : sug.length ? '' : 'This tag doesn’t match a fabric in Sourcing. Pick the fabric it is, or start a new one from the tag.')
         : s ? 'Suggested because ' + s.why.slice(0, 2).join(', and ') + '.' : '';
       // Build 925: the lot the roll goes into. Each order is a lot; a lot
       // already on the fabric can take it; or it starts a lot of its own.
@@ -212,7 +227,7 @@
     }
     el.addEventListener('change', ev => { if (ev.target === g('mat')) paint(); else sum(); });
     el.addEventListener('input', ev => { if (ev.target === g('length')) sum(); });
-    el.addEventListener('click', ev => { if (ev.target.closest('[data-rl="photo"]')) window.open(job.preview, '_blank'); });
+    el.addEventListener('click', ev => { if (job.preview && ev.target.closest('[data-rl="photo"]')) window.open(job.preview, '_blank'); });
     paint();
     let saving = false;
     async function doSave(){
@@ -255,7 +270,7 @@
           lotIdx: m && String(g('po').value).slice(0, 4) === 'lot:' ? +String(g('po').value).slice(4) : null });
         if (!res) { toast('That roll couldn’t be saved', 'error'); return; }
         closeSheet();
-        try { URL.revokeObjectURL(job.preview); } catch(e){}
+        try { if (job.preview) URL.revokeObjectURL(job.preview); } catch(e){}
         try { if (window.VN && VN.schedule) VN.schedule(); } catch(e){}
         const po = res.po, rm = res.mat, u2 = unitOf(rm);
         const free = has('matFree') ? matFree(rm) : 0;
@@ -263,7 +278,7 @@
         const line = 'Roll ' + (res.roll.rollNo || '') + ' logged: ' + num(res.roll.qty) + ' ' + u2 + ' of ' + rm.name + (res.lot && res.lot.lotNo ? ' into lot ' + res.lot.lotNo : '')
           + (po ? (po.rolls ? ', ' + po.rollsIn + ' of ' + po.rolls + ' rolls in' : '') : '') + '. '
           + (free > 0 ? num(free) + ' ' + u2 + ' is left over.' : 'All of it is set aside for runs not cut yet.')
-          + (photoUrl ? '' : ' The tag photo didn’t upload, so it isn’t kept.') + (res.made ? ' Add its price in Sourcing.' : '');
+          + (photoUrl || job.typed ? '' : ' The tag photo didn’t upload, so it isn’t kept.') + (res.made ? ' Add its price in Sourcing.' : '');
         if (more) {
           const b2 = sheet('Roll logged', '<div class="vn-rc"><p class="vn-rc-sub">' + esc(line) + '</p></div>', { action: { label: 'Log the next roll', run: () => { closeSheet(); capture({ poId: po.id }); } } });
           void b2;

@@ -817,6 +817,48 @@
   }
   VN.moneySort = () => sorter();
 
+  /* ── Build 1000: Today's one cash line ─────────────────────────────────
+     The same 90-day cash calendar (finCashCalendar) and floor (finWatchCfg)
+     that the Cash page's "Next 90 days" row and the "Cash lasts" tile read.
+     No bank connected (so no forecast): null, and Today shows nothing.
+     Read only; worked out at most once a minute, or when the bank lines,
+     the last sync or the floor change. open() goes to Cash with the
+     calendar in view. Whether Money is on for this person is Today's check
+     (veniaModOn('money')), as for its other Money rows. */
+  let cashMemo = null;
+  function cashLine(){
+    if (!has('finCashCalendar') || !has('finBankData')) return null;
+    const S = window.STATE || {}, fb = S.finBank || {};
+    const floor = safe(() => finWatchCfg().cashFloor || 0, 0);
+    const key = [new Date().toDateString(), (S.finTxns || []).length, fb.lastSync || '', (fb.accounts || []).length, floor].join('|');
+    if (cashMemo && cashMemo.key === key && Date.now() - cashMemo.at < 60000) return cashMemo.v;
+    let v = null;
+    const bk = safe(() => finBankData(), null);
+    const c = bk && bk.connected ? safe(() => finCashCalendar(90), null) : null;
+    if (c && Array.isArray(c.weeks) && c.weeks.length) {
+      const neg = c.weeks.find(w => w.endCash < 0), lo = lowest(c);
+      const sub = 'Lowest ' + money(lo.endCash) + (lo.i < 0 ? ' today' : ', ' + weekOf(lo));
+      if (neg) v = { text: 'Cash runs out the week of ' + shortDate(neg.start), sub, tone: 'bad' };
+      else if (c.floorBreach) v = { text: 'Cash dips below ' + money(floor) + ' the week of ' + shortDate(c.floorBreach.start), sub, tone: 'warn' };
+      else v = { text: floor > 0 ? 'Cash stays above ' + money(floor) + ' for 90 days' : 'Cash lasts past the next 90 days', sub, tone: '' };
+    }
+    cashMemo = { key, at: Date.now(), v };
+    return v;
+  }
+  function openCash(){
+    // Money opens on the page asked for (home() reads VN.__cmdOpen once).
+    if (VN.current && VN.current() === 'cmd') show('cmd-bank');
+    else {
+      VN.__cmdOpen = 'cmd-bank';
+      try { if (has('cmdGoMoney')) cmdGoMoney(); else if (has('cpGoto')) cpGoto('cmd'); } catch(e){ console.warn('[VN money] open cash', e); }
+    }
+    // Then the cash calendar in view, once the page has drawn it.
+    let n = 0;
+    const look = () => { const h = section() === 'cmd-bank' && calHead(); if (h) h.scrollIntoView({ block: 'start', behavior: 'smooth' }); else if (++n < 25) setTimeout(look, 300); };
+    setTimeout(look, 450);
+  }
+  VN.moneyCash = { line: cashLine, open: openCash };
+
   /* ── the one main action ──────────────────────────────────────────────── */
   /* Build 794: "Receipt" sits beside the main action on every Money page, so
      a receipt can be snapped the moment it's in hand. */

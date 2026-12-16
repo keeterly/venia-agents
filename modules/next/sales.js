@@ -657,7 +657,8 @@
   /* Build 833: an order shows the runs making its styles (each opens its run
      page), the fabric those runs have on order, and what the buyer has paid.
      Read-only, drawn from the same records the other modules use. */
-  const RUN_WORD = { draft: 'Draft, not placed', placed: 'Placed', confirmed: 'Confirmed', production: 'Being made', shipped: 'On its way', partial: 'Part received', received: 'Received' };
+  // Builds 995 and 999: fallback only; the same words as rsStateWord.
+  const RUN_WORD = { draft: 'Getting ready', placed: 'Confirmed', confirmed: 'Confirmed', production: 'In production', shipped: 'Shipped', partial: 'Partially received', received: 'Received' };
   function runsFor(styleId){
     return ((window.STATE && STATE.pos) || []).filter(p => p && p.kind === 'restock' && p.status !== 'cancelled'
       && (p.styleId === styleId || (p.items || []).some(i => i && i.styleId === styleId)));
@@ -666,6 +667,48 @@
     const pos = (window.STATE && STATE.pos) || [];
     const ids = new Set(run.fabricPoIds || []);
     return pos.filter(p => p && p.type === 'fabric' && p.status !== 'cancelled' && (ids.has(p.id) || p.runId === run.id));
+  }
+  /* Build 995: confirm an order's runs together. The tester: Devastator's
+     SS27 order made 11 runs, each opened and confirmed one at a time. One
+     button under Making it lists what it will confirm and what it skips
+     (and why), then confirms each with the run page's own Confirm the run
+     writes (rsConfirmRuns). Nothing is sent, and Money doesn't change. */
+  function draftRuns(o){
+    const seen = {}, out = [];
+    (o.items || []).forEach(it => {
+      if (!it || !it.styleId || seen[it.styleId]) return; seen[it.styleId] = 1;
+      const nm = String(it.name || '').replace(/^\S+-\S+-\S+\s+/, '') || it.name || 'Style';
+      runsFor(it.styleId).forEach(r => { if (r.status === 'draft' && safe(() => rsStyle(r), null)) out.push({ r, nm: nm + (r.colour ? ' · ' + r.colour : '') }); });
+    });
+    return out;
+  }
+  function openRun(id){
+    if (!has('rsOpen')) return;
+    VN.closeSheet(); try { closeModal('sl-ord-modal'); } catch(e){}
+    if (has('cpGoto')) cpGoto('plm'); setTimeout(() => window.rsOpen(id), 250);
+  }
+  function confirmAll(oid){
+    const o = ((window.STATE && STATE.slOrders) || []).find(x => x && x.id === oid);
+    if (!o || !has('rsConfirmRuns') || !has('rsConfirmCheck')) return;
+    const ready = [], skip = [];
+    draftRuns(o).forEach(x => { const g = safe(() => rsConfirmCheck(x.r.id), null); if (g === null) return; if (g) skip.push(Object.assign({ why: g.why }, x)); else ready.push(x); });
+    const due = o.deliveryDate || o.shipStart || '';
+    const row = (x, sub, warn) => '<button type="button" class="vn-row vn-tr-row" data-run="' + esc(x.r.id) + '"><span class="vn-tr-sn"><b>' + esc(x.nm) + '</b><small' + (warn ? ' class="vn-tr-warn"' : '') + '>' + esc(sub) + '</small></span><i aria-hidden="true">›</i></button>';
+    const late = (x) => !!(due && x.r.inStockBy && x.r.inStockBy > due);
+    const t = new Date(), today = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+    const past = (x) => !!(x.r.inStockBy && x.r.inStockBy < today);
+    const n = ready.length, runs = (k) => k + (k === 1 ? ' run' : ' runs');
+    const html = '<p class="vn-tr-cf">' + (n ? 'Each moves from Getting ready to Confirmed, as if you confirmed it on its page. Nothing is sent to the factory, and Money doesn’t change.' : 'Each of these needs one thing first. Open a run to add it.') + '</p>'
+      + (n ? '<div class="vn-tr-h">' + esc('Confirms ' + runs(n)) + '</div><div class="vn-list">' + ready.map(x => row(x, (x.r.inStockBy ? 'In stock by ' + date(x.r.inStockBy) : 'Ready') + (past(x) ? ', a date already past' : late(x) ? ', after the ' + date(due) + ' delivery' : ''), late(x) || past(x))).join('') + '</div>' : '')
+      + (skip.length ? '<div class="vn-tr-h">' + esc('Skips ' + runs(skip.length)) + '</div><div class="vn-list">' + skip.map(x => row(x, x.why, true)).join('') + '</div>' : '');
+    const b = VN.sheet(n ? 'Confirm ' + runs(n) + '?' : 'No runs ready to confirm', html, n ? { action: { label: 'Confirm ' + n, run: () => {
+      const res = safe(() => rsConfirmRuns(ready.map(x => x.r.id)), { done: [], skipped: [] });
+      VN.closeSheet();
+      const k = res.done.length, left = skip.length + res.skipped.length;
+      if (has('showToast')) showToast(k ? 'Confirmed ' + runs(k) + (left ? '. ' + left + ' still ' + (left === 1 ? 'needs' : 'need') + ' something first' : '') : 'Nothing was confirmed', k ? 'success' : undefined);
+      const mm = document.getElementById('sl-ord-modal'); if (mm) trailPanel(mm, o);
+    } } } : {});
+    if (b) b.addEventListener('click', ev => { const r = ev.target.closest('[data-run]'); if (r) openRun(r.dataset.run); });
   }
   function trailPanel(m, o){
     const body = $('.modal-body', m); if (!body) return;
@@ -677,7 +720,8 @@
       if (!runs.length) { rows.push('<button type="button" class="vn-row vn-tr-row" data-plan="1"><span class="vn-tr-sn"><b>' + esc(nm) + '</b><small class="vn-tr-warn">No run yet</small></span><i aria-hidden="true">›</i></button>'); return; }
       runs.forEach(r => {
         const fab = fabricFor(r); const notPlaced = fab.filter(f => f.status === 'draft').length;
-        const bits = [RUN_WORD[r.status] || 'Open'];
+        // Build 999: the run's state in the run page's words ("Getting ready", not "Draft, not placed").
+        const bits = [safe(() => window.rsStateWord ? window.rsStateWord(r) : '', '') || RUN_WORD[r.status] || 'Open'];
         if (r.inStockBy) bits.push('in stock by ' + date(r.inStockBy)); else if (r.exFactory) bits.push('leaves the factory ' + date(r.exFactory));
         const fl = fab.length ? 'Fabric: ' + fab.length + (fab.length === 1 ? ' order' : ' orders') + (notPlaced ? ', ' + notPlaced + ' not placed' : '') : '';
         // A run whose product left the line can't open its page: say so.
@@ -694,12 +738,15 @@
     const more = rows.length > 3 ? '<button type="button" class="vn-row vn-tr-row vn-tr-more" data-more="1"><span class="vn-tr-sn"><b>Show all ' + rows.length + '</b></span></button>' : '';
     // Build 936 (first built as 934): a piece on the wrong product moves to the right one.
     const fix = VN.production && VN.production.lines && (o.items || []).length ? '<button type="button" class="vn-row vn-tr-row vn-tr-fix" data-lines="1"><span class="vn-tr-sn"><b>Change a piece’s product</b><small>When a line is on the wrong product</small></span><i aria-hidden="true">›</i></button>' : '';
-    const html = '<div class="vn-tr-h">Making it</div><div class="vn-list">' + rows.map((r, i) => i >= 3 ? r.replace('class="vn-row vn-tr-row"', 'class="vn-row vn-tr-row vn-tr-x"') : r).join('') + more + fix + '</div>'
+    // Build 995: "Confirm all runs" beside the heading, when two or more are getting ready.
+    const nDraft = has('rsConfirmRuns') ? draftRuns(o).length : 0;
+    const html = '<div class="vn-tr-h' + (nDraft > 1 ? ' vn-tr-hb"><span>Making it</span><button type="button" class="vn-tr-cfb" data-confirm="1">Confirm all runs</button></div>' : '">Making it</div>') + '<div class="vn-list">' + rows.map((r, i) => i >= 3 ? r.replace('class="vn-row vn-tr-row"', 'class="vn-row vn-tr-row vn-tr-x"') : r).join('') + more + fix + '</div>'
       + (payTxt ? '<div class="vn-tr-h">Payment</div><div class="vn-tr-pay">' + esc(payTxt) + '</div>' : '');
     let p = $(':scope > .vn-tr', body);
     if (!p) {
       p = document.createElement('div'); p.className = 'vn-tr';
       p.addEventListener('click', ev => {
+        if (ev.target.closest('.vn-tr-cfb')) { confirmAll(p.__oid); return; }
         const b = ev.target.closest('.vn-tr-row'); if (!b) return;
         if (b.dataset.more) { p.classList.add('vn-tr-all'); return; }
         if (b.dataset.lines && VN.production && VN.production.lines) { VN.production.lines(p.__oid); return; }

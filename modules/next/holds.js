@@ -42,7 +42,7 @@
     menu: r => {
       const id = argOf(r, 'openMatModal'), m = find(S().materials, id);
       const items = [{ label: 'Open', run: () => call('openMatModal', id) }];
-      if (fn('vnRollLog')) items.push({ label: 'Log a roll from its tag', run: () => call('vnRollLog', {}) });
+      if (fn('vnRollLog')) items.push({ label: 'Log a roll', run: () => call('vnRollLog', {}) });   // Build 997: scan or type it in
       return items.concat(goal('material', id, m && m.name));
     }
   });
