@@ -245,6 +245,91 @@ class PluginTests(unittest.TestCase):
         self.advance()
         self.assertFalse(archive.exists())
 
+    def test_live_site_connects_this_computer_for_a_day(self):
+        # Build 1018: on the live site CLO shows a code you type in coreOS's
+        # CLO module. One approval lasts 24 hours; each send gets its own
+        # one-garment pairing, and a disconnect makes CLO ask again.
+        import json, os, tempfile
+        site = "https://creator.veniacollection.com"
+        live = self.host.folder / "live"
+        live.mkdir()
+        build_download(live / "admin.zip", site)
+        appdata = tempfile.TemporaryDirectory()
+        self.addCleanup(appdata.cleanup)
+        environ = patch.dict(os.environ, {"APPDATA": appdata.name})
+        environ.start()
+        self.addCleanup(environ.stop)
+        self.gui.reset_mock()
+        self.gui.AddButton.side_effect = lambda parent, label, callback: callback
+        self.gui.AskConfirm.return_value = True
+        self.gui.AskChoice.return_value = 2
+        self.browser.reset_mock()
+        env = {}
+        exec(compile((live / "coreos_clo_connect.py").read_bytes(), "coreos_clo_connect.py", "exec"), env)
+        advance = self.gui.AddButton.call_args_list[0].args[2]
+        sessions = {"approved": False}
+        calls = []
+
+        def server(_url, secret, action, size=None, extra=None):
+            calls.append((secret, action, dict(extra or {})))
+            if action == "hello":
+                return {"state": "waiting", "code": "ABCD1234"}
+            if action == "connected":
+                if not sessions["approved"]:
+                    return {"state": "waiting"}
+                if sessions["approved"] == "ended":
+                    return {"state": "ended"}
+                return {"state": "approved", "live": True, "until": "2099-01-01T00:00:00Z"}
+            if action == "products":
+                return {"state": "approved", "products": [{"id": "s1", "name": "Ada", "code": "VN-1"},
+                                                          {"id": "s2", "name": "Dinah", "code": "VN-2"}]}
+            if action == "send":
+                return {"state": "approved"}
+            if action == "status":
+                return {"state": "approved", "workspaceName": "VENIA", "workspace": "main", "style": "Dinah"}
+            raise AssertionError(action)
+
+        env["device_request"] = Mock(side_effect=server)
+        env["publish_package"] = Mock(return_value="receipt")
+        advance()
+        self.browser.open.assert_called_once_with(site + "/?cloOpen=1")
+        self.assertIn("ABCD1234", " ".join(c.args[1] for c in self.gui.SetWidgetText.call_args_list))
+        computer = calls[0][0]
+        self.assertEqual(calls[0][1], "hello")
+        self.assertIn("X-CLO-Computer", calls[0][2])
+        # Not approved yet: nothing is packaged or sent.
+        advance()
+        self.assertNotIn("send", [c[1] for c in calls])
+        sessions["approved"] = True
+        advance()
+        sent = [c for c in calls if c[1] == "send"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][0], computer)
+        self.assertEqual(sent[0][2]["X-CLO-Style"], "s2")
+        send_secret = sent[0][2]["X-CLO-Send"]
+        self.assertNotEqual(send_secret, computer)
+        self.assertEqual([c[0] for c in calls if c[1] == "status"], [send_secret])
+        saved = json.loads((Path(appdata.name) / "coreOS" / "clo-connect.json").read_text())
+        self.assertEqual(saved["secret"], computer)
+        # A later connect in the same day goes straight through: no new code, no browser.
+        start_over = next(c.args[2] for c in self.gui.AddButton.call_args_list if c.args[1] == "Start over")
+        start_over()
+        calls.clear()
+        advance()
+        self.assertEqual(self.browser.open.call_count, 1)
+        self.assertNotIn("hello", [c[1] for c in calls])
+        self.assertEqual(len([c for c in calls if c[1] == "send"]), 1)
+        self.assertNotEqual([c for c in calls if c[1] == "send"][0][2]["X-CLO-Send"], send_secret)
+        # Disconnected in coreOS: CLO forgets the computer and shows a new code.
+        sessions["approved"] = "ended"
+        start_over()
+        calls.clear()
+        advance()
+        self.assertFalse((Path(appdata.name) / "coreOS" / "clo-connect.json").exists())
+        self.assertEqual([c[1] for c in calls], ["connected", "hello"])
+        self.assertNotEqual(calls[1][0], computer)
+        self.assertEqual(self.browser.open.call_count, 2)
+
     def test_renderer_ignoring_visibility_does_not_publish_duplicate_views(self):
         def duplicate(path, *args):
             return [self.host.modules["export_api"].ExportThumbnail3D(path)]

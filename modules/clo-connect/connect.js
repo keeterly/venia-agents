@@ -3,7 +3,8 @@ import { renderReview } from './review.js?v=958';
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',
   'destination-picker', 'destination', 'style', 'style-fields', 'test-destination', 'approve', 'refresh', 'more', 'count', 'find-upload', 'scope', 'get-archive', 'library-help',
-  'revisions-heading', 'revisions', 'review', 'review-body', 'stamp', 'revision-title', 'close-review', 'mode'].map(id => [id, element(id)]));
+  'revisions-heading', 'revisions', 'review', 'review-body', 'stamp', 'revision-title', 'close-review', 'mode',
+  'computers', 'connect', 'connect-code', 'connect-approve', 'computers-list', 'computer-rows'].map(id => [id, element(id)]));
 const params = new URLSearchParams(location.search);
 const embedded = params.get('embed');
 // Build 954: 'page' is Product's 3D page; 'module' stays for older links.
@@ -216,6 +217,7 @@ async function loadWorkspace() {
   const workspace = workspaces.find(item => item.id === ui.company.value);
   const request = ++loading;
   ui.pair.hidden = true;
+  ui.computers.hidden = true;
   uploads = [];
   visibleCount = 30;
   ui.count.textContent = '';
@@ -251,6 +253,7 @@ async function loadWorkspace() {
     showDestination();
     ui.pair.hidden = !canPair;
     status(connected ? approvedMessage() : '');
+    showComputers(workspace, request);
   } catch {
     if (request === loading) status('Could not load this workspace or revision. Refresh to retry.');
   }
@@ -271,15 +274,85 @@ function explainPair() {
     ? 'Check this code matches CLO. For 30 minutes CLO can search your products and download their 3D versions. It can\u2019t send anything.'
     : 'Check this code matches CLO. For 30 minutes CLO can send one garment here and browse your products.';
 }
-async function approveLibrary(workspace) {
+async function approveLibrary(workspace, dev = device) {
   const session = value(await sb.auth.getSession()).session;
   const response = await fetch('/.netlify/functions/clo-library', {
     method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'approve', workspace, device }),
+    body: JSON.stringify({ action: 'approve', workspace, device: dev }),
   });
   if (response.status === 503) throw new Error('Browsing products from CLO is unavailable on this site. Use Add from Downloads in CLO.');
   if (!response.ok || !(await response.json()).approved) throw new Error('Could not approve. Start again from CLO.');
 }
+
+// Build 1018: CLO shows a code; typing it here connects that computer for
+// 24 hours. Codes are typed, never listed, so nobody can approve a CLO they
+// can't see.
+function computerTime(at) {
+  const d = new Date(at);
+  const today = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString([], today ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+}
+async function showComputers(workspace, request) {
+  const can = workspace && workspace.can_publish && !library && !requestedStyle && embedded !== 'style' && !pairing && !testOnly;
+  ui.computers.hidden = !can;
+  if (!can) return;
+  let rows = [];
+  try { rows = value(await sb.rpc('venia_clo_computers', { workspace: workspace.id })) || []; }
+  catch { rows = []; }
+  if (request !== loading) return;
+  ui['computer-rows'].replaceChildren(...rows.map(row => {
+    const li = document.createElement('li');
+    const text = document.createElement('div');
+    const name = document.createElement('b');
+    name.textContent = row.computer || 'A CLO computer';
+    const note = document.createElement('small');
+    note.textContent = 'Until ' + computerTime(row.until) + (row.approved_by ? ' · approved by ' + row.approved_by : '');
+    text.append(name, note);
+    const off = document.createElement('button');
+    off.type = 'button';
+    off.textContent = 'Disconnect';
+    off.addEventListener('click', async () => {
+      off.disabled = true;
+      try {
+        value(await sb.rpc('venia_clo_disconnect', { session: row.id }));
+        status('Disconnected. That computer needs a new code to send again.');
+        showComputers(workspace, loading);
+      } catch (error) {
+        off.disabled = false;
+        status(error.message || 'Could not disconnect. Refresh and try again.');
+      }
+    });
+    li.append(text, off);
+    return li;
+  }));
+  ui['computers-list'].hidden = !rows.length;
+}
+const cleanCode = text => String(text || '').toUpperCase().replace(/[^A-F0-9]/g, '');
+ui['connect-code'].addEventListener('input', () => {
+  ui['connect-approve'].disabled = cleanCode(ui['connect-code'].value).length !== 8;
+});
+ui.connect.addEventListener('submit', async event => {
+  event.preventDefault();
+  const workspace = workspaces.find(item => item.id === ui.company.value);
+  const code = cleanCode(ui['connect-code'].value);
+  if (!workspace || code.length !== 8 || ui['connect-approve'].disabled) return;
+  ui['connect-approve'].disabled = ui['connect-code'].disabled = true;
+  try {
+    const made = value(await sb.rpc('venia_clo_claim', { code, workspace: workspace.id }));
+    // Browsing products rides on the same code. Sending still works if it fails.
+    try { await approveLibrary(workspace.id, made.device); } catch { /* Add from Downloads stays available. */ }
+    ui['connect-code'].value = '';
+    status('Approved. Return to CLO. ' + (made.computer || 'That computer') + ' can send to ' + workspace.name +
+      ' until ' + computerTime(made.until) + '.');
+    showComputers(workspace, loading);
+  } catch (error) {
+    status(error.code === 'PGRST202' ? 'Connecting a computer isn’t ready on this site yet.'
+      : error.message || 'Could not approve that code. Check it and try again.');
+  } finally {
+    ui['connect-code'].disabled = false;
+    ui['connect-approve'].disabled = cleanCode(ui['connect-code'].value).length !== 8;
+  }
+});
 
 ui.pair.addEventListener('submit', async event => {
   event.preventDefault();

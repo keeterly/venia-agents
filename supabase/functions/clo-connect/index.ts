@@ -7,7 +7,10 @@ const reply = (body, status = 200) => Response.json(body, {
 Deno.serve(async function connect(req: Request) {
   if (req.method !== 'POST') return reply({ error: 'Use POST.' }, 405);
   const action = new URL(req.url).searchParams.get('action');
-  if (!['status', 'prepare', 'publish'].includes(action)) return reply({ error: 'Unknown action.' }, 400);
+  // Build 1018: hello / connected / products / send are a computer approved in
+  // coreOS's CLO module for 24 hours. status / prepare / publish are one garment.
+  const computerActions = ['hello', 'connected', 'products', 'send'];
+  if (!['status', 'prepare', 'publish', ...computerActions].includes(action)) return reply({ error: 'Unknown action.' }, 400);
   const match = /^([a-f0-9]{64})$/.exec(req.headers.get('x-clo-device') || '');
   if (!match) return reply({ error: 'Start a new connection in CLO.' }, 401);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(match[1]));
@@ -16,6 +19,35 @@ Deno.serve(async function connect(req: Request) {
   const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!service || !/^https:\/\/[^/]+$/.test(origin)) {
     return reply({ error: 'CLO Connect is unavailable on this deployment.' }, 503);
+  }
+  if (computerActions.includes(action)) {
+    let sendDevice = null;
+    if (action === 'send') {
+      const sendMatch = /^([a-f0-9]{64})$/.exec(req.headers.get('x-clo-send') || '');
+      if (!sendMatch || sendMatch[1] === match[1]) return reply({ error: 'Start over in CLO.' }, 400);
+      const sendDigest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sendMatch[1]));
+      sendDevice = Array.from(new Uint8Array(sendDigest), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    const style = (req.headers.get('x-clo-style') || '').slice(0, 120);
+    const computer = (req.headers.get('x-clo-computer') || '').slice(0, 120);
+    try {
+      const response = await fetch(origin + '/rest/v1/rpc/venia_clo_computer', {
+        method: 'POST',
+        headers: { apikey: service, Authorization: 'Bearer ' + service, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device, action: action === 'connected' ? 'status' : action, computer,
+          send_device: sendDevice, style: style || null }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = typeof body?.message === 'string' && body.message.length < 160 && !/[<>]/.test(body.message)
+          ? body.message : 'coreOS could not answer. Try again.';
+        return reply({ error: message }, 400);
+      }
+      return reply(body);
+    } catch {
+      return reply({ error: 'coreOS could not answer. Try again.' }, 503);
+    }
   }
   let bytes = null;
   if (action === 'prepare') {
