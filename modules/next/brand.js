@@ -428,6 +428,28 @@
     } catch(e){ return ''; }
   }
   const cachedLogo = () => { const f = logoFile(); const c = f && urlCache[f.path]; return c && c.until > Date.now() ? c.url : ''; };
+  /* Build 1029: the logo as data the care label can carry (it is drawn into
+     an SVG and a PNG that leave the app, so a ten-minute link won't do).
+     Fetched once per file, then the label is redrawn. Read only. */
+  const dataCache = {};
+  VN.brandLogo = {
+    data(){
+      const f = logoFile(); if (!f) return null;
+      const c = dataCache[f.path];
+      if (c && (c.url || !c.fail || Date.now() - c.fail < 300000)) return c.url ? c : null;
+      dataCache[f.path] = {};
+      const fail = () => { dataCache[f.path] = { fail: Date.now() }; };
+      logoUrl().then(u => u ? fetch(u) : null).then(r => r && r.ok ? r.blob() : null)
+        .then(b => b ? new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(''); fr.readAsDataURL(b); }) : '')
+        .then(d => { if (!d) { fail(); return; }
+          const im = new Image();
+          im.onload = () => { dataCache[f.path] = { url: d, ar: im.naturalWidth ? im.naturalHeight / im.naturalWidth : 0.25 }; try { window.dispatchEvent(new CustomEvent('vn-brand-logo')); } catch(e){} };
+          im.onerror = fail;
+          im.src = d; })
+        .catch(fail);
+      return null;
+    }
+  };
 
   /* Everything a preview needs, with white paper and near-black ink when a
      role is not chosen yet. */

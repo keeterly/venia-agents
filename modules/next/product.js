@@ -556,6 +556,9 @@
     $$('.mob-style-card .mob-margin').forEach(el => { if (el.children.length) return; const m = /^(\d+)% margin(?: \/ (\d+)%|, (\d+)% target)?(?: est\.)?$/.exec((el.textContent || '').trim()); if (m) {
       const card = el.closest('.mob-style-card'), id = card && (/openDp\('([^']+)'/.exec(card.getAttribute('onclick') || '') || [])[1];
       const st = id && (ST().styles || []).find(x => x && x.id === id), est = !!(st && roughCost(st));
+      // Build 1022: a cost sheet missing a price or the making cost has no margin yet.
+      const gp = st ? costGaps(st) : [];
+      if (gp.length) { setTxt(el, 'Margin not ready'); if (!el.classList.contains('vn-est')) el.classList.add('vn-est'); const gt = gapLine(gp); if (el.title !== gt) el.title = gt; return; }
       setTxt(el, m[1] + '% margin' + (est ? ' est.' : '')); if (el.classList.contains('vn-est') !== est) el.classList.toggle('vn-est', est);
       const tg = m[2] || m[3]; const ti = est ? 'From a rough cost, not a cost sheet' : tg ? 'Target ' + tg + '%' : ''; if (el.title !== ti) el.title = ti; } });
     $$('#styles-head th', pg).forEach(th => { setNodeText(th, /^\s*Style ID(?=\s*(↕|$))/, 'Code', true); setNodeText(th, /^\s*Style(?=\s*(↕|$))/, 'Product', true); });
@@ -806,7 +809,7 @@
       const t = ((($('.dp-sec-title', ch) || {}).textContent) || '').trim().toLowerCase();
       let k = 'overview';
       if (/^lifecycle/.test(t)) k = 'none';                     // one stage line instead
-      else if (/^costing/.test(t)) k = 'cost';
+      else if (/^costing/.test(t)) k = 'none';   // Build 1023: the Cost tab's own card says it
       else if (/^sample rounds/.test(t)) k = 'none';   // Build 972: the Fit tab's own list shows them
       else if (/^bom\b/.test(t) || /^pom\b/.test(t)) k = 'none'; // the full sheets are the tabs
       else if (/^colorways/.test(t)) k = 'materials';
@@ -1190,7 +1193,8 @@
       let lab = $('.vn-bom-count', acts.parentNode);
       if (!lab) { lab = document.createElement('div'); lab.className = 'vn-bom-count'; acts.parentNode.insertBefore(lab, acts); }
       const t = items.length ? items.length + (items.length === 1 ? ' material' : ' materials') + ' \u00b7 ' + money(total) : 'No materials yet';
-      if (lab.textContent !== t) lab.textContent = t;
+      // Build 1024: the same head as Fit and Cost, a title and one line under it.
+      if (lab.dataset.t !== t) { lab.dataset.t = t; lab.innerHTML = '<b class="vn-tc-t">Materials</b><small class="vn-tc-s">' + esc(t) + '</small>'; }
     }
     const old = $(':scope > .bom-total-row', el);
     let line = $(':scope > .vn-bom-tot', el);
@@ -1393,7 +1397,10 @@
     const fs = fittings(s), ph = (s.fitPhotos || []).length;
     let pts = 0; try { const pm = (ST().pom || {})[s.id] || s.pom || []; pts = Array.isArray(pm) ? pm.length : (pm && pm.points ? pm.points.length : 0); } catch(e){}
     const chev = '<span class="vn-fit-chev" aria-hidden="true"></span>';
-    return '<div class="vn-fit-head"><div class="vn-dp-h">Fittings</div><button type="button" class="vn-pri vn-fit-add" data-fit="log">+ Log a fitting</button></div>'
+    // Build 1024: the same head as Materials and Cost: a title, one line, one black button.
+    const lastD = fs.map(f => { const l = fitLast(f); return (l && l.date) || ''; }).filter(Boolean).sort().pop();
+    const fsub = fs.length ? (fs.length === 1 ? '1 fitting' : fs.length + ' fittings') + (lastD ? ' \u00b7 last ' + fitDate(lastD) : '') : 'No fittings yet';
+    return '<div class="vn-fit-head vn-tc"><div class="vn-tc-l"><b class="vn-tc-t">Fittings</b><small class="vn-tc-s">' + esc(fsub) + '</small></div><button type="button" class="vn-pri vn-fit-add" data-fit="log">+ Log a fitting</button></div>'
       + (fs.length
         ? '<div class="vn-fit-list">' + fs.map((f, i) => {
             const last = fitLast(f), r = last && FIT_RES[String(last.result || '').toLowerCase()];
@@ -1402,7 +1409,7 @@
               + (r ? '<span class="vn-fit-res vn-' + r[1] + '">' + esc(r[0]) + '</span>' : (last ? '<span class="vn-fit-res">Not decided</span>' : ''))
               + chev + '</button>';
           }).join('') + '</div>'
-        : '<div class="vn-fit-none">No fittings yet. Log one each time a sample is tried on.</div>')
+        : '<div class="vn-fit-none">Log one each time a sample is tried on.</div>')
       + '<div class="vn-fit-list vn-fit-more">'
       + '<button type="button" class="vn-fit-row vn-fit-dis" data-fit="ph" aria-expanded="' + fitOpen.ph + '"><span class="vn-fit-main"><b>Fit photos</b><small>' + (ph ? ph + (ph === 1 ? ' photo' : ' photos') : 'Shots from each fitting') + '</small></span>' + chev + '</button>'
       + (fitOpen.ph && typeof window.tpImgGalleryHTML === 'function' ? '<div class="vn-fit-gal">' + window.tpImgGalleryHTML(s, 'fit', { noHead: true }) + '</div>' : '')
@@ -1500,10 +1507,63 @@
 
   /* Cost: the panel's Costing section (prices, the one margin) and the cost
      sheet its "Cost sheet" link opens (csOpenFor -> editCostSheet). */
+  /* Build 1023: the Cost tab opens on four plain lines (retail, wholesale,
+     cost so far, margin) and what is still missing, in place of COGS,
+     landed cost and BOM total, which all said the same number. The cost
+     sheet below is where the making cost and the rest go in. Read only;
+     the prices open the classic pricing popover. */
+  const money = n => '$' + (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '');
+  function costCardHtml(s){
+    const mg = marginOf(s);
+    let ws = Number(s.wholesale) || 0, rt = Number(s.retail) || 0;
+    const row = (k, v, sub, go, cls) => '<button type="button" class="vn-row vn-cc-r' + (cls ? ' ' + cls : '') + '"' + (go ? ' data-cc="' + go + '"' : ' disabled') + '><span>' + esc(k) + '</span><em>' + v + (sub ? ' <small>' + esc(sub) + '</small>' : '') + '</em>' + (go ? '<i>›</i>' : '') + '</button>';
+    const costSub = mg.gaps.length ? 'not everything is in yet' : mg.est ? 'a rough cost, typed in before the cost sheet' : '';
+    const csub = mg.gaps.length ? 'Margin not ready yet' : mg.m != null ? mg.m + '% margin' + (mg.est ? ', estimated' : '') : rt ? 'Not costed yet' : 'No price yet';
+    let h = '<div class="vn-cc"><div class="vn-tc"><div class="vn-tc-l"><b class="vn-tc-t">Cost and price</b><small class="vn-tc-s">' + esc(csub) + '</small></div>'
+      + '<button type="button" class="vn-pri" data-cc="price">' + (rt ? 'Change price' : 'Set price') + '</button></div><div class="vn-list">'
+      + row('Retail', rt ? money(rt) : 'Set a price', '', 'price')
+      + row('Wholesale', ws ? money(ws) : 'Set a price', '', 'price')
+      + row('Cost so far', mg.lc > 0 ? money(mg.lc) : 'Nothing yet', costSub, '', mg.gaps.length || mg.est ? 'vn-cc-soft' : '')
+      + row('Margin', mg.gaps.length ? '<b class="vn-est">Not ready</b>' : mg.m == null ? 'Not costed' : '<b>' + mg.m + '%' + (mg.est ? ' est.' : '') + '</b>', mg.gaps.length ? '' : mg.tm ? mg.tm + '% target' : '', '')
+      + '</div>';
+    if (mg.gaps.length) {
+      h += '<div class="vn-cc-h">Still missing</div><div class="vn-list">'
+        + mg.gaps.map(g => g.k === 'labor'
+          ? '<button type="button" class="vn-row vn-cc-r" data-cc="labor"><span>Making cost</span><em><small>Add what the factory charges to sew it, below</small></em><i>›</i></button>'
+          : '<button type="button" class="vn-row vn-cc-r" data-cc="materials"><span>' + esc(g.name) + '</span><em><small>No price on the materials list</small></em><i>›</i></button>').join('')
+        + '</div>';
+    }
+    const extra = [s.dyeCost ? 'dye or finish ' + money(+s.dyeCost) : '', s.freight ? 'freight ' + money(+s.freight) + ' each' : '', s.duty ? 'duty ' + s.duty + '%' : ''].filter(Boolean);
+    if (extra.length) h += '<p class="vn-cc-x">Also in the cost: ' + esc(extra.join(', ')) + '.</p>';
+    return h + '</div>';
+  }
+  function drawCostCard(s, head){
+    if (!head) return;
+    let c = $(':scope > .vn-cc-wrap', head);
+    if (!c) { c = document.createElement('div'); c.className = 'vn-cc-wrap'; head.insertBefore(c, head.firstChild);
+      c.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-cc]'); if (!b) return;
+        const st = styleById(dp.sid || ST().currentStyleId); if (!st) return;
+        const g = b.dataset.cc;
+        if (g === 'price') { call('pxOpen', st.id, b, ev); return; }
+        if (g === 'materials') { setTab('materials'); return; }
+        if (g === 'labor') { const t = $('#dpanel #cs-labor') || $('#dpanel #cs-labor-lines'); if (t) { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); try { t.focus({ preventScroll: true }); } catch(e){} } return; }
+      }); }
+    const html = costCardHtml(s);
+    if (c.dataset.h !== html) { c.dataset.h = html; c.innerHTML = html; }
+  }
+  let costT = 0;
   function showCost(s, pane, head){
     if (head) head.innerHTML = '';
+    drawCostCard(s, head);
     const el = lend('cost', pane);
-    if (!el) { if (head) head.innerHTML += '<div class="vn-dp-note">The cost sheet opens from Costs in "…".</div>'; return; }
+    if (el && !el.dataset.vnCc) { el.dataset.vnCc = '1';
+      // the card follows the sheet as it is filled in
+      const redo = () => { clearTimeout(costT); costT = setTimeout(() => { const st = styleById(dp.sid || ST().currentStyleId), h = own(box('vn-dp-pane', 'after'));
+        if (st && dp.tab === 'cost' && h) drawCostCard(st, h); }, 250); };
+      el.addEventListener('input', redo); el.addEventListener('change', redo); el.addEventListener('click', redo);
+    }
+    if (!el) { if (head) head.insertAdjacentHTML('beforeend', '<div class="vn-dp-note">The cost sheet opens from Costs in "…".</div>'); return; }
     el.classList.add('vn-cs');   // Build 953: the sheet as rows, in the panel only
     const sel = $('#cs-style-sel', el);
     if (sel && ![...sel.options].some(o => o.value === s.id)) call('initCostSheetCalc');
@@ -1536,11 +1596,41 @@
     try { const m = typeof csModel === 'function' ? csModel(s) : null; return !!(m && m.basisFrom === 'cogs'); } catch(e){ return false; }
   }
   VN.roughCost = roughCost;
+  /* Build 1022: a cost sheet with a material that has no price, or no
+     making cost, adds up to a cost that is too low, and its margin reads
+     99%. Until both are in, the margin says what is missing instead.
+     Fabric a factory buys for you (vendor managed) needs no price here. */
+  function costGaps(s){
+    const out = [];
+    let m = null; try { m = typeof csModel === 'function' ? csModel(s) : null; } catch(e){}
+    if (!m || m.basisFrom !== 'sheet') return out;
+    let d = {}; try { d = (typeof csRead === 'function' && csRead(s.id)) || {}; } catch(e){}
+    if (d.materialAuto !== false) {
+      const mats = ST().materials || [], seen = {};
+      (((ST().bom || {})[s.id]) || []).forEach(i => {
+        if (!i || Number(i.costPerUnit) > 0) return;
+        const mat = i.matId ? mats.find(x => x && x.id === i.matId) : null;
+        try { if (mat && typeof matIsVendorManaged === 'function' && matIsVendorManaged(mat)) return; } catch(e){}
+        const name = String(i.matName || i.material || (mat && mat.name) || 'A material').trim();
+        if (seen[name.toLowerCase()]) return; seen[name.toLowerCase()] = 1;
+        out.push({ k: 'price', name, text: name + ' has no price', go: 'materials' });
+      });
+    }
+    if (!(m.labor > 0)) out.push({ k: 'labor', text: 'no making cost', go: 'cost' });
+    return out;
+  }
+  VN.costGaps = costGaps;
+  function gapLine(g){
+    if (!g.length) return '';
+    const t = g.slice(0, 2).map(x => x.text).join(', ') + (g.length > 2 ? ', and ' + (g.length - 2) + ' more' : '');
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
   function marginOf(s){
     let lc = 0; try { lc = typeof landedCost === 'function' ? landedCost(s) : 0; } catch(e){}
-    const m = s.retail && lc > 0 ? Math.round(((s.retail - lc) / s.retail) * 100) : null;
+    const gaps = costGaps(s);
+    const m = !gaps.length && s.retail && lc > 0 ? Math.round(((s.retail - lc) / s.retail) * 100) : null;
     let tm = null; try { tm = typeof styleRetTarget === 'function' ? styleRetTarget(s) : null; } catch(e){}
-    return { m, tm, est: roughCost(s) };
+    return { m, tm, est: roughCost(s), gaps, lc };
   }
   /* Build 777: ONE next step per product, the way Sales shows one on each
      buyer, quote and order. Read only: the basics first (a picture, a price,
@@ -1549,7 +1639,7 @@
      what the button does on a tap: a tab of this panel, or the panel's own
      classic button (the photo slot, Edit, Advance). Nothing here writes. */
   const hasBom = s => { try { return ((ST().bom || {})[s.id] || []).length > 0; } catch(e){ return false; } };
-  const tpReady = s => { try { const r = window.tpReadiness(s); return r && r.items ? r : null; } catch(e){ return null; } };
+  const tpReady = s => { try { if (VN.techpackWrap) VN.techpackWrap(); const r = window.tpReadiness(s); return r && r.items ? r : null; } catch(e){ return null; } };
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
   function nextStep(s){
     const st = s.status || 'concept', i = STAGES.indexOf(st);
@@ -1596,8 +1686,10 @@
     return nextHtml(s, where) + '<div class="vn-dp-sum">'
       + (nx.fromList ? '' : '<button type="button" class="vn-dp-stage" data-go="checklist" title="' + esc(s.status === 'sms' ? 'SMS: salesman samples' : '') + '"><span>Checklist</span><em>' + stage + '</em>' + (cl.length ? '<small class="vn-dp-cl">' + done + ' of ' + cl.length + ' done</small>' : '') + '<i>›</i></button>')
       + '<button type="button" class="vn-dp-notes" data-go="notes"><span>Notes</span><em>' + esc(notes || 'Notes and factory messages') + '</em><i>›</i></button>'
-      + '<button type="button" class="vn-dp-margin" data-go="cost"><span>Margin, landed</span><em><b class="' + mCls + '">' + (mg.m == null ? 'Not costed' : mg.m + '%' + (mg.est ? ' est.' : '')) + '</b>'
-      + (mg.est ? ' <small>no cost sheet yet</small>' : mg.tm ? ' <small>' + esc(mg.tm) + '% target</small>' : '') + '</em><i>›</i></button>'
+      + (mg.gaps.length
+        ? '<button type="button" class="vn-dp-margin vn-dp-mnr" data-go="cost"><span>Margin, landed</span><em><b class="vn-est">Not ready</b> <small>' + esc(gapLine(mg.gaps)) + '</small></em><i>›</i></button>'
+        : '<button type="button" class="vn-dp-margin" data-go="cost"><span>Margin, landed</span><em><b class="' + mCls + '">' + (mg.m == null ? 'Not costed' : mg.m + '%' + (mg.est ? ' est.' : '')) + '</b>'
+      + (mg.est ? ' <small>no cost sheet yet</small>' : mg.tm ? ' <small>' + esc(mg.tm) + '% target</small>' : '') + '</em><i>›</i></button>')
       + '</div>';
   }
   /* The summary sits beside the photograph on a wide panel (the facts column
@@ -1880,7 +1972,30 @@
   }
 
   /* Build 764: the spec sheet's own buttons open these tabs (techpack.js). */
-  VN.product = Object.assign(VN.product || {}, { setTab: t => { if (P() && P().classList.contains('open')) setTab(t); } });
+  VN.product = Object.assign(VN.product || {}, { setTab: t => { if (P() && P().classList.contains('open')) setTab(t); },
+    // Build 1028: open a product on one of its tabs (Today's deadlines).
+    openOn: (sid, tab) => {
+      if (!styleById(sid)) return;
+      try { if (typeof window.cpGoto === 'function' && VN.current && VN.current() !== 'plm') window.cpGoto('plm'); } catch(e){}
+      setTimeout(() => {
+        const p = P();
+        if (p && p.classList.contains('open') && dp.sid === sid) { setTab(tab || 'overview'); return; }
+        keepTab = tab || 'overview'; call('openDp', sid);
+      }, 180);
+    },
+    blockers: s => blockersOf(s) });
+  /* Build 1028: what stands between a product and its deadline, in the order
+     to fix it, each with the tab that fixes it. Read only. */
+  function blockersOf(s){
+    const out = [];
+    if (!(+s.retail > 0)) out.push({ text: 'No price', tab: 'cost' });
+    if (!hasBom(s)) out.push({ text: 'No materials list', tab: 'materials' });
+    const r = tpReady(s);
+    if (r && r.items) { const miss = r.items.filter(x => !x.ok); if (miss.length) out.push({ text: (miss.length === 1 ? 'Spec sheet: ' + String(miss[0].label || '').toLowerCase() : 'Spec sheet: ' + miss.length + ' things missing'), tab: 'techpack' }); }
+    const g = costGaps(s);
+    if (g.length) out.push({ text: 'Margin not ready: ' + g[0].text, tab: g[0].go === 'materials' ? 'materials' : 'cost' });
+    return out;
+  }
 
   function boot(){
     if (!H.classList.contains('vn-on')) { setTimeout(boot, 200); return; }

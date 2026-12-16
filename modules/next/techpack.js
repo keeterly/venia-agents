@@ -33,9 +33,9 @@
      the order a designer works. Names are the sections' own, in sentence case. */
   const STEPS = [
     { k: 'design',  n: 'Design',          secs: [['ov', 'Overview', 'Name, fabric, sizes, factory'], ['sk', 'Flats and callouts', 'Front and back sketches']] },
-    { k: 'make',    n: 'Make',            secs: [['con', 'Construction', 'Seams, sewing operations, dye'], ['care', 'Care label and origin', 'Fibre, origin, care symbols']] },
+    { k: 'make',    n: 'Make',            secs: [['con', 'Construction', 'Seams, stitching, labels, packing'], ['care', 'Care label and origin', 'Fibre, origin, care symbols']] },
     { k: 'fit',     n: 'Fit and pattern', secs: [['pom', 'Measurements', 'Base size and grading'], ['pat', 'Pattern card', 'Pieces, yield, pattern file']] },
-    { k: 'factory', n: 'Factory',         secs: [['bom', 'Materials list', 'Fabric, trims, how much each uses'], ['cost', 'Send to factory', 'Sign-offs, notes, revisions']] }
+    { k: 'factory', n: 'Factory',         secs: [['bom', 'Materials list', 'Fabric, trims, labels, how much each uses'], ['cost', 'Send to factory', 'Sign-offs, notes, revisions']] }
   ];
   /* Build 764: every "Next" follows the steps as they read on screen. */
   const SEC_ORDER = []; STEPS.forEach(st => st.secs.forEach(x => SEC_ORDER.push(x[0])));
@@ -137,9 +137,8 @@
         + '<div class="vn-tp-top"><div>' + EYE + '<div class="vn-tp-h">' + (inner ? 'Internal copy' : 'Factory copy') + '</div><div class="vn-tp-sub">'
         + (inner ? 'With target cost, landed cost and material costs. Keep this one in house. ' : 'What the factory sees. Costs and prices are left out. ')
         + esc(revLine(s)) + '.</div></div></div>'
+        // Build 1024: one main button and one quiet one; the rest is in "…".
         + '<div class="vn-tp-acts">' + (btn('tp-print-btn') ? '<button type="button" class="vn-pri" data-a="pdf">Download PDF</button>' : '')
-        + '<button type="button" class="vn-tp-b" data-a="costs">' + (inner ? 'Factory copy' : 'Show costs') + '</button>'
-        + (btn('tp-share-btn') ? '<button type="button" class="vn-tp-b" data-a="share">Share link</button>' : '')
         + (onPage() ? '' : '<button type="button" class="vn-tp-b" data-a="work">Back to editing</button>')
         + dots + '</div></div>';
     }
@@ -188,12 +187,55 @@
       });
       h += '</div></div>';
     });
-    return h + '</div>';
+    h += '</div>';
+    return h + suggestHtml(s);
+  }
+  /* Build 1027: what the product already says, offered for the spec sheet.
+     Each "Use" fills one field on this one product (the classic field's own
+     handler), nothing more. Fibre content from its main fabric in Sourcing;
+     care words from a saved care label template made for the same fabric. */
+  function suggestions(s){
+    const out = [];
+    if (!s) return out;
+    const cl = s.careLabel || {};
+    const fibre = String(cl.fiber || s.fiberContent || '').trim();
+    if (!fibre) {
+      const f = fabricContent(s);
+      if (f) out.push({ k: 'fibre', t: 'Fibre content', v: f.content, from: 'from ' + f.name });
+    }
+    const codes = (cl.codes || []).length;
+    if (!codes) {
+      const tp = (typeof window.careTemplateFor === 'function') ? window.careTemplateFor(s) : null;
+      if (tp) out.push({ k: 'care', t: 'Care label', v: tp.name, from: 'your saved template', id: tp.id });
+    }
+    return out;
+  }
+  function fabricContent(s){
+    let f = ''; try { f = window.deriveFiberContent(s.id) || ''; } catch(e){}
+    return f ? { name: 'the fabrics on its materials list', content: f } : null;
+  }
+  function suggestHtml(s){
+    const list = suggestions(s);
+    if (!list.length) return '';
+    return '<div class="vn-tp-sug"><div class="vn-tp-sug-h">From what you already have</div><div class="vn-list">'
+      + list.map(x => '<div class="vn-row vn-tp-sug-r"><span class="vn-tp-rn"><b>' + esc(x.t) + ': ' + esc(x.v) + '</b><small>' + esc(x.from) + '</small></span>'
+        + '<button type="button" class="vn-tp-use" data-a="use" data-k="' + esc(x.k) + '"' + (x.id ? ' data-id="' + esc(x.id) + '"' : '') + '>Use</button></div>').join('')
+      + '</div></div>';
+  }
+  function useSuggestion(s, k, id){
+    const x = suggestions(s).find(y => y.k === k); if (!x) return;
+    if (k === 'fibre') { call('careDeriveFiber', s.id); }   // the classic "Pull from BOM"
+    if (k === 'care' && typeof window.careTemplateApply === 'function') window.careTemplateApply(s.id, id || x.id);
+    setTimeout(repaint, 30);
   }
 
   function moreItems(){
     const items = [];
     const mode = tpMode();
+    // Build 1024: the factory copy's other actions live here.
+    if (mode === 'print') {
+      items.push({ label: window.__vnTpInternal ? 'Back to the factory copy' : 'Show costs (internal copy)', run: () => act('costs') });
+    }
     if (!onPage() && mode !== 'print') items.push({ label: 'Preview the factory copy', run: () => act('preview') });
     if (mode !== 'board') items.push({ label: 'Download PDF', run: () => act('pdf') });
     if (btn('tp-share-btn')) items.push({ label: 'Share a link with the factory', run: () => act('share') });
@@ -245,6 +287,7 @@
     if (a === 'import') { const b = btn('tp-import-btn'); if (b) b.click(); return; }
     if (a === 'save') { const b = btn('tp-save-btn'); if (b) b.click(); return; }
     if (a === 'issue') { openSend(s); return; }
+    if (a === 'use') { useSuggestion(s, sec && sec.k, sec && sec.id); return; }
     if (a === 'costs') { window.__vnTpInternal = !window.__vnTpInternal; call('renderTechPack', s.id); setTimeout(() => { repaint(); fitDoc(); }, 30); return; }
     if (a === 'board') {
       // The tech pack page's Board: close the panel (which hands the pack back)
@@ -266,7 +309,7 @@
     const el = ev.currentTarget;
     const t = ev.target.closest('[data-a]'); if (!t || !el.contains(t)) return;
     if (t.dataset.a === 'more') { ev.stopPropagation(); if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; } VN.menu(t, moreItems()); return; }
-    act(t.dataset.a, t.dataset.sec);
+    act(t.dataset.a, t.dataset.a === 'use' ? { k: t.dataset.k, id: t.dataset.id } : t.dataset.sec);
   }
   function repaint(){
     const host = C.host;
@@ -384,6 +427,7 @@
   /* Called by product.js each time the panel's Tech pack tab draws. head = the
      tab's own slot above the lent #techpack-content, box = the pane holding both. */
   function paint(head, box, s){
+    wrapAll();
     if (!head || !box || !s) return;
     // Build 764: the tab always opens on the checklist.
     V.sid = s.id; V.focus = '';
@@ -439,5 +483,187 @@
     const mode = tpMode();
     $$('[data-m]', tools).forEach(b => { const on = b.dataset.m === mode; if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); } });
   }
+  /* Build 1025: what a factory also needs to make the garment, from fields
+     the spec sheet already has: trims and labels on the materials list,
+     stitching (seam or stitch, and stitches per inch) and labels and packing
+     (a label placement and the packing instructions). Every count reads the
+     classic tpReadiness, so the wrap makes the panel, the board and the
+     Overview's next step agree. New design only; nothing stored. */
+  // Installed once the classic page has defined it (a module can load first),
+  // and again if the page ever redefines it.
+  function wrapReadiness(){
+    const f = window.tpReadiness;
+    if (typeof f !== 'function' || f.__vn1025) return;
+    const blank = v => v === undefined || v === null || String(v).trim() === '';
+    const TRIM = /^(trim|label|hardware|thread|packaging)$/i;
+    const w = function(st){
+      const r = f.apply(this, arguments);
+      if (!r || !st || !document.documentElement.classList.contains('vn-on')) return r;
+      const bom = (((window.STATE || {}).bom || {})[st.id]) || [];
+      const trims = bom.some(b => b && (TRIM.test(String(b.lineType || '')) || TRIM.test(String(b.matType || ''))));
+      const items = (r.items || []).concat([
+        { sec: 'bom', label: 'Trims and labels', ok: trims },
+        { sec: 'con', label: 'Stitching', ok: !(blank(st.stitchType) && blank(st.seamFinish)) && !blank(st.spi) },
+        { sec: 'con', label: 'Labels and packing', ok: !(blank(st.labelPlace) && blank(st.carePlace)) && !blank(st.packaging) }
+      ]);
+      return Object.assign({}, r, { items, missing: items.filter(i => !i.ok).length });
+    };
+    w.__vn1025 = true;
+    window.tpReadiness = w;
+  }
+
+  /* Build 1026: the factory copy carries what changed since the last copy
+     sent and the colourways (Pantone, lot, approval) next to the materials.
+     It adds two bands to the classic print; nothing stored. */
+  function wrapPrint(){
+    const f = window.renderTechPackPrint;
+    if (typeof f !== 'function' || f.__vn1026) return;
+    const w = function(st){
+      const r = f.apply(this, arguments);
+      try { if (document.documentElement.classList.contains('vn-on') && st) printBands(st); } catch(e){ console.warn('[VN techpack] print', e); }
+      return r;
+    };
+    w.__vn1026 = true;
+    window.renderTechPackPrint = w;
+  }
+  function wrapAll(){ try { wrapReadiness(); wrapPrint(); } catch(e){ console.warn('[VN techpack] wrap', e); } }
+  wrapAll();
+  document.addEventListener('DOMContentLoaded', wrapAll);
+  window.addEventListener('load', wrapAll);
+  VN.techpackWrap = wrapAll;
+  const H7 = 'font-size:10px;letter-spacing:2px;text-transform:uppercase;color:#000;font-weight:700;margin-bottom:10px';
+  function comment(root, text){
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+    let n; while ((n = tw.nextNode())) if (String(n.nodeValue || '').trim().indexOf(text) === 0) return n;
+    return null;
+  }
+  function printBands(st){
+    const doc = document.getElementById('tp-doc'); if (!doc) return;
+    // What changed: an issued copy says its own changes; a preview says what
+    // has changed since the last copy that went to the factory.
+    let lines = [], title = '';
+    if (st._issued) { lines = st._issued.changes || []; title = 'Changes in Rev ' + st._issued.rev; }
+    else {
+      const live = styleById(st.id) || st;
+      let last = null; try { last = window.tpIssueLast(live); } catch(e){}
+      if (last) { try { lines = window.tpIssuePending(live) || []; } catch(e){} title = 'Changed since Rev ' + last.rev + ' was sent'; }
+    }
+    const idRow = doc.querySelector('.tpp-id');
+    if (idRow && lines.length && !doc.querySelector('.vn-tpp-changes')) {
+      const b = document.createElement('div'); b.className = 'vn-tpp-changes';
+      b.setAttribute('style', 'padding:14px 28px;border-bottom:1px solid #e0e0e0;background:#fffbe9');
+      b.innerHTML = '<div style="' + H7 + '">' + esc(title) + '</div><ul style="margin:0;padding-left:16px;font-size:10px;line-height:1.6;color:#000">'
+        + lines.slice(0, 14).map(l => '<li>' + esc(l) + '</li>').join('') + (lines.length > 14 ? '<li>and ' + (lines.length - 14) + ' more</li>' : '') + '</ul>';
+      idRow.insertAdjacentElement('afterend', b);
+    }
+    // Colourways, right before the materials.
+    const cws = Array.isArray(st.colorways) && st.colorways.length ? st.colorways
+      : String(st.colors || '').split(',').map(c => c.trim()).filter(Boolean).map(n => ({ name: n }));
+    const bomC = comment(doc, 'BOM');
+    if (cws.length && bomC && !doc.querySelector('.vn-tpp-cw')) {
+      const td = 'padding:6px 8px;border-bottom:1px solid #f0f0f0;font-size:10px;color:#000';
+      const th = 'padding:6px 8px;border-bottom:1px solid #000;font-size:7.5px;letter-spacing:1.5px;text-transform:uppercase;color:#666;text-align:left;font-weight:700';
+      const b = document.createElement('div'); b.className = 'vn-tpp-cw';
+      b.setAttribute('style', 'padding:18px 28px;border-bottom:1px solid #e0e0e0');
+      b.innerHTML = '<div style="' + H7 + '">Colourways (' + cws.length + ')</div><table style="width:100%;border-collapse:collapse"><thead><tr>'
+        + ['Colour', 'Pantone', 'Lot and dye', 'Approval'].map(x => '<th style="' + th + '">' + x + '</th>').join('') + '</tr></thead><tbody>'
+        + cws.map(c => '<tr><td style="' + td + '"><span style="display:inline-block;width:10px;height:10px;border:1px solid #ccc;vertical-align:-1px;margin-right:6px;background:' + esc(/^#[0-9a-f]{3,8}$/i.test(c.hex || '') ? c.hex : '#fff') + '"></span>' + esc(c.name || 'Colour') + '</td>'
+          + '<td style="' + td + '">' + esc(c.pantone || '—') + '</td><td style="' + td + '">' + esc([c.lotNo, c.dyeProcess].filter(Boolean).join(' · ') || '—') + '</td>'
+          + '<td style="' + td + '">' + esc(c.status === 'approved' ? 'Approved' : c.status === 'rejected' ? 'Rejected' : 'Waiting') + '</td></tr>').join('')
+        + '</tbody></table>';
+      bomC.parentNode.insertBefore(b, bomC);
+    }
+  }
+
+  /* ── Build 1029: the care label ──────────────────────────────────────
+     Keeter: "there should be a template that can be saved so it's not
+     manual each time" and "Brand logo should use the brand's logo".
+     A template is the symbols, the extra line, the standard, fold and size
+     of one product's label, saved under a name in careDefaults.templates
+     (the one new stored list in this build). Using one fills this one
+     product's label; nothing else changes. */
+  const careTpls = () => { const d = (window.STATE || {}).careDefaults || {}; return Array.isArray(d.templates) ? d.templates.filter(t => t && t.id) : []; };
+  const normFibre = v => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  window.careTemplateFor = function(st){
+    const f = normFibre((st.careLabel && st.careLabel.fiber) || st.fiberContent || (typeof window.deriveFiberContent === 'function' ? window.deriveFiberContent(st.id) : ''));
+    if (!f) return null;
+    return careTpls().find(t => t.fiber && normFibre(t.fiber) === f) || null;
+  };
+  window.careTplBarHtml = function(st){
+    if (!document.documentElement.classList.contains('vn-on')) return '';
+    const ts = careTpls(), sid = esc(st.id);
+    const chips = ts.map(t => '<button type="button" class="care-tpl-chip" onclick="careTemplateApply(\'' + sid + '\',\'' + esc(t.id) + '\')" title="' + esc((t.codes || []).length + ' symbols' + (t.fiber ? ' · made for ' + t.fiber : '')) + '">' + esc(t.name) + '</button>').join('');
+    return '<div class="care-tpl"><div class="care-tpl-h">' + (ts.length ? 'Start from a template' : 'Templates') + '</div><div class="care-tpl-row">' + chips
+      + '<button type="button" class="care-tpl-save" onclick="careTemplateSaveSheet(\'' + sid + '\')">Save as a template</button>'
+      + (ts.length ? '<button type="button" class="care-tpl-man" onclick="careTemplateManage(\'' + sid + '\')" aria-label="Manage templates">…</button>' : '')
+      + '</div></div>';
+  };
+  function careRedraw(sid){ call('careRefresh', sid); const st = styleById(sid); if (st) call('renderTechPack', sid); setTimeout(repaint, 40); }
+  window.careTemplateApply = function(sid, tid){
+    const st = styleById(sid), t = careTpls().find(x => x.id === tid); if (!st || !t) return;
+    if (!st.careLabel) st.careLabel = window._careLabelDefault ? window._careLabelDefault() : {};
+    const before = typeof _careBefore === 'function' ? _careBefore(st) : null;   // a top-level const in the classic page
+    const cl = st.careLabel;
+    cl.codes = (t.codes || []).slice();
+    cl.additional = t.additional || '';
+    ['standardOverride', 'format', 'sizePreset'].forEach(k => { cl[k] = t[k] || ''; });
+    cl.labelW = +t.labelW || 0; cl.labelH = +t.labelH || 0;
+    if (t.story && !String(cl.story || '').trim()) cl.story = t.story;
+    if (typeof window._careSyncText === 'function') window._careSyncText(st, before);
+    st.updatedAt = new Date().toISOString();
+    call('save');
+    careRedraw(sid);
+    try { VN.toast && VN.toast('Used ' + t.name + ' on ' + (st.name || 'this product')); } catch(e){}
+  };
+  window.careTemplateSaveSheet = function(sid){
+    const st = styleById(sid); if (!st) return;
+    const cl = st.careLabel || {};
+    if (!(cl.codes || []).length && !String(cl.additional || '').trim()) { try { VN.toast('Pick the care symbols first, then save them as a template.'); } catch(e){} return; }
+    let fibre = String(cl.fiber || st.fiberContent || '').trim();
+    if (!fibre) { try { fibre = String(window.deriveFiberContent(st.id) || '').trim(); } catch(e){} }
+    const b = VN.sheet('Save as a template', '<p class="care-tpl-p">Saves this label\'s symbols, extra line, standard, fold and size. Products made of the same fabric get it offered on their spec sheet.</p>'
+      + '<label class="care-tpl-f"><span>Name</span><input class="care-tpl-name" maxlength="60" value="' + esc(fibre ? fibre.split(/[·,]/)[0].trim() : (st.name || '')) + '"></label>',
+      { action: { label: 'Save', run: () => {
+        const inp = b && b.querySelector('.care-tpl-name'); const name = String((inp && inp.value) || '').trim() || 'Care label';
+        const d = typeof window.careDefaultsEnsure === 'function' ? window.careDefaultsEnsure() : null; if (!d) return;
+        if (!Array.isArray(d.templates)) d.templates = [];
+        d.templates.push({ id: 'ct' + Date.now().toString(36), name, fiber: fibre, codes: (cl.codes || []).slice(), additional: cl.additional || '',
+          standardOverride: cl.standardOverride || '', format: cl.format || '', sizePreset: cl.sizePreset || '', labelW: +cl.labelW || 0, labelH: +cl.labelH || 0,
+          story: cl.story || '', at: new Date().toISOString() });
+        call('save'); try { VN.closeSheet(); } catch(e){}
+        careRedraw(sid); try { VN.toast('Saved ' + name); } catch(e){}
+      } } });
+    setTimeout(() => { const i = b && b.querySelector('.care-tpl-name'); if (i) { i.focus(); i.select(); } }, 60);
+  };
+  window.careTemplateManage = function(sid){
+    const draw = () => '<div class="vn-list">' + careTpls().map(t => '<div class="vn-row care-tpl-mr"><span class="vn-tp-rn"><b>' + esc(t.name) + '</b><small>'
+      + esc(((t.codes || []).length + ' symbols') + (t.fiber ? ' · ' + t.fiber : '')) + '</small></span><button type="button" class="vn-tp-use" data-rm="' + esc(t.id) + '">Remove</button></div>').join('') + '</div>';
+    const b = VN.sheet('Care label templates', draw());
+    b.addEventListener('click', ev => {
+      const r = ev.target.closest('[data-rm]'); if (!r) return;
+      const d = (window.STATE || {}).careDefaults; if (!d || !Array.isArray(d.templates)) return;
+      if (r.dataset.sure !== '1') { r.dataset.sure = '1'; r.textContent = 'Remove it'; return; }   // a second tap removes
+      d.templates = d.templates.filter(t => t && t.id !== r.dataset.rm);
+      call('save');
+      const body = b.querySelector('.vn-list'); if (body) body.outerHTML = draw();
+      if (!careTpls().length) { try { VN.closeSheet(); } catch(e){} }
+      careRedraw(sid);
+    });
+  };
+  // The brand's logo on the label: an uploaded logo, else the VENIA wordmark
+  // for VENIA, else the name in type (the classic label's own text).
+  window.careLogoBlock = function(){
+    if (!document.documentElement.classList.contains('vn-on')) return null;
+    let up = null; try { up = VN.brandLogo ? VN.brandLogo.data() : null; } catch(e){ up = null; }
+    if (up && up.url) return { t: 'logo', img: up.url, ar: up.ar, gap: 6 };
+    let isV = false; try { isV = typeof window.veniaIsVenia === 'function' && window.veniaIsVenia(); } catch(e){}
+    if (isV && typeof window.brandMark === 'function') {
+      const m = /<svg[^>]*>([\s\S]*)<\/svg>\s*$/.exec(window.brandMark(128) || '');
+      if (m) return { t: 'logo', vb: '0 0 128 29', inner: m[1], ar: 29 / 128, gap: 6 };
+    }
+    return null;
+  };
+  window.addEventListener('vn-brand-logo', () => { const sid = V.sid; if (sid) call('careRefresh', sid); });
+
   VN.techpack = { paint, repaint, page, openSend };
 })();
