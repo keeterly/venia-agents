@@ -279,10 +279,16 @@
           + (po ? (po.rolls ? ', ' + po.rollsIn + ' of ' + po.rolls + ' rolls in' : '') : '') + '. '
           + (free > 0 ? num(free) + ' ' + u2 + ' is left over.' : 'All of it is set aside for runs not cut yet.')
           + (photoUrl || job.typed ? '' : ' The tag photo didn’t upload, so it isn’t kept.') + (res.made ? ' Add its price in Sourcing.' : '');
-        if (more) {
-          const b2 = sheet('Roll logged', '<div class="vn-rc"><p class="vn-rc-sub">' + esc(line) + '</p></div>', { action: { label: 'Log the next roll', run: () => { closeSheet(); capture({ poId: po.id }); } } });
+        // Build 1034: deliveries are usually several rolls, so the next one is
+        // one tap away whether or not the order says how many rolls it has,
+        // in the same way (typed or scanned), on the same order or fabric.
+        const done = po && po.rolls && !more;
+        if (!done) {
+          const nctx = po ? { poId: po.id } : { matId: rm.id };
+          const again = () => { closeSheet(); if (job.typed) review({ readable: true, rollNo: '', lot: '', length: null, unit: res.roll.unit || 'yd', quality: '', supplier: '' }, nctx, { blob: null, preview: '', up: Promise.resolve(''), typed: true }, ''); else capture(nctx); };
+          const b2 = sheet('Roll logged', '<div class="vn-rc"><p class="vn-rc-sub">' + esc(line) + '</p></div>', { action: { label: more ? 'Log the next roll' : 'Log another roll', run: again } });
           void b2;
-        } else toast(line, 'success');
+        } else toast(line + ' All ' + po.rolls + ' rolls on this order are in.', 'success');
       } finally { saving = false; }
     }
   }

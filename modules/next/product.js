@@ -1382,6 +1382,7 @@
   }
   function fitDate(d){ const t = new Date(String(d).slice(0, 10) + 'T12:00:00'); return isNaN(t) ? String(d) : t.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
   function fitLast(f){ return f.log.length ? f.log[f.log.length - 1] : null; }
+  const SYS_NOTE = /^Set from style editor$/i;   // Build 1036: the edit form's own stamp, not a person's note
   function fitSub(f){
     const last = fitLast(f), open = f.notes.filter(n => n.status !== 'Resolved').length;
     const bits = [];
@@ -1390,8 +1391,22 @@
     if (open) bits.push(open + (open === 1 ? ' fit note open' : ' fit notes open'));
     else if (f.notes.length) bits.push(f.notes.length === 1 ? '1 fit note, done' : f.notes.length + ' fit notes, done');
     if (f.photos) bits.push(f.photos + (f.photos === 1 ? ' photo' : ' photos'));
-    if (!bits.length && last && last.note) bits.push(last.note);
+    if (!f.notes.length) bits.push('no fit notes yet');
+    if (bits.length === 1 && last && last.note && !SYS_NOTE.test(last.note)) bits.push(last.note);
     return bits.join(' · ');
+  }
+  /* Build 1036: the last fitting and its open notes on Overview, so a look
+     at fit needs no trip to the Fit tab. */
+  function fitRowHtml(s){
+    let fs = []; try { fs = fittings(s); } catch(e){ fs = []; }
+    let t = 'No fittings yet';
+    if (fs.length) {
+      const f = fs[fs.length - 1], last = fitLast(f), r = last && FIT_RES[String(last.result || '').toLowerCase()];
+      const open = fs.reduce((n, x) => n + x.notes.filter(k => k.status !== 'Resolved').length, 0);
+      const d = (last && last.date) || (f.notes.length ? f.notes[f.notes.length - 1].at : '');
+      t = [f.round || 'Fitting', d ? fitDate(d) : '', r ? r[0] : '', open ? open + (open === 1 ? ' fit note open' : ' fit notes open') : 'no open fit notes'].filter(Boolean).join(' · ');
+    }
+    return '<button type="button" class="vn-dp-fit" data-go="fit"><span>Fit</span><em>' + esc(t) + '</em><i>›</i></button>';
   }
   function fitExtrasHtml(s){
     const fs = fittings(s), ph = (s.fitPhotos || []).length;
@@ -1406,7 +1421,7 @@
             const last = fitLast(f), r = last && FIT_RES[String(last.result || '').toLowerCase()];
             return '<button type="button" class="vn-fit-row" data-fit="open" data-i="' + i + '"><span class="vn-fit-main"><b>' + esc(f.round || 'No round') + '</b>'
               + '<small>' + esc(fitSub(f)) + '</small></span>'
-              + (r ? '<span class="vn-fit-res vn-' + r[1] + '">' + esc(r[0]) + '</span>' : (last ? '<span class="vn-fit-res">Not decided</span>' : ''))
+              + (r ? '<span class="vn-fit-res vn-' + r[1] + '">' + esc(r[0]) + '</span>' : (last && f.notes.length ? '<span class="vn-fit-res">No result yet</span>' : ''))
               + chev + '</button>';
           }).join('') + '</div>'
         : '<div class="vn-fit-none">Log one each time a sample is tried on.</div>')
@@ -1420,7 +1435,7 @@
     const rows = [];
     f.log.slice().reverse().forEach(e => {
       const r = FIT_RES[String(e.result || '').toLowerCase()];
-      rows.push('<div class="vn-row"><span class="vn-fit-main"><b>' + esc(r ? r[0] : 'Not decided') + '</b><small>' + esc([e.date ? fitDate(e.date) : '', e.note || ''].filter(Boolean).join(' · ')) + '</small></span></div>');
+      rows.push('<div class="vn-row"><span class="vn-fit-main"><b>' + esc(r ? r[0] : 'No result yet') + '</b><small>' + esc([e.date ? fitDate(e.date) : '', SYS_NOTE.test(e.note || '') ? '' : (e.note || '')].filter(Boolean).join(' · ')) + '</small></span></div>');
     });
     f.notes.slice().reverse().forEach(n => {
       const done = n.status === 'Resolved';
@@ -1685,6 +1700,7 @@
     const where = (STAGE_L[s.status] || s.status || '') + (i >= 0 ? ', stage ' + (i + 1) + ' of ' + STAGES.length : '') + (cl.length ? ' · ' + done + ' of ' + cl.length + ' done' : '');
     return nextHtml(s, where) + '<div class="vn-dp-sum">'
       + (nx.fromList ? '' : '<button type="button" class="vn-dp-stage" data-go="checklist" title="' + esc(s.status === 'sms' ? 'SMS: salesman samples' : '') + '"><span>Checklist</span><em>' + stage + '</em>' + (cl.length ? '<small class="vn-dp-cl">' + done + ' of ' + cl.length + ' done</small>' : '') + '<i>›</i></button>')
+      + fitRowHtml(s)
       + '<button type="button" class="vn-dp-notes" data-go="notes"><span>Notes</span><em>' + esc(notes || 'Notes and factory messages') + '</em><i>›</i></button>'
       + (mg.gaps.length
         ? '<button type="button" class="vn-dp-margin vn-dp-mnr" data-go="cost"><span>Margin, landed</span><em><b class="vn-est">Not ready</b> <small>' + esc(gapLine(mg.gaps)) + '</small></em><i>›</i></button>'

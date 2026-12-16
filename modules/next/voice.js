@@ -432,6 +432,8 @@
     else if (p.returnDate) st = { text: plural(left, 'item') + ' due back ' + prDate(p.returnDate), sub: [cap(inDays(d)), left < n ? (n - left) + ' of ' + n + ' back so far' : '', 'Tap Return on each item as it comes back.'].filter(Boolean).join('. ').replace('..', '.'), label: 'Go to items', act: 'items' };
     else st = { text: plural(left, 'item') + ' out, no return date', sub: 'Add a return date with Edit in More.', label: 'Go to items', act: 'items' };
     try { tidySheet(body, p); } catch(e){ console.warn('[VN press] tidy sheet', e); }
+    try { backOnRow(body, p, left); } catch(e){ console.warn('[VN press] back on', e); }
+    if (p.pullDate && st.sub !== undefined && left) st.sub = 'Went out ' + prDate(p.pullDate) + '. ' + st.sub;
     const sig = p.id + '|' + JSON.stringify(st);
     if (old && old.__sig === sig && old === body.firstElementChild) return;
     if (old) old.remove();
@@ -450,6 +452,31 @@
       }
     });
     body.insertBefore(panel, body.firstChild);
+  }
+  /* Build 1032: the day the pieces came back. Returns used to be stamped
+     with the moment they were ticked, so a loan checked in on Monday read
+     "Returned Monday" for pieces back on Friday. One date box, today by
+     default, sits above the items while any are out; Return and All back
+     use it. It only changes what the next tap stamps. */
+  let backFor = '';
+  function backOnRow(body, p, left){
+    let row = $(':scope > .vn-pr-backon', body);
+    if (!(p.status === 'active' && left)) { if (row) row.remove(); if (backFor === p.id) { window.__prBackOn = ''; backFor = ''; } return; }
+    if (backFor !== p.id) { backFor = p.id; window.__prBackOn = ''; }
+    const today = (() => { try { return veniaYmd(); } catch(e){ return new Date().toISOString().slice(0, 10); } })();
+    if (!row) {
+      row = document.createElement('label'); row.className = 'vn-pr-backon';
+      row.innerHTML = '<span>Came back on</span><input type="date">';
+      row.querySelector('input').addEventListener('change', ev => { const v = ev.target.value; window.__prBackOn = v && v < today ? v : ''; if (!window.__prBackOn) ev.target.value = today; });
+    }
+    const inp = row.querySelector('input');
+    if (inp.max !== today) inp.max = today;
+    const want = window.__prBackOn || today;
+    if (document.activeElement !== inp && inp.value !== want) inp.value = want;
+    // Right above the list of pieces, under its "Sample Items" heading's spot.
+    const head = $$('div', body).find(d => !d.children.length && /^sample items$/i.test((d.textContent || '').trim()));
+    if (head && head.parentElement) { if (row.nextElementSibling !== head) head.parentElement.insertBefore(row, head); }
+    else if (row.parentElement !== body) body.appendChild(row);
   }
   (function watchSheet(){
     const body = document.getElementById('pr-detail-body');
