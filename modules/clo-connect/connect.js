@@ -1,10 +1,10 @@
-import { renderReview } from './review.js?v=1021';
+import { renderReview } from './review.js?v=1041';
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',
   'destination-picker', 'destination', 'style', 'style-fields', 'test-destination', 'approve', 'refresh', 'more', 'count', 'find-upload', 'scope', 'get-archive', 'library-help',
   'revisions-heading', 'revisions', 'review', 'review-body', 'stamp', 'revision-title', 'close-review', 'mode',
-  'computers', 'connect', 'connect-code', 'connect-approve', 'computers-list', 'computer-rows'].map(id => [id, element(id)]));
+  'computers', 'connect', 'connect-code', 'connect-approve', 'computers-list', 'computer-rows', 'asks', 'ask-rows'].map(id => [id, element(id)]));
 const params = new URLSearchParams(location.search);
 const embedded = params.get('embed');
 // Build 954: 'page' is Product's 3D page; 'module' stays for older links.
@@ -263,6 +263,7 @@ async function loadWorkspace() {
     ui.pair.hidden = !canPair;
     status(connected ? approvedMessage() : '');
     showComputers(workspace, request);
+    showAsks(workspace, request);
   } catch {
     if (request === loading) status('Could not load this workspace or revision. Refresh to retry.');
   }
@@ -270,6 +271,12 @@ async function loadWorkspace() {
 
 ui.company.addEventListener('change', loadWorkspace);
 ui.refresh.addEventListener('click', loadWorkspace);
+// Build 1042: coming back to coreOS from CLO shows a new product it just asked for.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const workspace = workspaces.find(item => item.id === ui.company.value);
+  if (workspace) showAsks(workspace, loading);
+});
 ui.search.addEventListener('input', filterStyles);
 ui.style.addEventListener('change', () => { ui.approve.disabled = useStyle() && !ui.style.value; });
 function approvedMessage() {
@@ -335,6 +342,67 @@ async function showComputers(workspace, request) {
     return li;
   }));
   ui['computers-list'].hidden = !rows.length;
+}
+// Build 1042: a new product asked for in CLO waits here. Create product makes
+// that one product in coreOS, the usual way, and CLO then sends to it.
+async function showAsks(workspace, request) {
+  const can = inShell && moduleView && !requestedStyle && embedded !== 'style' && workspace && workspace.can_publish && !testOnly &&
+    typeof parent.veniaCloCreateProduct === 'function';
+  ui.asks.hidden = true;
+  if (!can) return;
+  let rows = [];
+  try {
+    rows = value(await sb.from('venia_clo_product_asks').select('id,name,season,category,computer,asked_by,created_at')
+      .eq('workspace_id', workspace.id).is('done_at', null).gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false }).limit(20)) || [];
+  } catch { rows = []; }
+  if (request !== loading) return;
+  ui['ask-rows'].replaceChildren(...rows.map(row => {
+    const li = document.createElement('li');
+    const text = document.createElement('div');
+    const name = document.createElement('b');
+    name.textContent = row.name;
+    const note = document.createElement('small');
+    note.textContent = [row.season, row.category, 'from ' + (row.computer || 'CLO') + ' at ' + computerTime(row.created_at)].filter(Boolean).join(' · ');
+    text.append(name, note);
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const make = document.createElement('button');
+    make.type = 'button';
+    make.className = 'primary';
+    make.textContent = 'Create product';
+    const drop = document.createElement('button');
+    drop.type = 'button';
+    drop.textContent = 'Dismiss';
+    make.addEventListener('click', async () => {
+      make.disabled = drop.disabled = true;
+      try {
+        const made = await parent.veniaCloCreateProduct(window, { workspace: workspace.id, ask: row });
+        if (!made) { make.disabled = drop.disabled = false; return; }
+        value(await sb.rpc('venia_clo_product_ask_done', { ask: row.id, style: made.id }));
+        status(made.name + ' is in Product. In CLO, click Check my garment to send to it.');
+        showAsks(workspace, loading);
+      } catch (error) {
+        make.disabled = drop.disabled = false;
+        status(error.message || 'Could not create the product. Try again.');
+      }
+    });
+    drop.addEventListener('click', async () => {
+      make.disabled = drop.disabled = true;
+      try {
+        value(await sb.rpc('venia_clo_product_ask_done', { ask: row.id, style: null }));
+        status('Dismissed. CLO will say the new product wasn’t made.');
+        showAsks(workspace, loading);
+      } catch (error) {
+        make.disabled = drop.disabled = false;
+        status(error.message || 'Could not dismiss it. Refresh and try again.');
+      }
+    });
+    actions.append(make, drop);
+    li.append(text, actions);
+    return li;
+  }));
+  ui.asks.hidden = !rows.length;
 }
 const cleanCode = text => String(text || '').toUpperCase().replace(/[^A-F0-9]/g, '');
 ui['connect-code'].addEventListener('input', () => {
