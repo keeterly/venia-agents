@@ -10,7 +10,7 @@ Deno.serve(async function connect(req: Request) {
   // Build 1018: hello / connected / products / send are a computer approved in
   // coreOS's CLO module for 24 hours. status / prepare / publish are one garment.
   const computerActions = ['hello', 'connected', 'products', 'send'];
-  if (!['status', 'prepare', 'publish', ...computerActions].includes(action)) return reply({ error: 'Unknown action.' }, 400);
+  if (!['status', 'prepare', 'publish', 'library', ...computerActions].includes(action)) return reply({ error: 'Unknown action.' }, 400);
   const match = /^([a-f0-9]{64})$/.exec(req.headers.get('x-clo-device') || '');
   if (!match) return reply({ error: 'Start a new connection in CLO.' }, 401);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(match[1]));
@@ -20,6 +20,8 @@ Deno.serve(async function connect(req: Request) {
   if (!service || !/^https:\/\/[^/]+$/.test(origin)) {
     return reply({ error: 'CLO Connect is unavailable on this deployment.' }, 503);
   }
+  // Build 1039: a connected computer's product library, for its whole 24 hours.
+  if (action === 'library') return library(req, device, origin, service);
   if (computerActions.includes(action)) {
     let sendDevice = null;
     if (action === 'send') {
@@ -109,3 +111,57 @@ Deno.serve(async function connect(req: Request) {
     return reply({ error: 'CLO Connect could not reach storage. Try again with the same package.' }, 503);
   }
 });
+
+// CLO loads only images from the Product photo bucket or Shopify, as the
+// browser-approved library (netlify/functions/clo-library.js) does.
+function photoFor(url: string, origin: string) {
+  url = String(url || '').trim();
+  if (/^data:image\/(jpeg|png);base64,[a-z0-9+/=]+$/i.test(url) && url.length <= 240000) return url;
+  if (!url || url.length > 2048) return '';
+  try {
+    const u = new URL(url);
+    if (u.username || u.password || u.hash) return '';
+    if (u.origin === origin && u.pathname.startsWith('/storage/v1/object/public/venia-photos/')) return u.origin + u.pathname;
+    if (u.origin === 'https://cdn.shopify.com' && u.pathname.startsWith('/s/files/')) return u.origin + u.pathname + '?width=360';
+  } catch { /* A malformed photo must not hide the style. */ }
+  return '';
+}
+
+async function library(req: Request, device: string, origin: string, service: string) {
+  const what = req.headers.get('x-clo-library') || '';
+  if (!['catalog', 'download', 'inline-photo'].includes(what)) return reply({ error: 'Unknown library request.' }, 400);
+  const revision = req.headers.get('x-clo-revision') || null;
+  const style = (req.headers.get('x-clo-style') || '').slice(0, 120) || null;
+  const call = (path: string, body: unknown) => fetch(origin + path, {
+    method: 'POST',
+    headers: { apikey: service, Authorization: 'Bearer ' + service, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
+  });
+  try {
+    const response = await call('/rest/v1/rpc/venia_clo_computer_library', { device, action: what, revision, style });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) return reply({ error: 'coreOS could not answer. Try again.' }, 400);
+    if (body.state !== 'approved') return reply({ state: body.state || 'waiting' });
+    if (what === 'catalog') {
+      const styles = (Array.isArray(body.styles) ? body.styles : []).map((s: Record<string, unknown>) => {
+        const photo = String(s.photoUrl || '');
+        const { photoUrl: _drop, ...rest } = s;
+        return { ...rest, photo: photo.startsWith('data:image/') ? 'inline:' + s.id : photoFor(photo, origin) };
+      });
+      return reply({ state: 'approved', workspace: body.workspace, expires: body.expires, styles });
+    }
+    if (what === 'inline-photo') {
+      const photo = photoFor(String(body.photoUrl || ''), origin);
+      return photo.startsWith('data:') ? reply({ state: 'approved', photo }) : reply({ error: 'No photo.' }, 404);
+    }
+    const path = String(body.path || '').split('/').map(encodeURIComponent).join('/');
+    const sign = await call('/storage/v1/object/sign/' + bucket + '/' + path, { expiresIn: 60 });
+    const signed = await sign.json().catch(() => ({}));
+    if (!sign.ok || !String(signed.signedURL || '').startsWith('/object/sign/' + bucket + '/')) {
+      return reply({ error: 'Could not start the download. Try again.' }, 502);
+    }
+    return reply({ state: 'approved', url: origin + '/storage/v1' + signed.signedURL, bytes: body.bytes });
+  } catch {
+    return reply({ error: 'coreOS could not answer. Try again.' }, 503);
+  }
+}
