@@ -60,10 +60,24 @@ def build_download(output, site, admin=False):
         archive.write(REPO / function, function)
 
 
+def download_site(env):
+    """The coreOS address the plug-in talks to.
+
+    Build 1037: a deploy preview's plug-in points at that preview, so tests stay
+    there. The live site's plug-in points at creator.veniacollection.com.
+    Netlify gives the live deploy a DEPLOY_PRIME_URL of main--venia-creator,
+    a different address whose browser sign-in is separate, so CLO opened a
+    signed-out coreOS and asked to sign in again.
+    """
+    if env.get("CONTEXT") == "production":
+        return SITE
+    return env.get("DEPLOY_PRIME_URL") or SITE
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=MODULE / "downloads/clo-connect-windows.zip")
-    parser.add_argument("--site", default=os.environ.get("DEPLOY_PRIME_URL") or SITE)
+    parser.add_argument("--site", default=download_site(os.environ))
     parser.add_argument("--admin", action="store_true", help="Also build the administrator setup ZIP (not for publishing).")
     args = parser.parse_args()
     build_download(args.output, args.site, args.admin)
