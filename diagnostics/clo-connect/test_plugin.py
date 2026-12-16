@@ -13,7 +13,7 @@ import test_run_clo_desktop as desktop
 
 MODULE = Path(__file__).resolve().parents[2] / "modules" / "clo-connect"
 with patch.object(sys, "path", [str(MODULE), *sys.path]):
-    from build_download import build_download
+    from build_download import build_download, download_site
 
 PREVIEW = "https://deploy-preview-572--venia-creator.netlify.app"
 
@@ -56,6 +56,14 @@ class PluginTests(unittest.TestCase):
                                           "Karst Henley", "Karst Long Sleeve", "Tee", "Tee"])]
         rows[6]["revisions"] = [dict(id="r1", created_at="2026-12-15T12:00:00Z", bytes=10)]
         return dict(workspace="Studio", styles=rows, expires=(time.time() + 1800) * 1000)
+
+    def test_live_plugin_points_at_the_live_address(self):
+        # Build 1037: the live build must not use Netlify's main-- address.
+        live = "https://creator.veniacollection.com"
+        self.assertEqual(download_site({"CONTEXT": "production",
+                                        "DEPLOY_PRIME_URL": "https://main--venia-creator.netlify.app"}), live)
+        self.assertEqual(download_site({"CONTEXT": "deploy-preview", "DEPLOY_PRIME_URL": PREVIEW}), PREVIEW)
+        self.assertEqual(download_site({}), live)
 
     def test_find_style_and_pull_without_changing_publish_target(self):
         def button(label):
