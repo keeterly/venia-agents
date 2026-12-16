@@ -697,7 +697,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       let w = ''; try { w = fn('socWhen') ? window.socWhen(p) : ''; } catch(e){ w = ''; }
       const d = day10(w); if (!d) return;
       // Build 948: ready means it has a photo and a caption, not an approval step.
-      let ready = false; try { ready = !!(fn('socThumb') && window.socThumb(p)) && !!String(((fn('socVariant') && window.socVariant(p)) || {}).caption || '').trim(); } catch(e){}
+      let ready = false; try { ready = !!(fn('socThumb') && window.socThumb(p)) && (p.kind === 'story' || !!String(((fn('socVariant') && window.socVariant(p)) || {}).caption || '').trim()); } catch(e){}   // Build 1011: a story needs no caption
       // Build 999: the same word as the post's sheet, the grid and the calendar.
       let word = ''; try { word = VN.socPostWord ? VN.socPostWord(p) : ''; } catch(e){ word = ''; }
       put({ date: d, title: plain(p.title || 'A post'), sub: 'Social · ' + (word || (ready ? 'Ready' : 'Planned')),

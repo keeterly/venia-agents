@@ -93,13 +93,13 @@
     let h = '<div class="vn-pp-h"><b>What this post tests</b><span>Tag it so Insights can compare results.</span></div>'
       + '<label class="vn-pp-f"><span>Series</span><input type="text" data-pp="series" list="vn-pp-series" placeholder="' + (sl.length ? 'Pick or type a series' : 'For example: Atelier') + '" value="' + esc(p.series || '') + '" maxlength="60" autocomplete="off"></label>'
       + '<datalist id="vn-pp-series">' + sl.map(s => '<option value="' + esc(s) + '">').join('') + '</datalist>'
-      + '<label class="vn-pp-f"><span>Partners</span><input type="text" data-pp="partners" list="vn-pp-partners" placeholder="@handle, up to 3" value="' + esc((p.partners || []).map(x => '@' + x).join(', ')) + '" autocomplete="off" autocapitalize="off" spellcheck="false"></label>'
+      + '<label class="vn-pp-f"><span>' + (p.kind === 'story' ? 'Mentions' : 'Partners') + '</span><input type="text" data-pp="partners" list="vn-pp-partners" placeholder="@handle, up to 3" value="' + esc((p.partners || []).map(x => '@' + x).join(', ')) + '" autocomplete="off" autocapitalize="off" spellcheck="false"></label>'
       + '<datalist id="vn-pp-partners">' + pl.map(s => '<option value="@' + esc(s) + '">').join('') + '</datalist>';
     if (isReel(p) || p.trialReel) h += '<label class="vn-sp-csw vn-pp-sw"><span><b>Trial reel</b><small>Shown to people who don’t follow you first</small></span>'
       + '<input type="checkbox" role="switch" data-pp="trial"' + (p.trialReel ? ' checked' : '') + '><i aria-hidden="true"></i></label>';
     // Build 944: a posted post gathers what its partners need.
     if (pub && (p.assetIds || []).some(a => asset(a))) h += '<button type="button" class="vn-row vn-pp-alt" data-pp="kit"><span>Share kit<small>' + ((p.partners || []).length ? 'Photos, link, credits and a message for ' + p.partners.map(x => '@' + x).join(', ') : 'Photos, link and credits to send to anyone who was part of it') + '</small></span><span class="vn-chev" aria-hidden="true">›</span></button>';
-    if (!pub && imgs.length) h += '<button type="button" class="vn-row vn-pp-alt" data-pp="alt"><span>Alt text<small>' + (nAlt ? nAlt + ' of ' + imgs.length + ' written' : 'Describes each photo for people who use a screen reader') + '</small></span><span class="vn-chev" aria-hidden="true">›</span></button>';
+    if (!pub && imgs.length && p.kind !== 'story') h += '<button type="button" class="vn-row vn-pp-alt" data-pp="alt"><span>Alt text<small>' + (nAlt ? nAlt + ' of ' + imgs.length + ' written' : 'Describes each photo for people who use a screen reader') + '</small></span><span class="vn-chev" aria-hidden="true">›</span></button>';
     return h;
   }
   function wire(box){
@@ -294,7 +294,10 @@
     const texts = [], rows = [];
     const copy = (t) => { texts.push(t); return '<button type="button" class="vn-sp-link" data-rp="copyx" data-k="' + (texts.length - 1) + '">Copy</button>'; };
     if (p.trialReel && p.kind === 'reel') rows.push('<div class="vn-sp-rpmr vn-pp-rr"><p><b>Trial reel.</b> Turn on Trial before you share, so it goes to people who don’t follow you first.</p></div>');
-    if ((p.partners || []).length) {
+    if ((p.partners || []).length && p.kind === 'story') {
+      const t = p.partners.map(h => '@' + h).join(' ');
+      rows.push('<div class="vn-sp-rpmr vn-pp-rr"><p><b>Mentions.</b> Add a mention sticker for ' + esc(t) + ' so they can share it.</p>' + copy(t) + '</div>');
+    } else if ((p.partners || []).length) {
       const t = p.partners.map(h => '@' + h).join(' ');
       rows.push('<div class="vn-sp-rpmr vn-pp-rr"><p><b>Invite collaborators.</b> In Tag people › Invite collaborator: ' + esc(t) + '. It shows on their profile once they accept.</p>' + copy(t) + '</div>');
     }

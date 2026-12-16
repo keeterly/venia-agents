@@ -355,7 +355,7 @@
     const caption = String(v.caption || '').trim();
     // Build 814: each photo's own caption, when Multiple captions is on.
     const pcs = capsOf(p);
-    const all = pcs.on && list.length > 1 ? list.map((a, k) => ({ a, k, t: String(pcs.map[a.id] || '').trim() })) : [];
+    const all = pcs.on && (list.length > 1 || pcs.story) ? list.map((a, k) => ({ a, k, t: String(pcs.map[a.id] || '').trim() })) : [];
     const per = all.some(x => x.t) ? all : [];
     let extra = kit; if (!kit) try { extra = typeof window.socReadyExtra === 'function' ? window.socReadyExtra(p, list) : null; } catch(e){}
     const files = [], missed = [];
@@ -363,18 +363,18 @@
     const body = document.createElement('div'); body.className = 'vn-sp-rp';
     body.innerHTML = '<p class="vn-sp-rpst">Getting ' + plural(list.length, 'photo') + ' ready…</p>'
       + '<div class="vn-sp-rps">' + list.map((a, k) => '<div class="vn-sp-rpt"><img src="' + esc(pic(a)) + '" alt="" referrerpolicy="no-referrer"><span>' + (k + 1) + '</span></div>').join('') + '</div>'
-      + (kit ? kit.html : '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>Caption</b>' + (caption ? '<button type="button" class="vn-sp-link" data-rp="copy">Copy</button>' : '') + '</div>'
-      + '<p class="vn-sp-rpct">' + (caption ? esc(caption) : 'No caption on this post yet.') + '</p></div>'
-      + (per.length ? '<div class="vn-sp-rpc vn-sp-rpm"><div class="vn-sp-rpch"><b>Multiple captions</b></div>'
-          + '<p class="vn-sp-rpmh">In Instagram, turn on Multiple captions and paste each one under its photo.</p>'
+      + (kit ? kit.html : (pcs.story && !caption ? '' : '<div class="vn-sp-rpc"><div class="vn-sp-rpch"><b>' + (pcs.story ? 'Notes' : 'Caption') + '</b>' + (caption ? '<button type="button" class="vn-sp-link" data-rp="copy">Copy</button>' : '') + '</div>'
+      + '<p class="vn-sp-rpct">' + (caption ? esc(caption) : 'No caption on this post yet.') + '</p></div>')
+      + (per.length ? '<div class="vn-sp-rpc vn-sp-rpm"><div class="vn-sp-rpch"><b>' + (pcs.story ? 'On each frame' : 'Multiple captions') + '</b></div>'
+          + '<p class="vn-sp-rpmh">' + (pcs.story ? 'In Instagram, add the frames to your story in this order, then add what is noted on each.' : 'In Instagram, turn on Multiple captions and paste each one under its photo.') + '</p>'
           + per.map(x => '<div class="vn-sp-rpmr"><div class="vn-sp-cth"><img src="' + esc(pic(x.a)) + '" alt="" referrerpolicy="no-referrer"><span class="vn-sp-n">' + (x.k + 1) + '</span></div>'
-              + '<p>' + (x.t ? esc(x.t) : '<span class="vn-sp-rpmno">No caption</span>') + '</p>'
+              + '<p>' + (x.t ? esc(x.t) : '<span class="vn-sp-rpmno">' + (pcs.story ? 'Nothing to add' : 'No caption') + '</span>') + '</p>'
               + (x.t ? '<button type="button" class="vn-sp-link" data-rp="copy1" data-k="' + x.k + '">Copy</button>' : '') + '</div>').join('')
           + '</div>' : '')
       // Build 940: trial reel, collaborators and alt text to set in Instagram (postplus.js).
       + (extra ? extra.html : ''));
     const st = $('.vn-sp-rpst', body);
-    const copy = () => { if (!caption || kit) return Promise.resolve(false); try { return navigator.clipboard.writeText(caption).then(() => true, () => false); } catch(e){ return Promise.resolve(false); } };
+    const copy = () => { if (!caption || kit || pcs.story) return Promise.resolve(false); try { return navigator.clipboard.writeText(caption).then(() => true, () => false); } catch(e){ return Promise.resolve(false); } };
     body.addEventListener('click', ev => {
       if (ev.target.closest('[data-rp="copy"]')) copy().then(ok => toast(ok ? 'Caption copied' : 'Couldn’t copy. Select the caption and copy it.'));
       const cx = ev.target.closest('[data-rp="copyx"]');
@@ -415,7 +415,7 @@
         copied.then(ok => toast(plural(files.length, 'photo') + ' downloading' + (ok ? '. Caption copied.' : '.')));
       }
     };
-    VN.sheet(kit ? 'Share kit' : 'Ready to post', body, { action: { label: 'Share photos', run: go } });
+    VN.sheet(kit ? 'Share kit' : pcs.story ? 'Ready to post a story' : 'Ready to post', body, { action: { label: 'Share photos', run: go } });
     const btn = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (btn) btn.disabled = true;
     (async () => {
       for (let k = 0; k < list.length; k++) {
@@ -452,7 +452,7 @@
     w.className = 'vn-sp-pv'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-label', 'Preview');
     w.innerHTML = '<div class="vn-sp-pvbox">'
       + '<div class="vn-sp-pvtop"><span class="vn-sp-pvn"></span><button type="button" class="vn-sp-pvx">Done</button></div>'
-      + '<div class="vn-sp-pvframe" style="aspect-ratio:' + ratio() + '"><div class="vn-sp-pvtrack">'
+      + '<div class="vn-sp-pvframe" style="aspect-ratio:' + (p.kind === 'story' ? '9 / 16' : ratio()) + '"><div class="vn-sp-pvtrack">'
       + shots.map(s => '<div class="vn-sp-pvs"><img src="' + esc(s) + '" alt="" referrerpolicy="no-referrer" draggable="false"></div>').join('')
       + '</div>'
       + (shots.length > 1 ? '<button type="button" class="vn-sp-pva vn-sp-pvl" aria-label="Previous photo">‹</button><button type="button" class="vn-sp-pva vn-sp-pvr" aria-label="Next photo">›</button>' : '')
@@ -577,16 +577,19 @@
      turning the switch off hides them without deleting them. */
   function capsOf(p){
     const v = (typeof socVariant === 'function' ? socVariant(p) : null) || {};
-    return { on: !!v.multiCaptions, map: Object.assign({}, v.photoCaptions || {}) };
+    // Build 1011: a story's frames always carry their own notes (text, link, poll).
+    return { on: p && p.kind === 'story' ? v.multiCaptions !== false : !!v.multiCaptions, map: Object.assign({}, v.photoCaptions || {}), story: !!(p && p.kind === 'story') };
   }
   function capsHTML(p, d){
     const live = p.status === 'published';
     const ids = (p.assetIds || []).filter(a => asset(a));
-    return '<label class="vn-sp-csw"><span><b>Multiple captions</b><small>A caption for each photo</small></span>'
-      + '<input type="checkbox" role="switch" data-cap="on"' + (d.on ? ' checked' : '') + (live ? ' disabled' : '') + '><i aria-hidden="true"></i></label>'
+    const story = p.kind === 'story';
+    return (story ? '<div class="vn-sp-csw vn-sp-csst"><span><b>On each frame</b><small>Text, a link or a poll to add in Instagram</small></span><input type="checkbox" data-cap="on" checked hidden></div>'
+      : '<label class="vn-sp-csw"><span><b>Multiple captions</b><small>A caption for each photo</small></span>'
+      + '<input type="checkbox" role="switch" data-cap="on"' + (d.on ? ' checked' : '') + (live ? ' disabled' : '') + '><i aria-hidden="true"></i></label>')
       + (d.on ? '<div class="vn-sp-clist">' + ids.map((a, k) => '<div class="vn-sp-crow">'
           + '<div class="vn-sp-cth"><img src="' + esc(pic(asset(a))) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vn-sp-n">' + (k + 1) + '</span></div>'
-          + '<textarea rows="2" data-cap-aid="' + esc(a) + '" placeholder="Caption for photo ' + (k + 1) + '"' + (live ? ' disabled' : '') + '>' + esc(d.map[a] || '') + '</textarea></div>').join('') + '</div>' : '');
+          + '<textarea rows="2" data-cap-aid="' + esc(a) + '" placeholder="' + (story ? 'Frame ' + (k + 1) + ': text, link or poll' : 'Caption for photo ' + (k + 1)) + '"' + (live ? ' disabled' : '') + '>' + esc(d.map[a] || '') + '</textarea></div>').join('') + '</div>' : '');
   }
   function capsRead(box){
     if (!box || !box.__d) return;
@@ -598,7 +601,7 @@
     let box = $('.vn-sp-caps', body);
     const ids = p ? (p.assetIds || []).filter(a => asset(a)) : [];
     const cap = $('#soc-p-cap', body), field = cap && cap.parentElement;
-    if (!p || ids.length < 2 || !field) { if (box) box.remove(); return; }
+    if (!p || ids.length < (p.kind === 'story' ? 1 : 2) || !field) { if (box) box.remove(); return; }
     if (!box || box.dataset.id !== p.id) {
       if (box) box.remove();
       box = document.createElement('div'); box.className = 'vn-sp-caps'; box.dataset.id = p.id;
@@ -639,11 +642,12 @@
     const live = p.status === 'published';
     const ids = (p.assetIds || []).filter(a => asset(a));
     const n = ids.length, up = busy[p.id] || 0;
-    const kind = n > 1 ? 'Carousel' : n === 1 ? 'Single photo' : '';
-    return '<div class="vn-sp-h"><b>Photos</b><span>' + (n ? plural(n, 'photo') + (kind ? ' · ' + kind : '') : 'None yet') + '</span>'
+    const story = p.kind === 'story';
+    const kind = story ? 'Story' : n > 1 ? 'Carousel' : n === 1 ? 'Single photo' : '';
+    return '<div class="vn-sp-h"><b>' + (story ? 'Frames' : 'Photos') + '</b><span>' + (n ? plural(n, story ? 'frame' : 'photo') + (kind ? ' · ' + kind : '') : 'None yet') + '</span>'
       + (n ? '<button type="button" class="vn-sp-link" data-sp="pv">Preview</button>' : '')
       + (n && !live ? '<button type="button" class="vn-sp-link vn-sp-ready" data-sp="ready">Ready to post</button>' : '')+ '</div>'
-      + '<div class="vn-sp-strip" style="--vn-sp-r:' + ratio() + '">'
+      + '<div class="vn-sp-strip" style="--vn-sp-r:' + (story ? '9 / 16' : ratio()) + '">'
       + ids.map((a, k) => '<div class="vn-sp-t" role="button" tabindex="0" aria-label="Photo ' + (k + 1) + (live ? '' : ', drag to move') + '" data-aid="' + esc(a) + '" title="' + (live ? 'Tap to preview' : 'Drag to move, tap to preview') + '">'
           + '<img src="' + esc(pic(asset(a))) + '" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false">'
           + '<span class="vn-sp-n">' + (k + 1) + '</span>'
@@ -657,6 +661,7 @@
       + (live ? '' : '<div class="vn-sp-acts"><button type="button" class="vn-sp-btn" data-sp="up">Upload from device</button>'
           + '<button type="button" class="vn-sp-btn" data-sp="lib">Choose from Photos</button></div>'
           + '<div class="vn-sp-hint">' + (up ? 'Uploading ' + plural(up, 'photo') + '…'
+            : story ? 'Each photo or video is one frame of the story, shown in this order. ' + (n > 1 ? (touchy() ? 'Hold one, then drag to change the order.' : 'Drag to change the order.') : 'Add more for more frames.')
             : n > 1 ? (touchy() ? 'Hold a photo, then drag to change the order. Tap one to see it or remove it. The first is the cover.' : 'Drag to change the order. The first photo is the cover.')
             : touchy() ? 'Add several photos for a carousel, or one video for a reel.' : 'Add several photos for a carousel, or one video for a reel. You can also drop them here.') + '</div>');
   }
