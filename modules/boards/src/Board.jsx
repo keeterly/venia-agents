@@ -1724,6 +1724,35 @@ export default function Board({ boardId, commentId, find }) {
     } finally { setBusy(''); }
   }
 
+  // ── Add to a line (Build 1051) ────────────────────────────────────────
+  // A selected photo, with any notes beside it, becomes a slot on a season's
+  // line plan in Product: a product that isn't made yet. VENIA OS opens the
+  // slot sheet over the board (season, category, drop, name) and answers
+  // once it's saved or closed. The photo then remembers its slot.
+  async function addToLine() {
+    const st = api.getAppState();
+    const ids = new Set(Object.keys(st.selectedElementIds || {}).filter(k => st.selectedElementIds[k]));
+    const all = api.getSceneElements();
+    const picked = all.filter(e => ids.has(e.id) && !e.containerId);
+    const img = picked.find(e => e.type === 'image'); if (!img) return;
+    const words = picked.filter(e => e !== img).map(e => {
+      if (e.type === 'text') return e.originalText || e.text || '';
+      if (isRich(e)) return e.customData.text || plainOf(e.customData.paras);
+      const t = all.find(x => x.containerId === e.id && x.type === 'text');
+      return t ? (t.originalText || t.text || '') : '';
+    }).map(t => String(t).trim()).filter(Boolean);
+    const file = api.getFiles()[img.fileId];
+    const source = img.customData && /^https:\/\//i.test(String(img.customData.source || '')) ? img.customData.source : '';
+    const r = await askHost('boards:add-slot', { name: (words[0] || '').split('\n')[0].trim().slice(0, 60), notes: words.join('\n\n'),
+      image: source ? '' : (file && file.dataURL) || '', source, board: meta && meta.title, boardId }, 15 * 60 * 1000);
+    if (!r) { setStatus('VENIA OS didn’t answer, so nothing was added'); return; }
+    if (!r.ok) { if (!r.cancelled) setStatus(r.message || 'Couldn’t add it to a line'); return; }
+    const next = api.getSceneElementsIncludingDeleted().map(e => e.id === img.id ? newElementWith(e, { customData: { ...(e.customData || {}), slotId: r.slotId, slotSeason: r.season } }) : e);
+    api.updateScene({ elements: next, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+    save();
+    setStatus('“' + r.name + '” is a slot on the ' + r.season + ' line');
+  }
+
   // ── Swatches and renders (Builds 963-965) ─────────────────────────────
   // Any one photo can be used as a swatch for rendering, without making it a
   // material in Product; materials are swatches already.
@@ -2518,6 +2547,7 @@ export default function Board({ boardId, commentId, find }) {
               {sel.swatchable && store.canEdit && <button onClick={toggleSwatch} title={sel.swatchable === 'on' ? 'Stop using this photo as a swatch' : 'Use this photo as a fabric swatch for rendering'}><Ico d="M4 4h16v16H4z M4 4l16 16 M12 4l8 8 M4 12l8 8" />{sel.swatchable === 'on' ? 'Not a swatch' : 'Use as swatch'}</button>}
               {productLink && store.canEdit && sel.push && !/m$/.test(sel.push) && <button onClick={() => pushToProduct('material')} title="Make a draft material in Product from this photo (and any notes with it)"><Ico d="M4 4h16v16H4z M4 9h16 M9 4v16" />Save as material</button>}
               {productLink && store.canEdit && sel.push && !/\|s/.test(sel.push) && <button onClick={() => pushToProduct('style')} title="Make a draft style in Product from this sketch (and any notes with it)"><Ico d="M12 3l3 3h4v4l-7 11L5 10V6h4z" />Create style</button>}
+              {productLink && store.canEdit && sel.push && !/\|s/.test(sel.push) && <button onClick={addToLine} title="Put this photo on a season's line plan as a slot: a product that isn't made yet"><Ico d="M4 6h16 M4 12h16 M4 18h10 M18 15v6 M15 18h6" />Add to a line</button>}
               <button onClick={() => setMoving(true)} title="Move to another board"><Ico d="M4 7h7l2 2h7v10H4z M12 14h6 M15 11l3 3-3 3" />Move</button>
               {sel.units > 1 && <span className="pop-wrap">
                 <button className={panel === 'arrange' ? 'on' : ''} onClick={() => setPanel(panel === 'arrange' ? null : 'arrange')} title="Tidy the selection"><Ico d="M4 4h7v7H4z M13 4h7v4h-7z M13 10h7v10h-7z M4 13h7v7H4z" />Arrange</button>
