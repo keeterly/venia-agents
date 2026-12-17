@@ -1,4 +1,4 @@
-import { renderReview } from './review.js?v=1041';
+import { renderReview } from './review.js?v=1047';
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(['status', 'signin', 'workspace', 'company', 'pair', 'code', 'search',

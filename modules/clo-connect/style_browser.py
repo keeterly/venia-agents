@@ -9,7 +9,11 @@ import textwrap
 import time
 import zlib
 
-PAGE_SIZE = 6
+# Build 1045: four across and two down, with photos big enough to tell
+# garments apart, so 118 products take 15 pages instead of 20.
+PAGE_SIZE = 8
+COLUMNS = 4
+SORTS = ["Recently sent first", "Name A to Z", "By season"]
 CATEGORIES = ["Tops", "Bottoms", "Outerwear", "Dresses", "Accessories"]
 
 
@@ -34,7 +38,7 @@ def compact_label(value, limit=28):
     return label if len(label) <= limit else label[:limit - 1] + "…"
 
 
-def match_styles(styles, query, season, linked, hide_archived=False):
+def match_styles(styles, query, season, linked, hide_archived=False, category=""):
     terms = query.casefold().split()
     matches = []
     for style in styles:
@@ -43,6 +47,8 @@ def match_styles(styles, query, season, linked, hide_archived=False):
         if linked and not style["revisions"]:
             continue
         if season and style["season"] != season:
+            continue
+        if category and style.get("category", "") != category:
             continue
         fields = " ".join(style[k] for k in ("code", "name", "season", "colors", "fabric", "category")).casefold()
         if all(term in fields for term in terms):
@@ -55,8 +61,8 @@ def empty_photo():
     # needs a real local PNG even before the first thumbnails have arrived.
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    header = struct.pack(">2I5B", 152, 124, 8, 2, 0, 0, 0)
-    rows = (b"\0" + b"\x41\x41\x44" * 152) * 124
+    header = struct.pack(">2I5B", 120, 160, 8, 2, 0, 0, 0)
+    rows = (b"\0" + b"\x3a\x3a\x3d" * 120) * 160
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
@@ -86,8 +92,10 @@ class StyleBrowser:
         # Build 1041: products you sent to from this computer come first.
         order = {sid: i for i, sid in enumerate(recent or ())}
         self.recent = set(order)
-        self.styles = sorted(catalog["styles"], key=lambda s: (order.get(s["id"], len(order)), s["name"].casefold(), s["code"], s["id"]))
+        self.order = order
+        self.styles = sorted(catalog["styles"], key=self.sort_key(0))
         self.categories = sorted({s["category"] for s in self.styles if s.get("category")}) or CATEGORIES
+        self.category, self.sort = "", 0
         self.fetch_details = details
         self.pick = None
         self.can_new = False
@@ -102,7 +110,7 @@ class StyleBrowser:
         self.pool = ThreadPoolExecutor(max_workers=PAGE_SIZE)
         self.jobs = {}
         self.painted = {}
-        self.window = gui.CreateToolWindow("coreOS  /  " + compact_label(catalog["workspace"]) + "  /  Library", 840, 680)
+        self.window = gui.CreateToolWindow("coreOS  /  " + compact_label(catalog["workspace"]) + "  /  Library", 900, 760)
         if not self.window:
             self.dispose()
             raise RuntimeError("CLO could not open the style library.")
@@ -117,15 +125,18 @@ class StyleBrowser:
         self.search = gui.AddRow(self.window)
         self.field = gui.AddTextInput(self.search, initial, "Name, code, colour or fabric", self.search_changed)
         self.season_filter = gui.AddDropdown(self.search, ["All seasons"] + self.seasons[1:], 0, self.season_changed)
+        # Build 1045: narrow by category and choose the order.
+        self.category_filter = gui.AddDropdown(self.search, ["All categories"] + self.categories, 0, self.category_changed)
+        self.sort_filter = gui.AddDropdown(self.search, SORTS, 0, self.sort_changed)
         self.check = gui.AddCheckBox(self.search, "With CLO files", False, self.linked_changed)
-        gui.AddButton(self.search, "Clear filters", self.clear)
+        gui.AddButton(self.search, "Clear", self.clear)
         self.summary = gui.AddLabel(self.window, "")
         self.cards = []
         for i in range(PAGE_SIZE):
-            if i % 3 == 0:
+            if i % COLUMNS == 0:
                 row = gui.AddRow(self.window)
             box = gui.AddGroup(row, "")
-            image = gui.AddImage(box, str(self.blank), 200, 124)
+            image = gui.AddImage(box, str(self.blank), 180, 210)
             title = gui.AddLabel(box, "")
             meta = gui.AddLabel(box, "")
             action = gui.AddButton(box, "View style", lambda index=i: self.select(index))
@@ -235,6 +246,28 @@ class StyleBrowser:
         self.page = 0
         self.results()
 
+    def sort_key(self, sort):
+        recent = len(self.order)
+        if sort == 1:
+            return lambda s: (s["name"].casefold(), s["season"], s["code"], s["id"])
+        if sort == 2:
+            return lambda s: (not s["season"], s["season"].casefold(), s["name"].casefold(), s["code"], s["id"])
+        # Products sent from this computer first, then by name, so products
+        # that share a name sit side by side.
+        return lambda s: (self.order.get(s["id"], recent), s["name"].casefold(), s["season"], s["code"], s["id"])
+
+    def category_changed(self, index):
+        options = [""] + self.categories
+        self.category = options[index] if 0 <= index < len(options) else ""
+        self.page = 0
+        self.results()
+
+    def sort_changed(self, index):
+        self.sort = index if 0 <= index < len(SORTS) else 0
+        self.styles.sort(key=self.sort_key(self.sort))
+        self.page = 0
+        self.results()
+
     def linked_changed(self, enabled):
         self.linked, self.page = enabled, 0
         self.results()
@@ -242,8 +275,9 @@ class StyleBrowser:
     def clear(self):
         self.gui.SetWidgetValue(self.field, "")
         self.gui.SetWidgetSelectedIndex(self.season_filter, 0)
+        self.gui.SetWidgetSelectedIndex(self.category_filter, 0)
         self.gui.SetWidgetValue(self.check, "false")
-        self.term, self.season, self.linked, self.page = "", "", False, 0
+        self.term, self.season, self.category, self.linked, self.page = "", "", "", False, 0
         self.results()
 
     def move(self, step):
@@ -261,7 +295,8 @@ class StyleBrowser:
         gui.SetWidgetVisible(self.detail, False)
         gui.SetWidgetVisible(self.nav, True)
         gui.SetWidgetVisible(self.search, True)
-        matches = match_styles(self.styles, self.term, self.season, self.linked, hide_archived=bool(self.pick))
+        matches = match_styles(self.styles, self.term, self.season, self.linked,
+                               hide_archived=bool(self.pick), category=self.category)
         pages = max(1, (len(matches) + PAGE_SIZE - 1) // PAGE_SIZE)
         self.page = min(self.page, pages - 1)
         start = self.page * PAGE_SIZE
@@ -276,9 +311,9 @@ class StyleBrowser:
             if i >= len(self.visible):
                 continue
             style = self.visible[i]
-            gui.SetWidgetText(title, compact_label(style["name"]))
+            gui.SetWidgetText(title, compact_label(style["name"], 24))
             count = len(style["revisions"])
-            gui.SetWidgetText(action, ("Details · %d version%s" % (count, "s" if count != 1 else "")) if count else "Details")
+            gui.SetWidgetText(action, ("Open · %d version%s" % (count, "s" if count != 1 else "")) if count else "Open")
             gui.SetWidgetVisible(send, bool(self.pick))
         self.paint_photos(0.04 if typing else 0.65)
 
@@ -299,10 +334,12 @@ class StyleBrowser:
             box, image, title, meta, action, send = self.cards[i]
             loaded = self.set_photo(image, style)
             missing |= bool(style["photo"] and not loaded)
-            identity = " · ".join(filter(None, (style["code"], style["season"])))
-            variant = " · ".join(filter(None, (style["colors"], style["fabric"])))
-            photo_note = "" if loaded else ("Photo unavailable" if style["photo"] else "No photo")
-            lines = [compact_label(identity or style["category"]), compact_label(variant)]
+            # Build 1045: season and colour first, since that is what tells
+            # products with the same name apart; fabric and code after.
+            identity = " · ".join(filter(None, (style["season"], style["colors"])))
+            variant = " · ".join(filter(None, (style["fabric"], style["code"])))
+            photo_note = "" if loaded else ("Photo still loading" if style["photo"] else "No photo yet")
+            lines = [compact_label(identity or style["category"], 26), compact_label(variant, 26)]
             if style["id"] in self.recent:
                 lines.append("Sent from this computer")
             if photo_note:

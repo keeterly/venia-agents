@@ -224,7 +224,8 @@ class PluginTests(unittest.TestCase):
         self.assertIn("/modules/clo-connect/#", opened)
         self.assertNotIn("library=1", opened)
         self.gui.GetWidgetValue.return_value = ""
-        self.gui.AddTextInput.call_args.args[-1]("karst")
+        # Build 1046: the panel has no second search box; the window has it.
+        self.gui.AddTextInput.assert_not_called()
         self.gui.GetWidgetSelectedIndex.return_value = 0
         self.env["library_request"] = Mock(side_effect=[self.style_catalog(), {"bytes": 10, "url": "signed"}])
         self.env["fetch_revision"] = Mock()
@@ -232,8 +233,9 @@ class PluginTests(unittest.TestCase):
         browse()
         self.gui.CreateToolWindow.assert_called_once()
         self.addCleanup(self.gui.SetWindowCloseCallback.call_args.args[1])
-        self.assertEqual(self.gui.AddImage.call_count, 7)
+        self.assertEqual(self.gui.AddImage.call_count, 9)
         self.gui.AskChoice.assert_not_called()
+        self.gui.AddTextInput.call_args.args[-1]("karst")
         self.assertIn("2 of 10 products", [c.args[1] for c in self.gui.SetWidgetText.call_args_list])
         button("View style")()
         button("Get files")()
@@ -276,10 +278,10 @@ class PluginTests(unittest.TestCase):
 
     def test_browser_filters_and_preserves_position(self):
         view = self.gallery()
-        self.assertEqual(len(view.visible), 6)
+        self.assertEqual(len(view.visible), 8)
         view.next()
-        self.assertEqual([s["id"] for s in view.visible], ["s6", "s7", "s8", "s9"])
-        view.cards[3][4]()
+        self.assertEqual([s["id"] for s in view.visible], ["s8", "s9"])
+        view.cards[1][4]()
         self.assertEqual(view.selected["id"], "s9")
         view.open_revision()
         view.download.assert_not_called()
@@ -300,6 +302,29 @@ class PluginTests(unittest.TestCase):
         change("vn-9")
         self.assertEqual([s["id"] for s in view.visible], ["s9"])
         self.gui.AskChoice.assert_not_called()
+
+    def test_library_sorts_filters_and_tells_same_names_apart(self):
+        # Build 1045: four across, category filter, order choice, and season
+        # with colour first so products with one name are easy to tell apart.
+        view = self.gallery()
+        view.styles[3]["category"] = "Coat"
+        view.categories = ["Coat", "Top"]
+        view.category_changed(1)
+        self.assertEqual([s["id"] for s in view.visible], ["s3"])
+        view.category_changed(0)
+        view.sort_changed(2)
+        self.assertEqual([s["season"] for s in view.visible][:5], ["Core"] * 5)
+        view.sort_changed(1)
+        names = [s["name"] for s in view.visible]
+        self.assertEqual(names, sorted(names, key=str.casefold))
+        view.search_changed("tee")
+        metas = [c.args[1] for c in self.gui.SetWidgetText.call_args_list if c.args[0] in (view.cards[0][3], view.cards[1][3])][-2:]
+        self.assertEqual([m.splitlines()[0] for m in metas], ["Core · Blue", "SS27 · Blue"])
+
+    def test_missing_exports_are_named_with_reasons(self):
+        words = self.env["package_contents"]([{"capability": "project"}, {"capability": "thumbnail"},
+                                               *[{"capability": "schematic"}] * 4, {"capability": "patterns"}])
+        self.assertEqual(words, ["CLO project", "picture", "4 views", "pattern and fabric details"])
 
     def test_photo_tiles_replaced_and_cleaned_up(self):
         png = self.env["empty_photo"]()
@@ -386,7 +411,11 @@ class PluginTests(unittest.TestCase):
         self.advance()
         self.assertTrue(self.browser.open.call_args.args[0].startswith(PREVIEW + "/modules/clo-connect/#"))
         self.advance()
-        self.assertIn("4 schematic views", " ".join(self.gui.SetWidgetText.call_args.args[1].split()))
+        shown = " ".join(self.gui.SetWidgetText.call_args.args[1].split())
+        # Build 1046: plain words for what goes to coreOS.
+        self.assertIn("Includes CLO project, picture, pattern DXF, 3D model", shown)
+        self.assertIn("4 views, 4 views without avatar", shown)
+        self.assertNotIn("Not included", shown)
         self.gui.AskConfirm.return_value = False
         self.advance()
         self.env["publish_package"].assert_not_called()
