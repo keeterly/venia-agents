@@ -4518,11 +4518,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1050';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1051';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1050'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1051'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4656,8 +4656,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=1050">
-<script src="/modules/goods/goods.js?b=1050" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=1051">
+<script src="/modules/goods/goods.js?b=1051" defer></script>
 </head>
 <body>
 <script>
@@ -4815,7 +4815,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '1050';
+  const BUILD = '1051';
   const BUILD_DATE = '2026.12.16';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -7995,6 +7995,7 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
            board; the style itself could not. Hidden with Boards. -->
       <button class="btn btn-ghost btn-sm" data-needs-boards style="width:100%;font-size:10px;padding:8px;margin-bottom:4px;letter-spacing:1px" onclick="dpSendToBoards()" title="Put this style on a board in Boards">▦ Send to a board</button>
       <button class="btn btn-ghost btn-sm" style="width:100%;font-size:10px;padding:8px;margin-bottom:4px;letter-spacing:1px" onclick="dpDuplicate()" title="A new style to start from this one: same specs, BOM, measurements and cost, with its own code">⧉ Duplicate style</button>
+      <button class="btn btn-ghost btn-sm" style="width:100%;font-size:10px;padding:8px;margin-bottom:4px;letter-spacing:1px" onclick="dpCarryInto()" title="The same style in a later season, marked as a carry-over and linked back to this one (Build 1051)">↻ Carry into next season</button>
       <button class="btn btn-ghost btn-sm" style="width:100%;font-size:10px;padding:8px;letter-spacing:1px" onclick="dpAddFabrication()" title="The same silhouette in another material — a separate style with its own fabric, cost and BOM">◫ Add another fabrication</button>
       <button class="btn btn-ghost btn-sm" style="width:100%;font-size:10px;padding:8px;margin-top:4px;letter-spacing:1px" onclick="dpUploadHero(STATE.currentStyleId)" title="Change the style photo">◑ Replace photo</button>
       <button class="btn btn-danger btn-sm perm-archive" style="width:100%;font-size:10px;padding:8px;margin-top:4px" onclick="dpArchive()">⌸ Archive</button>
@@ -12123,14 +12124,17 @@ window.rpSave = function(origSeason){
   const cats = {};
   document.querySelectorAll('#rp-modal .rp-cat').forEach(i => { const n=parseInt(i.value,10)||0; if(n>0) cats[i.dataset.cat]=n; });
   if (!STATE.rangePlan) STATE.rangePlan = {};
+  // Build 1051: a plan can also hold the season's drops and slots (the line
+  // plan). Saving targets keeps them; renaming the season takes them along.
+  const was = STATE.rangePlan[origSeason || season] || STATE.rangePlan[season] || {};
   if (origSeason && origSeason!==season) delete STATE.rangePlan[origSeason];
-  STATE.rangePlan[season] = {
+  STATE.rangePlan[season] = Object.assign({}, was, {
     total: parseInt(document.getElementById('rp-total')?.value,10)||0,
     targetMargin: parseFloat(document.getElementById('rp-margin')?.value)||0,
     sellIn: parseFloat(document.getElementById('rp-sellin')?.value)||0,
     cats,
     updatedAt: new Date().toISOString(),
-  };
+  });
   RP_SEASON = season;
   save();
   closeModal('rp-modal');
@@ -12322,8 +12326,204 @@ window.seasonRetroSeed = function(season){
 };
 window.rpDelete = function(season){
   if (!confirm('Remove the ' + season + ' targets?')) return;
-  if (STATE.rangePlan) delete STATE.rangePlan[season];
+  // Build 1051: the targets go; the season's drops and slots stay (they are
+  // the line plan, removed one slot at a time).
+  const was = STATE.rangePlan && STATE.rangePlan[season];
+  if (was && ((Array.isArray(was.slots) && was.slots.length) || (Array.isArray(was.drops) && was.drops.length))) {
+    STATE.rangePlan[season] = { drops: was.drops || [], slots: was.slots || [], updatedAt: new Date().toISOString() };
+  } else if (STATE.rangePlan) delete STATE.rangePlan[season];
   save(); closeModal('rp-modal'); renderRangePlan();
+};
+// ═══════════════════════════════════════════════
+//  LINE PLAN (Build 1051) — plan a season before its products exist
+//  Keeter, Dec 16: plan the range before the styles are decided, and carry
+//  SS27 styles into F27. The season's range plan gains two lists, both
+//  additive (a plan without them reads as before):
+//    STATE.rangePlan[season].drops = [{ id, name, month }]
+//    STATE.rangePlan[season].slots = [{ id, name, cat, drop, price, fabric,
+//        units, notes, photo, board:{id,title}, concept:{id,name},
+//        madeStyleId, createdAt, updatedAt }]
+//  A slot is a product that isn't made yet. "Make product" turns one into a
+//  Concept-stage product (styleCreateConcept, the same record every other
+//  door makes) and the slot keeps madeStyleId, so it never shows twice.
+//  A product sits in a drop by lineDrop (a drop id). Carry into works on ONE
+//  product at a time (Keeter, Dec 11: no bulk changes to products): a copy in
+//  the new season, same name and family, carryOver on, carriedFrom = the
+//  original's id. Nothing here changes the original.
+// ═══════════════════════════════════════════════
+const LP_MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+function lpSeasonKey(v){ return String(v || '').replace(/\s+/g, '').toUpperCase().slice(0, 12); }
+function lpUid(p){ return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function lpPlanOf(season){ const r = STATE.rangePlan || {}; return r[season] || null; }
+function lpEnsure(season){
+  if (!STATE.rangePlan) STATE.rangePlan = {};
+  if (!STATE.rangePlan[season]) STATE.rangePlan[season] = { total: 0, cats: {}, targetMargin: 0, sellIn: 0, updatedAt: new Date().toISOString() };
+  const p = STATE.rangePlan[season];
+  if (!Array.isArray(p.drops)) p.drops = [];
+  if (!Array.isArray(p.slots)) p.slots = [];
+  return p;
+}
+function lpTxt(v, n){ return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n || 120); }
+function lpNum(v){ const n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isFinite(n) && n > 0 ? n : 0; }
+// Start or change a season's plan: targets and drops in one save.
+// f = { season, cats:{Cat:n}, targetMargin, sellIn, drops:[{id?,name,month}] }
+window.lpSavePlan = function(f){
+  f = f || {};
+  const season = lpSeasonKey(f.season);
+  if (!season) return null;
+  const p = lpEnsure(season);
+  if (f.cats && typeof f.cats === 'object') {
+    const cats = {};
+    Object.keys(f.cats).forEach(k => { const n = parseInt(f.cats[k], 10) || 0; if (n > 0) cats[lpTxt(k, 40)] = n; });
+    p.cats = cats;
+    p.total = Object.values(cats).reduce((a, b) => a + b, 0);
+  }
+  if (f.targetMargin != null) p.targetMargin = Math.min(95, lpNum(f.targetMargin));
+  if (f.sellIn != null) p.sellIn = lpNum(f.sellIn);
+  if (Array.isArray(f.drops)) {
+    const keep = f.drops.map(d => ({ id: d.id || lpUid('DRP'), name: lpTxt(d.name, 40) || 'Drop', month: LP_MONTHS.indexOf(d.month) >= 0 ? d.month : '' }));
+    // A drop that still holds slots or products isn't dropped by a save.
+    const used = new Set(p.slots.map(s => s.drop).concat((STATE.styles || []).filter(s => s && s.season === season && s.status !== 'archived').map(s => s.lineDrop)).filter(Boolean));
+    p.drops.forEach(d => { if (used.has(d.id) && !keep.some(k => k.id === d.id)) keep.push(d); });
+    p.drops = keep;
+  }
+  p.updatedAt = new Date().toISOString();
+  RP_SEASON = season;
+  save();
+  try { logActivity('Line plan saved for ' + season); } catch(e){}
+  try { renderRangePlan(); } catch(e){}
+  return p;
+};
+window.lpSlotSave = function(season, f){
+  season = lpSeasonKey(season); f = f || {};
+  const name = lpTxt(f.name, 60);
+  if (!season || !name) return null;
+  const p = lpEnsure(season);
+  const now = new Date().toISOString();
+  let s = f.id ? p.slots.find(x => x.id === f.id) : null;
+  if (!s) { s = { id: lpUid('SLT'), createdAt: now }; p.slots.push(s); }
+  s.name = name;
+  s.cat = Object.prototype.hasOwnProperty.call(STYLE_CAT_CODES, f.cat) ? f.cat : (s.cat || 'Tops');
+  s.drop = f.drop && p.drops.some(d => d.id === f.drop) ? f.drop : (f.drop === '' ? '' : (s.drop || ''));
+  if ('price' in f) s.price = lpNum(f.price);
+  if ('fabric' in f) s.fabric = lpTxt(f.fabric, 80);
+  if ('units' in f) s.units = parseInt(f.units, 10) > 0 ? parseInt(f.units, 10) : 0;
+  if ('notes' in f) s.notes = String(f.notes || '').trim().slice(0, 600);
+  if ('photo' in f) s.photo = /^https:\/\//i.test(String(f.photo || '')) ? String(f.photo) : '';
+  if ('board' in f) s.board = f.board && f.board.id ? { id: lpTxt(f.board.id, 80), title: lpTxt(f.board.title, 120) } : null;
+  if ('concept' in f) s.concept = f.concept && f.concept.id ? { id: lpTxt(f.concept.id, 80), name: lpTxt(f.concept.name, 120) } : null;
+  s.updatedAt = now;
+  p.updatedAt = now;
+  save();
+  return s;
+};
+window.lpSlotDelete = function(season, id){
+  const p = lpPlanOf(lpSeasonKey(season)); if (!p || !Array.isArray(p.slots)) return false;
+  const i = p.slots.findIndex(x => x.id === id); if (i < 0) return false;
+  const gone = p.slots.splice(i, 1)[0];
+  p.updatedAt = new Date().toISOString();
+  save();
+  try { logActivity('Slot removed from ' + season + ': ' + gone.name); } catch(e){}
+  return gone;
+};
+// Put a slot back exactly as it was (the Undo after a delete).
+window.lpSlotRestore = function(season, slot){
+  if (!slot || !slot.id) return false;
+  const p = lpEnsure(lpSeasonKey(season));
+  if (!p.slots.some(x => x.id === slot.id)) p.slots.push(slot);
+  save();
+  return true;
+};
+window.lpSlotMake = function(season, id){
+  season = lpSeasonKey(season);
+  const p = lpPlanOf(season); if (!p || !Array.isArray(p.slots)) return null;
+  const s = p.slots.find(x => x.id === id); if (!s) return null;
+  if (s.madeStyleId && (STATE.styles || []).some(x => x.id === s.madeStyleId)) return (STATE.styles || []).find(x => x.id === s.madeStyleId);
+  const st = styleCreateConcept({ name: String(s.name || '').toUpperCase(), season: season, category: s.cat, retail: s.price || 0 });
+  if (!st) return null;
+  if (s.fabric) {
+    st.fabric = s.fabric;
+    // The same link saveStyle makes when the name is a material's.
+    try { const mat = (STATE.materials || []).find(m => String(m.name || '').trim().toLowerCase() === String(s.fabric).trim().toLowerCase()); if (mat) st.fabricMatId = mat.id; } catch(e){}
+  }
+  if (s.photo) st.photoUrl = s.photo;
+  if (s.units) st.forecastUnits = s.units;
+  if (s.notes) st.desc = String(s.notes).slice(0, 300);
+  st.lineDrop = s.drop || '';
+  st.fromSlot = s.id;
+  if (s.board) st.fromBoard = s.board.title || '';
+  try { pxReadMargins(st); } catch(e){}
+  s.madeStyleId = st.id;
+  s.madeAt = new Date().toISOString();
+  p.updatedAt = s.madeAt;
+  save();
+  try { buildSkus(); } catch(e){}
+  try { populateStyleSelects(); } catch(e){}
+  try { logActivity('Slot made into a product: ' + st.name + ' (' + st.styleId + ')'); } catch(e){}
+  return st;
+};
+// Which drop a product sits in, on Line.
+window.lpSetDrop = function(styleId, dropId){
+  const st = (STATE.styles || []).find(x => x.id === styleId); if (!st) return false;
+  st.lineDrop = dropId || '';
+  st.updatedAt = new Date().toISOString();
+  save();
+  return true;
+};
+// Seasons a product can be carried into: any planned or listed season that
+// isn't its own, newest first; the next season first if it is one.
+window.lpCarrySeasons = function(styleId){
+  const s = (STATE.styles || []).find(x => x.id === styleId); if (!s) return [];
+  const own = String(s.season || '').trim();
+  const next = rpNextSeason(own);
+  const rank = rpSeasonRank(own);
+  const set = new Set(Object.keys(STATE.rangePlan || {}));
+  if (next) set.add(next);
+  const out = [...set].filter(x => x && x !== own && rpSeasonRank(x) > rank).sort((a, b) => rpSeasonRank(a) - rpSeasonRank(b));
+  if (!out.length) { const now = smDefaultSeason(); if (now && now !== own) out.push(now); }
+  return out;
+};
+window.lpCarriedInto = function(styleId, season){
+  return (STATE.styles || []).find(x => x && x.carriedFrom === styleId && x.status !== 'archived' && (!season || x.season === season)) || null;
+};
+window.styleCarryInto = function(styleId, season, dropId){
+  season = lpSeasonKey(season);
+  const s = (STATE.styles || []).find(x => x.id === styleId);
+  if (!s || !season || season === String(s.season || '').trim()) return null;
+  const had = window.lpCarriedInto(styleId, season);
+  if (had) return { style: had, existing: true };
+  const c = styleDuplicate(styleId); if (!c) return null;
+  c.name = s.name;
+  c.family = s.family || styleNameKey(s.name);
+  c.season = season;
+  c.styleId = genStyleId(season, styleCategory(s), styleGender(s));
+  c.status = 'concept';
+  c.carryOver = true;
+  c.carriedFrom = s.id;
+  c.carriedFromSeason = String(s.season || '').trim();
+  c.lineDrop = dropId || '';
+  c.updatedAt = new Date().toISOString();
+  save();
+  try { buildSkus(); } catch(e){}
+  try { populateStyleSelects(); } catch(e){}
+  try { logActivity('Carried into ' + season + ': ' + (s.styleId || s.name) + ' → ' + c.styleId + ' ' + c.name); } catch(e){}
+  return { style: c, existing: false };
+};
+// The product page's "Carry into next season" (both designs).
+window.dpCarryInto = function(){
+  const id = STATE.currentStyleId; if (!id) return;
+  if (window.VN && VN.linePlan && document.documentElement.classList.contains('vn-on')) { VN.linePlan.carry(id); return; }
+  const s = (STATE.styles || []).find(x => x.id === id); if (!s) return;
+  const to = window.lpCarrySeasons(id)[0];
+  if (!to) { showToast('There is no later season to carry it into'); return; }
+  const had = window.lpCarriedInto(id, to);
+  if (had) { closeDp(); setTimeout(() => openDp(had.id), 60); showToast(s.name + ' is already carried into ' + to); return; }
+  if (!confirm('Carry ' + s.name + ' into ' + to + '? It makes ' + (/^[FHLMNRSX]/i.test(to) ? 'an ' : 'a ') + to + ' ' + s.name + ' with its materials list, measurements and cost sheet, marked as a carry-over and linked back. Samples, stock, orders and Shopify links stay with ' + (s.season || 'this one') + '.')) return;
+  const r = window.styleCarryInto(id, to, '');
+  if (!r) return;
+  try { renderStyles(); } catch(e){}
+  closeDp();
+  setTimeout(() => { openDp(r.style.id); showToast('Carried into ' + to + ' as ' + r.style.styleId, 'success'); }, 60);
 };
 
 // ═══════════════════════════════════════════════
@@ -38800,6 +39000,17 @@ window.addEventListener('message', function(e){
       const st = row.style_id ? (STATE.styles || []).find(x => x.id === row.style_id) : null;
       reply({ on: true, ok: true, revisionId: row.id, styleId: row.style_id || '', name: row.style_id ? (st && st.name) || row.style_name || 'Untitled style' : 'Not linked yet', at: row.created_at, views: views });
     })().catch(function(){ reply({ on: true, ok: false, message: 'The 3D file couldn’t be opened.' }); });
+    return;
+  }
+  // Build 1051: "Add to a line" on a board photo. The slot sheet opens here,
+  // over Boards, and the answer goes back when it's saved or closed.
+  if (e.data.type === 'boards:add-slot') {
+    if (!e.source) return;
+    const src = e.source, p = e.data.payload || {};
+    const reply = (r) => { try { src.postMessage({ source: 'venia-host', type: 'boards:add-slot', payload: Object.assign({ req: p.req }, r) }, location.origin); } catch(_){} };
+    if (!window.veniaBoardsLinkOn()) { reply({ ok: false, message: 'Product isn’t switched on for this workspace.' }); return; }
+    if (!(window.VN && VN.linePlan && VN.linePlan.fromBoard)) { reply({ ok: false, message: 'Line plans are in the new design. Switch it on in Settings to add one.' }); return; }
+    VN.linePlan.fromBoard(p).then(reply).catch(function(err){ reply({ ok: false, message: (err && err.message) || 'Couldn’t add the slot' }); });
     return;
   }
   if (e.data.type === 'boards:create-style' || e.data.type === 'boards:save-material') {

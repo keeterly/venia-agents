@@ -60,7 +60,13 @@
      Samples and Fit notes stay as the season's lists. */
   const GROUPS = [['', ''], ['item', 'Season lists'], ['make', 'Making it'], ['out', 'Connections and templates']];
   const MORE = [
-    { grp: '', label: 'Edit season targets', when: () => curPage() === 'dashboard' && !!rpBtn(/^rpOpenModal/), go: () => { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); } },
+    /* Build 1051: the season's plan (drops and targets) and a new season's,
+       in the line plan's own sheet; with a plan in drops, "+ Slot" is the
+       primary and a new product is here. */
+    { grp: '', label: 'New product', when: () => slotPri(), go: () => newStyle() },
+    { grp: '', label: 'Edit season plan', when: () => curPage() === 'dashboard' && !!lineSel() && !!lineSel().value && !!VN.linePlan, go: () => VN.linePlan.planSheet(lineSel().value) },
+    { grp: '', label: 'Plan a new season', when: () => curPage() === 'dashboard' && !!VN.linePlan, go: () => VN.linePlan.planSheet(null) },
+    { grp: '', label: 'Edit season targets', when: () => curPage() === 'dashboard' && !VN.linePlan && !!rpBtn(/^rpOpenModal/), go: () => { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); } },
     { grp: '', label: 'Season retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroOpen/), go: () => { const b = rpBtn(/^seasonRetroOpen/); if (b) b.click(); } },
     { grp: '', label: 'Saved retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroView/), go: () => { const b = rpBtn(/^seasonRetroView/); if (b) b.click(); } },
     { grp: 'item', label: 'Sample rounds', go: () => goPage('samples'), is: () => curPage() === 'samples' },
@@ -169,6 +175,8 @@
     paintSub(sc);
     try { paintSeason(); } catch(e){ console.warn('[VN product] season', e); }
     try { if (curPage() === 'dashboard') paintLine(); } catch(e){ console.warn('[VN product] line', e); }
+    // Build 1051: the line plan's grid on Line and "carried over from" on a product.
+    try { if (VN.linePlan) VN.linePlan.paint(); } catch(e){ console.warn('[VN product] line plan', e); }
     try { if (curPage() === 'styles') paintStyles(); } catch(e){ console.warn('[VN product] styles', e); }
     try { if (curPage() === 'samples') paintSamples(); } catch(e){ console.warn('[VN product] samples', e); }
     try { if (curPage() === 'dashboard' || curPage() === 'styles') paintFirst(curPage()); } catch(e){ console.warn('[VN product] first', e); }
@@ -192,13 +200,15 @@
   /* Build 759: on Production, "Plan production" while styles to make have
      no run (the page's own Plan production button, ppOpen). */
   const planPri = () => { try { return curPage() === 'production' && VN.production ? VN.production.primary() : null; } catch(e){ return null; } };
-  function primaryRun(){ const pp = planPri(); if (pp) pp.run(); else if (onProd()) startProd(); else newStyle(); }
+  /* Build 1051: on Line, a season planned in drops adds slots first. */
+  const slotPri = () => { try { return curPage() === 'dashboard' && !!VN.linePlan && !!lineSel() && VN.linePlan.planning(lineSel().value); } catch(e){ return false; } };
+  function primaryRun(){ const pp = planPri(); if (pp) pp.run(); else if (onProd()) startProd(); else if (slotPri()) VN.linePlan.newSlot(lineSel().value); else newStyle(); }
   function primaryLabel(b){
     if (!b) return;
     // Build 799: on Production the one button is "Start N runs" while products
     // wait for a run; otherwise there is none ("Run for another product" is in "…").
     const pp = planPri();
-    const t = pp ? pp.label : onProd() ? '+ Run' : '+ Product';
+    const t = pp ? pp.label : onProd() ? '+ Run' : slotPri() ? '+ Slot' : '+ Product';
     if (b.textContent !== t) b.textContent = t;
     const hide = onProd() && !pp;
     if (b.hidden !== hide) b.hidden = hide;
@@ -248,7 +258,10 @@
       return [{ head: 'Season' }, { label: 'All seasons', on: VN.ppAll !== false, run: () => { VN.ppAll = true; rp(); } }]
         .concat(opts.map(o => ({ label: o.l, on: VN.ppAll === false && o.v === now, run: () => { VN.ppAll = false; useSelect(ppSel(), o.v); rp(); } })));
     }
-    return [{ head: 'Season' }].concat(opts.map(o => ({ label: o.l, on: o.v === now, run: () => pickSeason(o.v) })));
+    const out = [{ head: 'Season' }].concat(opts.map(o => ({ label: o.l, on: o.v === now, run: () => pickSeason(o.v) })));
+    // Build 1051: a season with no products yet starts here.
+    if (v === 'line' && VN.linePlan) out.push('-', { label: 'Plan a new season', run: () => VN.linePlan.planSheet(null) });
+    return out;
   }
   function openSeasonMenu(b){
     if ($('.vn-menu')) { $$('.vn-menu').forEach(m => m.remove()); return; }
@@ -302,15 +315,21 @@
     const a = d.a, p = d.p;
     const mAct = a.avgMargin, mTgt = p.targetMargin || 0;
     const mTone = mAct == null ? '' : mTgt ? (mAct >= mTgt ? 'good' : mAct < mTgt - 5 ? 'bad' : 'warn') : '';
+    // Build 1051: slots planned but not made yet, and the second part of the bar.
+    let slots = 0; try { slots = VN.linePlan ? VN.linePlan.openSlots(d.season).length : 0; } catch(e){}
+    const left = p.total ? Math.max(0, p.total - a.styles - slots) : 0;
     const fig = (go, k, val, sub, bar, tone) => '<button type="button" class="vn-pl-fig" data-go="' + go + '"><span class="vn-pl-k">' + esc(k) + '</span>'
       + '<b class="' + (tone || '') + '">' + val + '</b><span class="vn-pl-s">' + sub + '</span>'
       + (bar != null ? '<span class="vn-pl-bar' + (tone === 'good' ? ' good' : '') + '"><span style="width:' + bar + '%"></span></span>' : '') + '</button>';
     let h = '<div class="vn-pl-figs" role="group" aria-label="' + esc(d.season) + ' at a glance">'
-      + fig('styles', 'Products', String(a.styles), p.total ? 'of ' + esc(p.total) + ' planned' : 'no target', p.total ? pct(a.styles, p.total) : null, p.total && a.styles >= p.total ? 'good' : '')
+      + (slots ? '<button type="button" class="vn-pl-fig" data-go="styles"><span class="vn-pl-k">Products</span><b>' + a.styles + (p.total ? ' <small class="vn-pl-of">of ' + esc(p.total) + '</small>' : '') + '</b>'
+          + '<span class="vn-pl-s">' + slots + (slots === 1 ? ' slot' : ' slots') + (left ? ' · ' + left + ' to plan' : '') + '</span>'
+          + (p.total ? '<span class="vn-pl-bar vn-pl-bar2"><span style="width:' + pct(a.styles, p.total) + '%"></span><span class="vn-pl-bar-slot" style="width:' + Math.max(0, Math.min(100 - pct(a.styles, p.total), pct(slots, p.total))) + '%"></span></span>' : '') + '</button>'
+        : fig('styles', 'Products', String(a.styles), p.total ? 'of ' + esc(p.total) + ' planned' : 'no target', p.total ? pct(a.styles, p.total) : null, p.total && a.styles >= p.total ? 'good' : ''))
       + fig('margin', 'Margin, landed', mAct == null ? '—' : Math.round(mAct) + '%' + (d.rough ? ' est.' : ''), d.rough ? 'rough costs only' : mTgt ? esc(mTgt) + '% target' : 'no target', d.rough ? null : mTgt && mAct != null ? pct(mAct, mTgt) : null, d.rough ? 'est' : mTone)
       + (a.booked == null ? '' : fig('sellin', 'Sell-in', fmtK(a.booked), p.sellIn ? 'of ' + fmtK(p.sellIn) + ' goal' : 'no goal', p.sellIn ? pct(a.booked, p.sellIn) : null, p.sellIn && a.booked >= p.sellIn ? 'good' : ''))
       + '</div>';
-    if (!d.plan) h += '<button type="button" class="vn-pl-note" data-go="targets"><span>No targets for ' + esc(d.season) + ' yet. Set the products per category, the margin and the sell-in goal to track the line against them.</span><em>Set targets</em></button>';
+    if (!d.plan || !(d.plan.total || d.plan.targetMargin || d.plan.sellIn)) h += '<button type="button" class="vn-pl-note" data-go="targets"><span>No targets for ' + esc(d.season) + ' yet. Set the products per category, the margin and the sell-in goal to track the line against them.</span><em>Set targets</em></button>';
     return h;
   }
   function lineRestHtml(d){
@@ -323,7 +342,8 @@
     const byStage = STAGES.concat(['sale']).map(k => ({ k, n: inSeason.filter(s => s.status === k).length })).filter(x => x.n);
     if (byStage.length) h += '<div class="vn-pl-h">By stage</div><div class="vn-pl-stages" role="group" aria-label="Products by stage">'
       + byStage.map(x => '<button type="button" data-go="stage:' + esc(x.k) + '"' + (x.k === 'sms' ? ' title="SMS: salesman samples"' : '') + '><b>' + x.n + '</b><span>' + esc(STAGE_L[x.k] || x.k) + '</span></button>').join('') + '</div>';
-    if (cats.length) {
+    let gridOn = false; try { gridOn = !!(VN.linePlan && VN.linePlan.planning(season)); } catch(e){}
+    if (cats.length && !gridOn) {
       const overs = [];
       h += '<div class="vn-pl-h">By category</div><div class="vn-list vn-pl-cats">' + cats.map(c => {
         const t = (p.cats || {})[c] || 0, n = a.cats[c] || 0;
@@ -359,7 +379,7 @@
     else if (/^stage:/.test(g)) call('dashOpenSeasonStyles', g.slice(6));
     else if (g === 'margin') goPage('costs');
     else if (g === 'sellin') { call('cpGoto', 'sl'); setTimeout(() => call('agNavSl', 'quotes'), 150); }
-    else if (g === 'targets') { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); }
+    else if (g === 'targets') { const ls = lineSel(); if (VN.linePlan && ls && ls.value) VN.linePlan.planSheet(ls.value); else { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); } }
     VN.schedule();
   }
   function lineHost(cls, place){
@@ -1702,6 +1722,7 @@
       + (nx.fromList ? '' : '<button type="button" class="vn-dp-stage" data-go="checklist" title="' + esc(s.status === 'sms' ? 'SMS: salesman samples' : '') + '"><span>Checklist</span><em>' + stage + '</em>' + (cl.length ? '<small class="vn-dp-cl">' + done + ' of ' + cl.length + ' done</small>' : '') + '<i>›</i></button>')
       + fitRowHtml(s)
       + '<button type="button" class="vn-dp-notes" data-go="notes"><span>Notes</span><em>' + esc(notes || 'Notes and factory messages') + '</em><i>›</i></button>'
+      + carriedRowHtml(s)
       + (mg.gaps.length
         ? '<button type="button" class="vn-dp-margin vn-dp-mnr" data-go="cost"><span>Margin, landed</span><em><b class="vn-est">Not ready</b> <small>' + esc(gapLine(mg.gaps)) + '</small></em><i>›</i></button>'
         : '<button type="button" class="vn-dp-margin" data-go="cost"><span>Margin, landed</span><em><b class="' + mCls + '">' + (mg.m == null ? 'Not costed' : mg.m + '%' + (mg.est ? ' est.' : '')) + '</b>'
@@ -1729,7 +1750,16 @@
   }
   /* The panel's own classic buttons, clicked where they are. */
   const panelBtn = sel => { const p = P(); return p ? $(sel, p) : null; };
+  /* Build 1051: a product carried into this season links back to the one it
+     came from (styleCarryInto sets carriedFrom). */
+  function carriedRowHtml(s){
+    if (!s || !s.carriedFrom) return '';
+    const o = styleById(s.carriedFrom);
+    const from = s.carriedFromSeason || (o && o.season) || 'last season';
+    return '<button type="button" class="vn-dp-notes vn-dp-from" data-go="' + (o ? 'from:' + esc(o.id) : '') + '"' + (o ? '' : ' disabled') + '><span>Carried over</span><em>From ' + esc(from) + (o ? '' : ' (the original is gone)') + '</em>' + (o ? '<i>›</i>' : '') + '</button>';
+  }
   function runNext(g){
+    if (/^from:/.test(g || '')) { const id = g.slice(5); if (styleById(id)) { call('closeDp'); setTimeout(() => call('openDp', id), 60); } return; }
     if (g === 'checklist') { checklistSheet(); return; }
     if (g === 'notes') { notesSheet(); return; }
     if (g === 'photo') { const b = panelBtn('#dp-meta .dp-hero-add'); if (b) b.click(); else call('dpUploadHero', dp.sid || ST().currentStyleId); return; }
