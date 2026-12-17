@@ -280,8 +280,106 @@
     const sv = window.rsSave;
     if (typeof sv === 'function' && !sv.__vnRpSave) { const g = function(){ justSaved = true; return sv.apply(this, arguments); }; g.__vnRpSave = true; window.rsSave = g; }
     const op = window.rsOpen;
-    if (typeof op === 'function' && !op.__vnRpOpen) { const g = function(){ for (const k in BASE) delete BASE[k]; return op.apply(this, arguments); }; g.__vnRpOpen = true; window.rsOpen = g; }
+    if (typeof op === 'function' && !op.__vnRpOpen) { const g = function(id){
+      for (const k in BASE) delete BASE[k];
+      // Build 1056: opening some other run forgets the way back to an order.
+      if (window.__vnRunBack && window.__vnRunBack.run !== id) window.__vnRunBack = null;
+      return op.apply(this, arguments); }; g.__vnRpOpen = true; window.rsOpen = g; }
+    // Build 1054: ticking Cut stamps the day and asks about the fabric.
+    const tk = window.rsMsTick;
+    if (typeof tk === 'function' && !tk.__vnRpTick) { const g = function(k, el){
+      const r = tk.apply(this, arguments);
+      if (on() && k === 'cut' && el && el.checked) { try { cutTicked(); } catch(e){ console.warn('[VN runpage] cut', e); } }
+      return r; }; g.__vnRpTick = true; window.rsMsTick = g; }
+    // Build 1056: a run opened from a buyer's order closes back to the order.
+    const cm = window.closeModal;
+    if (typeof cm === 'function' && !cm.__vnRpBack) { const g = function(id){
+      const back = id === 'rs-modal' && on() ? window.__vnRunBack : null;
+      const d = back ? rsd() : null;
+      const r = cm.apply(this, arguments);
+      if (back) {
+        window.__vnRunBack = null;
+        if (!d || !d.id || d.id === back.run) setTimeout(() => {
+          try { if (fn('cpGoto')) window.cpGoto('sl'); } catch(e){}
+          setTimeout(() => { try { if (fn('slOpenOrderDetail')) window.slOpenOrderDetail(back.order); } catch(e){} }, 250);
+        }, 0);
+      }
+      return r; }; g.__vnRpBack = true; window.closeModal = g; }
   }
+
+  /* Build 1054: Cut takes fabric off the rolls.
+     Keeter's user tester ticked Cut and both rolls still read "5 of 5 yd
+     left". The app takes fabric off stock on Cut only for orders made the
+     858 way (fabCutApply); fabric from older orders or from stock never
+     moved. Now ticking Cut on a saved run asks, one run at a time, how much
+     of each such fabric the cut used, filled in from the run's materials
+     list. "Take off stock" saves the run with Cut done, takes the amounts
+     off the oldest rolls first (fabTake) and keeps them on the run as its
+     cut (run.fabricCut, as 858 does), so untick Cut gives them back. Runs
+     cut before this are never touched: nothing happens without the tap.
+     The Cut row's finish date is filled with today when it is empty. */
+  const fabR = (n) => Math.round((+n || 0) * 100) / 100;
+  const iso = () => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+  function cutTicked(){
+    const dt = document.getElementById('rs-ms-cut');
+    if (dt && !dt.value) { dt.value = iso(); try { dt.dispatchEvent(new Event('change', { bubbles: true })); } catch(e){} }
+    const d = rsd(); if (!d || !d.id) return;
+    const run = ((window.STATE && STATE.pos) || []).find(p => p && p.id === d.id);
+    if (!run || run.kind !== 'restock') return;
+    const asks = cutAsks(d, run); if (!asks.length) return;
+    const row = (a) => '<div class="vn-rp-cutrow"><span class="vn-rp-cutn"><b>' + esc(a.m.name || 'Fabric') + '</b><small>'
+      + esc(num(a.have) + ' ' + a.unit + ' on hand' + (a.rolls.length ? ' · ' + (a.rolls.length === 1 ? 'roll ' : 'rolls ') + a.rolls.slice(0, 4).join(', ') + (a.rolls.length > 4 ? '…' : '') : ''))
+      + '</small></span><label class="vn-rp-cutq"><input type="number" inputmode="decimal" min="0" step="0.1" data-m="' + esc(a.m.id) + '" value="' + esc(num(Math.min(a.need, a.have))) + '"><span>' + esc(a.unit) + '</span></label></div>';
+    const html = '<p class="vn-rp-ask">How much fabric did the cut use? Each amount is filled in from the materials list. It comes off the oldest roll first, and unticking Cut puts it back.</p>'
+      + '<div class="vn-rp-cut">' + asks.map(row).join('') + '</div>';
+    const b = VN.sheet('Fabric used', html, { action: { label: 'Take off stock', run: () => take(b, asks, d.id) } });
+  }
+  function cutAsks(d, run){
+    const units = (() => { try { return window.fnUnitsLeft(d) || window.fnUnitsLeft(run); } catch(e){ return 0; } })();
+    if (!(units > 0)) return [];
+    let lines = [];
+    try { lines = (window.fnRunBom ? window.fnRunBom(d) : (d.bom || [])).filter(l => l && l.matId && window.rsIsFabricLine(l)); } catch(e){ return []; }
+    const tracked = new Set(); try { (window.fabRunOrders(run) || []).forEach(p => tracked.add(p.materialId)); } catch(e){}
+    const by = {};
+    lines.forEach(l => {
+      if (tracked.has(l.matId) || (run.fabricCut && run.fabricCut[l.matId])) return;
+      const m = ((window.STATE && STATE.materials) || []).find(x => x && x.id === l.matId); if (!m) return;
+      const unit = m.unit || l.unit || 'yd';
+      let need = 0; try { need = window.fnConvert(window.rsLineNeed(l, units, d.colour), l.unit || unit, unit); } catch(e){ need = 0; }
+      const a = by[m.id] || (by[m.id] = { m, unit, need: 0 });
+      a.need += need > 0 ? need : 0;
+    });
+    return Object.keys(by).map(k => by[k]).map(a => {
+      a.need = fabR(a.need); a.have = Math.max(0, parseFloat(a.m.qtyOnHand) || 0);
+      a.rolls = ((a.m.rolls || []).filter(r => r && (parseFloat(r.left) || 0) > 0.05)).map(r => String(r.rollNo || r.id || '').trim()).filter(Boolean);
+      return a;
+    }).filter(a => a.have > 0 && a.need > 0);
+  }
+  function take(body, asks, id){
+    const amt = {};
+    body.querySelectorAll('input[data-m]').forEach(i => { const v = parseFloat(i.value); if (v > 0) amt[i.dataset.m] = v; });
+    VN.closeSheet();
+    if (!Object.keys(amt).length) return;
+    try { window.rsSave(false); } catch(e){ return; }          // the run, with Cut done, as the app saves it
+    const run = ((window.STATE && STATE.pos) || []).find(p => p && p.id === id);
+    let cut = false; try { cut = window.fabRunCut(run); } catch(e){}
+    if (!run || !cut) return;
+    const said = [];
+    asks.forEach(a => {
+      const v = amt[a.m.id]; if (!(v > 0) || (run.fabricCut && run.fabricCut[a.m.id])) return;
+      const t = window.fabTake(a.m, v, []);
+      run.fabricCut = run.fabricCut || {};
+      run.fabricCut[a.m.id] = { used: fabR(v), plan: fabR(v), fromStock: 0, from: {}, took: t.yd, owe: 0, rolls: t.rolls, at: (() => { try { return window.fabNow(); } catch(e){ return new Date().toISOString(); } })(), asked: 1054 };
+      said.push(num(t.yd) + ' ' + a.unit + ' of ' + (a.m.name || 'fabric'));
+    });
+    if (!said.length) return;
+    const now = (() => { try { return window.fabNow(); } catch(e){ return new Date().toISOString(); } })(); run.updatedAt = now;
+    try { window.save(); } catch(e){}
+    try { window.logActivity('Cut: ' + said.join(', ') + ' taken off stock for ' + (window.fabRunLabel ? window.fabRunLabel(run) : run.id)); } catch(e){}
+    try { window.rsOpen(id); } catch(e){}
+    try { window.showToast('Taken off stock: ' + said.join(', '), 'success'); } catch(e){}
+  }
+  const num = (n) => { const r = Math.round((+n || 0) * 10) / 10; return r.toLocaleString('en-US', { maximumFractionDigits: 1 }); };
   hook();
   if (document.readyState !== 'complete') window.addEventListener('load', hook);
 })();

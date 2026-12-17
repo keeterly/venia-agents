@@ -682,9 +682,11 @@
     });
     return out;
   }
-  function openRun(id){
+  // Build 1056: a run opened from an order closes back to that order (runpage.js).
+  function openRun(id, oid){
     if (!has('rsOpen')) return;
     VN.closeSheet(); try { closeModal('sl-ord-modal'); } catch(e){}
+    window.__vnRunBack = oid ? { run: id, order: oid } : null;
     if (has('cpGoto')) cpGoto('plm'); setTimeout(() => window.rsOpen(id), 250);
   }
   function confirmAll(oid){
@@ -717,7 +719,7 @@
     const opts = n ? { action: { label: 'Confirm ' + n, run: go(ready) } } : miss.length ? { action: { label: 'Confirm anyway', run: go(miss) } } : {};
     if (n && miss.length) opts.more = [{ label: 'Confirm the late ' + runs(miss.length) + ' too', run: go(ready.concat(miss)) }];
     const b = VN.sheet(n ? 'Confirm ' + runs(n) + '?' : miss.length ? 'These runs won’t make the delivery' : 'No runs ready to confirm', html, opts);
-    if (b) b.addEventListener('click', ev => { const r = ev.target.closest('[data-run]'); if (r) openRun(r.dataset.run); });
+    if (b) b.addEventListener('click', ev => { const r = ev.target.closest('[data-run]'); if (r) openRun(r.dataset.run, o.id); });
   }
   function trailPanel(m, o){
     const body = $('.modal-body', m); if (!body) return;
@@ -762,7 +764,7 @@
         // Build 880: a run whose product is no longer on file opens its own small sheet (Sourcing's).
         if (b.dataset.gone && VN.runGone) { const id = b.dataset.gone; try { closeModal('sl-ord-modal'); } catch(e){} VN.runGone(id); return; }
         // The run page lives in Product's screen: go there, then open it.
-        if (b.dataset.run && has('rsOpen')) { const id = b.dataset.run; try { closeModal('sl-ord-modal'); } catch(e){} if (has('cpGoto')) cpGoto('plm'); setTimeout(() => window.rsOpen(id), 250); return; }
+        if (b.dataset.run && has('rsOpen')) { openRun(b.dataset.run, p.__oid); return; }
         if (b.dataset.plan && has('cpGoto')) { try { closeModal('sl-ord-modal'); } catch(e){} cpGoto('plm'); setTimeout(() => { try { goTo('production'); } catch(e){} }, 300); }
       });
       const nx = $(':scope > .vn-sl-next', body);
