@@ -104,3 +104,13 @@ now keeps one Dr4ft line per fabric and cut; a line with no cut stays the fabric
 Production › Colorways in other fabrics: one shared pattern, each colorway with its own piece
 materials, markers and linked style (CLO-style). The library also shelves a pattern under each
 colorway's style and opens it on that colorway. No table or function changed.
+
+## RUL grade rules on import (Build 1064)
+
+Import › DXF reads a base-size DXF-AAMA/ASTM with its RUL grade rule table (as TUKAcad and AccuMark
+export a graded style). When the DXF carries rule numbers (`# n`) or names a rule table, Dr4ft asks
+for the RUL file and brings in every size: each rule-numbered point, notch, drill hole and internal
+line moves by its rule, the sew line with the cut line, points between in proportion. Totals or steps
+between sizes are read from the numbers. A RUL with only one size or no rules (TUKAcad writes this for
+a style that isn't graded) says so and offers the base size. Nothing stored changes for patterns
+imported before.

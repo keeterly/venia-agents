@@ -1,6 +1,6 @@
 // Written by modules/pattern-cad/scripts/sync.mjs. The commit of the pattern CAD that VENIA OS serves.
 export const PIN = {
   "repo": "keeterly/venia-pattern-cad",
-  "commit": "cce878fe1108a98ba3a7684966a4128ab7913bab",
-  "pageSha256": "6d3633b6170cae86e0b65eee24b12cb6c073fe572453b7675411bf110e0edcac"
+  "commit": "00eb457eb7bcfede77fb9d332e65756234af77a1",
+  "pageSha256": "795316806df8e034a9459fa57d1f45f0545cebc4ab96fb7732796ba2726e0ef0"
 };
