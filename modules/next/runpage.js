@@ -94,23 +94,28 @@
     });
     hd.appendChild(x);
     if (del) {
-      const more = document.createElement('button'); more.type = 'button'; more.className = 'vn-rp-more'; more.setAttribute('aria-label', 'More'); more.textContent = '…';
+      // Build 1048: the "…" is the round button used everywhere (dots centred)
+      // and opens the shared menu right under itself, not at the far edge.
+      const more = document.createElement('button'); more.type = 'button'; more.className = 'vn-dots vn-rp-more'; more.setAttribute('aria-label', 'More'); more.setAttribute('aria-haspopup', 'menu'); more.textContent = '…';
       more.addEventListener('click', ev => {
         ev.stopPropagation();
-        let menu = $('.vn-rp-menu', hd);
-        if (menu) { menu.remove(); return; }
-        menu = document.createElement('div'); menu.className = 'vn-rp-menu';
         // Build 853: a run can be tracked by a Brainstorm goal.
-        const rid = (/rsDelete\('([^']+)'/.exec(del.getAttribute('onclick') || '') || [])[1];
-        const track = rid && typeof window.vnBsTrack === 'function';
-        menu.innerHTML = (track ? '<button type="button" class="vn-rp-goal">Add to a goal</button>' : '') + '<button type="button" class="vn-rp-del">Delete this run</button>';
-        $('.vn-rp-del', menu).addEventListener('click', () => { menu.remove(); del.click(); });
-        if (track) $('.vn-rp-goal', menu).addEventListener('click', () => { menu.remove(); window.vnBsTrack('run', rid, ''); });
-        acts.appendChild(menu);
-        setTimeout(() => document.addEventListener('click', function off(e){ if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', off); } }), 0);
+        const rid = (/rsDelete\('([^']+)'/.exec(del.getAttribute('onclick') || '') || [])[1] || ((rsd() || {}).id);
+        const items = [];
+        if (rid && typeof window.vnBsTrack === 'function') items.push({ label: 'Add to a goal', run: () => window.vnBsTrack('run', rid, '') });
+        items.push({ label: 'Delete this run', danger: true, run: () => del.click() });
+        if (window.VN && VN.menu) VN.menu(more, items);
       });
       acts.appendChild(more);
     }
+    // Build 1050: the status pill sits beside the name, filled softly in its
+    // own colour; on a computer the colour and the facts read as one line.
+    try {
+      const title = meta && $('.modal-title', meta);
+      if (pill && title) { title.classList.add('vn-rp-title'); title.appendChild(pill); }
+      const ver = meta && $('.sv-ver', meta), vrow = ver && ver.parentElement;
+      if (vrow && facts && vrow !== facts) { vrow.classList.add('vn-rp-ver'); vrow.appendChild(facts); }
+    } catch(e){}
   }
 
   /* late: one line and two fixes; the why behind ⓘ */
