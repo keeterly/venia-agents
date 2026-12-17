@@ -148,7 +148,7 @@
     const shown = new Set();
     const need = (pc.owed || []).map(o => { shown.add(o.buyerId); return row({ open: 'buyer', id: o.buyerId, name: o.buyer, sub: 'They asked for ' + o.what, rt: o.days + 'd waiting', late: true }); })
       .concat((pc.overdue || []).map(b => { shown.add(b.id); const n = buyerNext(b);
-        return row({ open: 'buyer', id: b.id, name: b.name || 'Unnamed account', sub: stageName(b) + ' · ' + n.text, rt: date(b.nextDate), late: n.late }); }));
+        return row({ open: 'buyer', id: b.id, name: b.name || 'Unnamed account', sub: stageName(b) + ' · ' + n.text, rt: date(b.nextDate), late: n.late, dots: 'buyer' }); }));
     h += sec('Follow up', need.length || '', need.length > 6 ? ['All ' + need.length + ' in Buyers', 'due'] : null);
     h += need.length ? list(need.slice(0, 6)) : quiet('No follow-up is overdue and nothing a buyer asked for is waiting.');
 
@@ -257,7 +257,8 @@
   function rowMenu(btn){ const items = rowItems(btn.dataset.dots, btn.dataset.id); if (items.length) VN.menu(btn, items); }
   function rowItems(kind, id){
     let items = [];
-    if (kind === 'quote') items = [{ label: 'Open quote', run: () => slOpenQuoteDetail(id) }].concat(classicRowButtons('quote', id));
+    if (kind === 'buyer') items = buyerItems(id);
+    else if (kind === 'quote') items = [{ label: 'Open quote', run: () => slOpenQuoteDetail(id) }].concat(classicRowButtons('quote', id));
     else if (kind === 'order') items = [{ label: 'Open order', run: () => slOpenOrderDetail(id) }].concat(classicRowButtons('order', id))
       .concat(has('slOpenOrderModal') ? [{ label: 'Edit order', run: () => slOpenOrderModal(id) }] : [])
       .concat(has('vnBsTrack') ? [{ label: 'Add to a goal', run: () => window.vnBsTrack('order', id, '') }] : []);   // Build 853
@@ -328,10 +329,13 @@
      Presentation only: on an order that is past draft the per-line Remove
      buttons fold behind one "Change lines" link in the same sheet, so the
      classic capability (Build 721) stays one tap away. */
+  /* Build 1069: the order sheet's title reads "<buyer> order" with the
+     number under it, so the id is kept on the title as data-oid. */
+  const orderIdOf = (m) => { const t = $('.modal-title', m); return t && (t.dataset.oid || (/#(.+)$/.exec(t.textContent.trim()) || [])[1]); };
   function foldOrderSheet(){
     const m = document.getElementById('sl-ord-modal'); if (!m || m.__vnFold) return;
     m.__vnFold = true;
-    const t = $('.modal-title', m); const id = t && (/#(.+)$/.exec(t.textContent.trim()) || [])[1];
+    const id = orderIdOf(m);
     const o = id && ((window.STATE && STATE.slOrders) || []).find(x => x && x.id === id);
     const rm = $$('button[onclick^="slRemoveOrderLine"]', m);
     if (!o || o.status === 'draft' || !rm.length) return;
@@ -384,7 +388,12 @@
     if (stg === 'inactive' && n.date && !due) n.act = '';
     // A planned move that isn't a quote ("Follow up") gets the same button.
     const planned = String(b.nextAction || '').trim();
-    if (due || n.act === 'log' || (n.act === 'quote' && planned && !/quote/i.test(planned))) n.act = 'happened';
+    /* Build 1065: when the step itself is to send a quote, the button makes
+       the quote (buyer filled in), late or not; "Log what happened" stays as
+       the plain link under it. A quote already drafted opens instead. */
+    const quoteStep = planned ? (/\bquote\b/i.test(planned) && !/follow|chase|check|heard/i.test(planned)) : (n.act === 'quote' && stg !== 'active');
+    if (quoteStep && stg !== 'inactive') n.act = n.quoteId ? 'openquote' : 'quote';
+    else if (due || n.act === 'log' || (n.act === 'quote' && planned && !/quote/i.test(planned))) n.act = 'happened';
     const btn = n.act === 'happened' ? { label: 'Log what happened', run: () => happenedSheet(b.id, '') }
       : n.act === 'log' ? { label: 'Log a touch', run: focusIn(m, '#sl-acct-log') }
       : n.act === 'date' ? { label: 'Set a date', run: () => followSheet(m, b) }
@@ -628,9 +637,14 @@
     hits.forEach(n => { const v = n.nodeValue.replace(/\b(20\d\d-\d\d-\d\d)\b/g, (x) => date(x)); if (v !== n.nodeValue) n.nodeValue = v; });
   }
   function decorateOrder(m){
-    const t = $('.modal-title', m); const id = t && (/#(.+)$/.exec(t.textContent.trim()) || [])[1];
+    const t = $('.modal-title', m); const id = orderIdOf(m);
     const o = id && ((window.STATE && STATE.slOrders) || []).find(x => x && x.id === id);
     if (!o) return;
+    if (t && !t.dataset.oid) {
+      t.dataset.oid = id;
+      const who = String(o.account || '').trim();
+      t.innerHTML = esc(who ? who + ' order' : 'Order') + '<small class="vn-sl-tcode">#' + esc(id) + '</small>';
+    }
     const n = orderNext(o);
     let btn = null;
     if (n.act) {
@@ -1033,6 +1047,12 @@
       }
     } else if (s === 'linesheets') {
       $$('.ag-list-row-h > div', c).forEach(el => { if ((el.textContent || '').trim() === 'MOQ') setTxt(el, 'Minimum order'); });
+      // Build 1068: a style row leads with its name; the code follows in grey.
+      $$('.ag-list-row:not(.ag-list-row-h) .ag-lr-name', c).forEach(el => {
+        if (el.children.length) return;
+        const m = /^(\S*)\s+—\s+(.+)$/.exec((el.textContent || '').trim()); if (!m) return;
+        el.innerHTML = esc(m[2]) + (m[1] && m[1] !== '—' ? ' <span class="vn-sl-code">' + esc(m[1]) + '</span>' : '');
+      });
       // Build 776: status chips in plain words; the freeze note points to "…"
       // (there is no More button here); one intro line; the empty line says where styles come from.
       $$('.ag-list-row .ag-badge', c).forEach(el => { if (el.children.length) return; const w = LS_STATUS[(el.textContent || '').trim().toLowerCase()]; if (w) { setTxt(el, w); if (w === 'Samples' && el.title !== 'SMS: salesman samples') el.title = 'SMS: salesman samples'; } });
@@ -1103,6 +1123,15 @@
     VN.schedule();
     VN.undoBar('Follow up ' + date(when) + ': ' + (b.name || 'buyer'), () => { VN.putBack(STATE.slBuyers, was); try { if (has('slRefreshBuyers')) slRefreshBuyers(); } catch(e){} });
   }
+  /* Build 1066: the same items behind a buyer row's "…" on a computer
+     (a phone swipes or holds the row instead). */
+  function buyerItems(id){
+    const items = [{ label: 'Open', run: () => open('buyer', id) },
+      { label: 'Log what happened', run: () => happenedSheet(id, '') },
+      { label: 'Follow up next week', run: () => followLater(id) }];
+    if (has('vnBsTrack')) items.push({ label: 'Add to a goal', run: () => window.vnBsTrack('buyer', id, '') });
+    return items;
+  }
   function wireGestures(){
     const G = VN.gestures; if (!G || wireGestures.done) return; wireGestures.done = true;
     G.register({
@@ -1111,12 +1140,7 @@
       id: t => t.dataset.id,
       menu: t => {
         const kind = t.dataset.open, id = t.dataset.id;
-        if (kind !== 'buyer') return rowItems(kind, id);
-        const items = [{ label: 'Open', run: () => open('buyer', id) },
-          { label: 'What happened', run: () => happenedSheet(id, '') },
-          { label: 'Follow up next week', run: () => followLater(id) }];
-        if (has('vnBsTrack')) items.push({ label: 'Add to a goal', run: () => window.vnBsTrack('buyer', id, '') });
-        return items;
+        return rowItems(kind, id);
       },
       swipe: t => t.dataset.open === 'buyer' ? { right: 'What happened', left: 'Next week' } : null,
       onSwipe: (t, dir) => { if (t.dataset.open !== 'buyer') return; if (dir === 'right') happenedSheet(t.dataset.id, ''); else followLater(t.dataset.id); }
