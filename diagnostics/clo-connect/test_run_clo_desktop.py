@@ -184,6 +184,26 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(statuses["glb"], "failed")
         self.assertFalse(report["desktop_probe"]["active_project_matches_source"])
 
+    def test_other_export_forms_are_tried_and_reasons_kept(self):
+        # Build 1047: the first real CLO run sent no DXF, 3D model, fabric
+        # files or measurements. Other documented forms are tried, a file CLO
+        # wrote counts even when its answer differs, and the reason is kept.
+        del self.modules["export_api"].ExportGLB
+        self.modules["export_api"].ExportGLTF = lambda path, options, binary: [self.write(path, glb_fixture())] if binary else []
+        self.modules["export_api"].ExportPOM = lambda path: self.write(path, b"Length,100") and True
+        self.modules["fabric_api"].ExportZFab = lambda path, index: self.write(path, b"material") and ""
+
+        def no_dxf(path, options=None):
+            raise RuntimeError("DXF export is not available in this licence")
+        self.modules["export_api"].ExportDXF = no_dxf
+        _, report, statuses = self.run_probe()
+        self.assertEqual(statuses["glb"], "captured")
+        self.assertEqual(statuses["pom"], "captured")
+        self.assertEqual(statuses["digital_fabric"], "captured")
+        self.assertEqual(statuses["dxf"], "failed")
+        detail = next(r["detail"] for r in report["results"] if r["capability"] == "dxf")
+        self.assertIn("not available in this licence", detail)
+
     def test_rejects_reported_path_outside_export_folder(self):
         self.modules["export_api"].ExportDXF = lambda path, options: str(self.source)
         _, report, statuses = self.run_probe()
