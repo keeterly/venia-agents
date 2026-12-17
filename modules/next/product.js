@@ -439,13 +439,15 @@
      (or fibre and origin for the care label) opens each product's own page
      on the right tab; a bar on that page says how many are left and Next
      opens the next one. Whatever you type is saved by the page itself. */
+  /* Build 1053: the lists follow Line's season, like the counts that open them. */
+  const walkSea = x => { let s = ''; try { s = typeof window.rpCurrentSeason === 'function' ? window.rpCurrentSeason() : ''; } catch(e){} return !s || String(x.season || '').trim() === s; };
   const WALK = {
     bom: { title: 'No materials list', short: 'Materials list', tab: 'materials',
       sub: 'Each opens on its Materials tab. Add its list, then Next.',
-      list: () => (ST().styles || []).filter(x => x && x.status !== 'archived' && x.status !== 'concept' && !hasBom(x)) },
+      list: () => (ST().styles || []).filter(x => x && x.status !== 'archived' && x.status !== 'concept' && !hasBom(x) && walkSea(x)) },
     label: { title: 'Fibre or origin missing', short: 'Care label', tab: 'techpack',
       sub: 'Each opens on its Tech Pack. Add fibre content and origin, then Next.',
-      list: () => (ST().styles || []).filter(x => x && ['production', 'active', 'sale'].includes(x.status)
+      list: () => (ST().styles || []).filter(x => x && walkSea(x) && ['production', 'active', 'sale'].includes(x.status)
         && (!x.fiberContent || !(typeof window.styleCooOwn === 'function' ? window.styleCooOwn(x) : (x.coo || x.origin)))) }
   };
   let walk = null;
