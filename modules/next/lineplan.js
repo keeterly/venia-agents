@@ -116,7 +116,8 @@
       g += '<div class="vn-lp-cat"><b>' + esc(r.cat) + '</b><small class="' + (r.target && r.count > r.target ? 'warn' : '') + '">' + esc(rowSub(r)) + '</small></div>';
       r.cells.forEach((c, i) => {
         g += '<div class="vn-lp-cell">' + c.prods.map(x => prodCard(x, m.season)).join('') + c.slots.map(slotCard).join('')
-          + (i === addAt ? '<button type="button" class="vn-lp-add' + (short ? '' : ' quiet') + '" data-add="' + esc(r.cat) + '" data-drop="' + esc(c.col.id) + '">+ Add a slot</button>' : '') + '</div>';
+          + (i === addAt ? '<div class="vn-lp-adds"><button type="button" class="vn-lp-add' + (short ? '' : ' quiet') + '" data-add="' + esc(r.cat) + '" data-drop="' + esc(c.col.id) + '">+ Add a slot</button>'
+            + '<button type="button" class="vn-lp-add quiet vn-lp-co" data-co="' + esc(r.cat) + '" data-drop="' + esc(c.col.id) + '">↻ Carry over</button></div>' : '') + '</div>';
       });
     });
     g += '</div>';
@@ -129,7 +130,8 @@
       ph += '<div class="vn-lp-ph-h"><b>' + esc(r.cat) + '</b><small class="' + (r.target && r.count > r.target ? 'warn' : '') + '">' + esc(rowSub(r)) + '</small></div><div class="vn-lp-ph-list">'
         + ps.map(x => prodCard(x, m.season).replace('</button>', '<span class="vn-lp-dr">' + esc(dropName(m.season, x.lineDrop) || '') + '</span></button>')).join('')
         + ss.map(s => slotCard(s).replace('</button>', '<span class="vn-lp-dr">' + esc(dropName(m.season, s.drop) || '') + '</span></button>')).join('')
-        + '<button type="button" class="vn-lp-add quiet" data-add="' + esc(r.cat) + '" data-drop="' + esc(phoneDrop) + '">+ Add a slot</button></div>';
+        + '<div class="vn-lp-adds"><button type="button" class="vn-lp-add quiet" data-add="' + esc(r.cat) + '" data-drop="' + esc(phoneDrop) + '">+ Add a slot</button>'
+        + '<button type="button" class="vn-lp-add quiet vn-lp-co" data-co="' + esc(r.cat) + '" data-drop="' + esc(phoneDrop) + '">↻ Carry over</button></div></div>';
     });
     return '<div class="vn-lp-head"><span>The line</span><button type="button" class="vn-lp-edit" data-plan="1">Edit plan</button></div>' + legend
       + '<div class="vn-lp-desk">' + g + '</div><div class="vn-lp-phone">' + ph + '</div>';
@@ -156,6 +158,7 @@
     if (t.dataset.sid) { call('openDp', t.dataset.sid); return; }
     if (t.dataset.slot) { slotSheet(season, t.dataset.slot); return; }
     if (t.dataset.add != null) { slotSheet(season, null, { cat: t.dataset.add, drop: t.dataset.drop || '' }); return; }
+    if (t.dataset.co != null) { carryOver(season, { cat: t.dataset.co, drop: t.dataset.drop || '' }); return; }
     if (t.dataset.plan) { planSheet(season); return; }
     if (t.dataset.chip != null) { phoneDrop = t.dataset.chip; paintLine(true); }
   }
@@ -407,12 +410,15 @@
 
   /* ── Carry into a later season, one product ───────────────────────────── */
   const an = w => (/^[FHLMNRSX]/i.test(String(w || '')) ? 'an ' : 'a ') + w;
-  function carry(styleId){
+  /* o (Build 1052, from Line): { season, drop } fixes the season to the
+     Line's and keeps you on Line afterwards instead of opening the copy. */
+  function carry(styleId, o){
+    o = o || {};
     const x = styleById(styleId); if (!x) return;
     const dm = document.getElementById('dp-more'); if (dm && dm.style.display !== 'none') dm.style.display = 'none';
-    const seasons = call('lpCarrySeasons', styleId) || [];
+    const seasons = o.season ? [o.season] : (call('lpCarrySeasons', styleId) || []);
     if (!seasons.length) { toast('There’s no later season to carry it into. Plan one on Line first.'); return; }
-    let to = seasons.find(planning) || seasons[0], dropId = '';
+    let to = seasons.find(planning) || seasons[0], dropId = o.drop && drops(to).some(d => d.id === o.drop) ? o.drop : '';
     const body = document.createElement('div'); body.className = 'vn-lp-form';
     const bom = (((ST().bom || {})[x.id]) || []).length, pom = (((ST().pom || {})[x.id]) || []).length;
     let lc = 0; try { lc = fn('landedCost') ? window.landedCost(x) : 0; } catch(e){}
@@ -443,14 +449,67 @@
       if (!r || !r.style) { toast('Couldn’t carry it over'); return; }
       VN.closeSheet();
       try { call('renderStyles'); } catch(e){}
+      if (o.season) { reflow(); toast(r.existing ? x.name + ' is already in ' + to : x.name + ' is in ' + to + ' as ' + r.style.styleId + ', at Concept'); return; }
       call('closeDp');
       reflow();
       setTimeout(() => { call('openDp', r.style.id); toast(r.existing ? 'Already in ' + to : x.name + ' is in ' + to + ' as ' + r.style.styleId + ', at Concept'); }, 80);
     }
-    VN.sheet('Carry into ' + to, body, { action: { label: 'Carry into ' + to, run: go } });
+    VN.sheet('Carry into ' + to, body, { action: { label: 'Carry into ' + to, run: go },
+      more: o.season ? [{ label: 'Pick another product', run: () => carryOver(o.season, { drop: o.drop || '', cat: o.cat || '' }) }] : null });
     draw();
     // The title follows the season picked.
     body.addEventListener('click', () => { const t = $('.vn-sheet-wrap .vn-sheet-title'); if (t) t.textContent = 'Carry into ' + to; });
+  }
+
+  /* ── Carry over, from Line (Build 1052) ───────────────────────────────
+     Keeter, Dec 16: "add a carry over option. we should be able to carry
+     over any style that is active". Lists every product that isn't archived
+     and isn't already in this season, newest season first; tap one for the
+     Carry into sheet above, fixed to this season. One product per tap. */
+  const SEAS_LIMIT = 120;
+  function carryOver(season, o){
+    o = o || {};
+    if (!season) { toast('Pick a season on Line first'); return; }
+    const rank = fn('rpSeasonRank') || (() => 0);
+    const all = (ST().styles || []).filter(x => x && x.status !== 'archived' && String(x.season || '').trim() !== season)
+      .sort((a, b) => (rank(String(b.season || '').trim()) - rank(String(a.season || '').trim())) || String(a.name || '').localeCompare(String(b.name || '')));
+    const cats = CATS.filter(c => all.some(x => catOf(x) === c));
+    let q = '', cat = cats.indexOf(o.cat) >= 0 ? o.cat : '';
+    const body = document.createElement('div'); body.className = 'vn-lp-form vn-lp-pick';
+    body.innerHTML = '<input class="vn-lp-q" type="search" placeholder="Search products" aria-label="Search products" autocomplete="off">'
+      + (cats.length > 1 ? '<div class="vn-lp-chips" role="group" aria-label="Category">' + [['', 'All']].concat(cats.map(c => [c, c])).map(c => '<button type="button" data-cat="' + esc(c[0]) + '"' + (c[0] === cat ? ' class="on"' : '') + '>' + esc(c[1]) + '</button>').join('') + '</div>' : '')
+      + '<div class="vn-lp-picklist"></div>';
+    const list = $('.vn-lp-picklist', body);
+    function draw(){
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = all.filter(x => (!cat || catOf(x) === cat) && words.every(w => [x.name, x.styleId, x.season, x.fabric, x.family].join(' ').toLowerCase().indexOf(w) >= 0));
+      if (!all.length) { list.innerHTML = '<p class="vn-lp-p small">No other products to carry over yet.</p>'; return; }
+      if (!hits.length) { list.innerHTML = '<p class="vn-lp-p small">No products match.</p>'; return; }
+      let h = '', last = null;
+      hits.slice(0, SEAS_LIMIT).forEach(x => {
+        const sea = String(x.season || '').trim() || 'No season';
+        if (sea !== last) { h += (last === null ? '' : '</div>') + '<div class="vn-lp-sec">' + esc(sea) + '</div><div class="vn-lp-list">'; last = sea; }
+        const had = call('lpCarriedInto', x.id, season);
+        h += '<button type="button" class="vn-lp-row vn-lp-pk" data-pk="' + esc(x.id) + '">' + thumb(/^https:\/\//i.test(String(x.photoUrl || '')) ? x.photoUrl : '')
+          + '<span class="vn-lp-tx"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc([catOf(x), STAGE[x.status] || x.status || '', x.styleId || ''].filter(Boolean).join(' · ')) + '</small></span>'
+          + (had ? '<i>In ' + esc(season) + '</i>' : '') + '</button>';
+      });
+      h += '</div>';
+      if (hits.length > SEAS_LIMIT) h += '<p class="vn-lp-p small">Showing ' + SEAS_LIMIT + ' of ' + hits.length + '. Search to find the rest.</p>';
+      list.innerHTML = h;
+    }
+    body.addEventListener('input', ev => { if (ev.target.classList.contains('vn-lp-q')) { q = ev.target.value; draw(); } });
+    body.addEventListener('click', ev => {
+      const c = ev.target.closest('button[data-cat]');
+      if (c) { cat = c.dataset.cat; $$('button[data-cat]', body).forEach(b => b.classList.toggle('on', b === c)); draw(); return; }
+      const r = ev.target.closest('button[data-pk]'); if (!r) return;
+      const had = call('lpCarriedInto', r.dataset.pk, season);
+      if (had) { VN.closeSheet(); setTimeout(() => call('openDp', had.id), 60); return; }
+      carry(r.dataset.pk, { season, drop: o.drop || '', cat });
+    });
+    VN.sheet('Carry over into ' + season, body, {});
+    draw();
+    if (!VN.isPhone || !VN.isPhone()) setTimeout(() => { const i = $('.vn-lp-q', body); if (i) try { i.focus(); } catch(e){} }, 60);
   }
 
   /* ── From a board ─────────────────────────────────────────────────────── */
@@ -475,7 +534,7 @@
 
   VN.linePlan = {
     paint: () => { try { paintLine(); } catch(e){ console.warn('[VN lineplan] line', e); } },
-    planning, openSlots, planSheet, slotSheet, carry, fromBoard,
+    planning, openSlots, planSheet, slotSheet, carry, carryOver, fromBoard,
     newSlot: season => slotSheet(season, null, {})
   };
   VN.schedule();

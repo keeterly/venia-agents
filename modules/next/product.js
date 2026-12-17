@@ -66,6 +66,8 @@
     { grp: '', label: 'New product', when: () => slotPri(), go: () => newStyle() },
     { grp: '', label: 'Edit season plan', when: () => curPage() === 'dashboard' && !!lineSel() && !!lineSel().value && !!VN.linePlan, go: () => VN.linePlan.planSheet(lineSel().value) },
     { grp: '', label: 'Plan a new season', when: () => curPage() === 'dashboard' && !!VN.linePlan, go: () => VN.linePlan.planSheet(null) },
+    /* Build 1052: carry any product that isn't archived into the Line's season. */
+    { grp: '', label: 'Carry over a product', when: () => curPage() === 'dashboard' && !!lineSel() && !!lineSel().value && !!VN.linePlan && !!VN.linePlan.carryOver, go: () => VN.linePlan.carryOver(lineSel().value) },
     { grp: '', label: 'Edit season targets', when: () => curPage() === 'dashboard' && !VN.linePlan && !!rpBtn(/^rpOpenModal/), go: () => { const b = rpBtn(/^rpOpenModal/); if (b) b.click(); } },
     { grp: '', label: 'Season retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroOpen/), go: () => { const b = rpBtn(/^seasonRetroOpen/); if (b) b.click(); } },
     { grp: '', label: 'Saved retro', when: () => curPage() === 'dashboard' && !!rpBtn(/^seasonRetroView/), go: () => { const b = rpBtn(/^seasonRetroView/); if (b) b.click(); } },
