@@ -113,9 +113,12 @@ export async function renderReview(body, blob, signal, item, workspace) {
   if (formats.includes('RUL')) warn('Download the full ZIP for the DXF and its grading rule file.');
   for (const warning of warnings) warn(warning);
   for (const item of list(manifest.findings)) {
-    const label = { pom: 'Measurements', digital_fabric: 'Fabric files', schematic_garment: 'Garment-only views' };
+    const label = { pom: 'Measurements', digital_fabric: 'Fabric files', schematic_garment: 'Garment-only views',
+      dxf: 'Pattern DXF', glb: '3D model' };
+    // Build 1047: CLO's own reason, when the plug-in recorded one.
+    const why = typeof item.detail === 'string' && item.detail ? ' · ' + item.detail.slice(0, 160) : '';
     warn(item.status === 'source_path_changed' ? 'CLO changed the active project during this export.' :
-      (label[item.capability] || item.capability) + ' · ' + item.status);
+      (label[item.capability] || item.capability) + ' · ' + item.status + why);
   }
   if (manifest.export_settings?.schematic?.requested_views && !images.some(i => i.schematic)) {
     warn('Check Schematic Render support in this build of CLO.');

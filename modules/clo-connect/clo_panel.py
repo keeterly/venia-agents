@@ -296,6 +296,26 @@ def publish_package(supabase_url, secret, archive):
     return require_published(device_request(supabase_url, secret, "publish"))
 
 
+# Build 1046: what each export is, in words.
+EXPORT_NAMES = {"project": "CLO project", "thumbnail": "picture", "dxf": "pattern DXF", "glb": "3D model",
+                "pom": "measurements", "digital_fabric": "fabric files", "schematic": "views",
+                "schematic_garment": "views without avatar"}
+
+
+def package_contents(files):
+    counts = {}
+    for f in files:
+        counts[f["capability"]] = counts.get(f["capability"], 0) + 1
+    words = []
+    for key in ("project", "thumbnail", "dxf", "glb", "pom", "digital_fabric", "schematic", "schematic_garment"):
+        if key in counts:
+            many = key in ("schematic", "schematic_garment")
+            words.append(("%d " % counts[key] if many else "") + EXPORT_NAMES[key])
+    if any(key not in EXPORT_NAMES for key in counts):
+        words.append("pattern and fabric details")
+    return words or ["nothing yet"]
+
+
 def prepare_package(directory, collect=run_desktop):
     report_path = collect(directory)
     root = report_path.parent
@@ -307,7 +327,11 @@ def prepare_package(directory, collect=run_desktop):
         if entry["status"] == "captured":
             captured[name] = entry
         elif entry["status"] != "not_run":
-            findings.append({"capability": name, "status": entry["status"]})
+            finding = {"capability": name, "status": entry["status"]}
+            if entry.get("detail"):
+                # Build 1047: keep CLO's reason so the panel and coreOS can say why.
+                finding["detail"] = " ".join(str(entry["detail"]).split())[:160]
+            findings.append(finding)
     for key in ("schematic", "schematic_garment"):
         settings = report["desktop_probe"][key]
         if settings.get("avatars_restored") is False:
@@ -606,19 +630,19 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         state.update(folder=folder, archive=archive, destination=target)
         place = "Not linked yet" if target["style"] == "Test upload" else target["style"]
         files = manifest["files"]
-        formats = sorted({Path(f["path"]).suffix[1:].upper() for f in files})
-        views = sum(f["capability"] == "schematic" for f in files)
-        garment_views = sum(f["capability"] == "schematic_garment" for f in files)
         lines = [target["workspaceName"] + "  /  " + place,
-                 "CLO " + manifest["source_build"] + "  ·  %.1f MiB" % (archive.stat().st_size / 1048576),
-                 "", "  ·  ".join(formats), "%d schematic views" % views, "%d garment-only views" % garment_views]
-        if "DXF" in formats:
-            lines.append("Check DXF grades and curves before use.")
-        labels = {"pom": "Measurements", "glb": "3D model", "schematic": "Schematic views"}
-        labels.update(schematic_garment="Garment-only views", digital_fabric="Fabric files")
-        for item in manifest["findings"]:
-            key = item["capability"]
-            lines.append(labels.get(key, key.title()) + " — " + item["status"])
+                 "CLO " + manifest["source_build"] + "  ·  %.1f MB" % (archive.stat().st_size / 1048576)]
+        # Build 1046: say what goes to coreOS in plain words, and what CLO
+        # left out with its reason (Build 1047), not a list of file types.
+        lines += ["", "Includes " + ", ".join(package_contents(files)) + "."]
+        missing = [item for item in manifest["findings"] if item["capability"] in EXPORT_NAMES]
+        if missing:
+            lines += ["", "Not included: " + ", ".join(EXPORT_NAMES[i["capability"]] for i in missing) + "."]
+            for item in missing:
+                if item.get("detail"):
+                    lines.append(EXPORT_NAMES[item["capability"]].capitalize() + ": " + item["detail"][:90])
+        if any(f["capability"] == "dxf" for f in files):
+            lines += ["", "Check DXF grades and curves before use."]
         if state.get("remembered"):
             lines.insert(1, "Same product as this file's last send. Change product to pick another.")
         state["summary"] = "\n".join(lines)
@@ -669,7 +693,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
             state.pop("folder").cleanup()
             step("done", "Sent to coreOS", "View in coreOS")
             gui_api.SetWidgetText(reset, "Send another")
-            show("Version " + message[:8] + "\n\n" + state["summary"])
+            show("It's in coreOS now.\n\n" + state["summary"])
         else:
             step("review", "Sending stopped", "Try again")
             show(message + "\n\n" + state["summary"])
@@ -740,7 +764,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         # Detached workers own their own results queue. A later window cannot
         # consume an earlier download even if the previous request is in flight.
         session.pop("pending", None)
-        library_status("Search by name, code or colour.")
+        library_status("Browse products, get files or start a new one.")
 
     def lookup(action, **fields):
         pending = session["pending"] = Queue()
@@ -795,7 +819,7 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
         if gallery:
             gallery.downloading(False)
         if action == "catalog":
-            initial = session.pop("term", gui_api.GetWidgetValue(query)).strip()
+            initial = session.pop("term", "").strip()
             grant = session["secret"]
             by_computer = not preview and grant == (state.get("computer") or load_computer())
 
@@ -899,13 +923,9 @@ def open_panel(site=SITE, supabase_url=SUPABASE_URL):
     change = gui_api.AddButton(publish_group, "Change product", change_product)
     gui_api.AddSeparator(window)
     # Build 1041: one coreOS library for sending and getting files.
+    # Build 1046: the library window has the search, so the panel doesn't repeat it.
     tools = gui_api.AddGroup(window, "coreOS library")
-    library_note = gui_api.AddLabel(tools, "Search by name, code or colour.")
-
-    def update_term(value):
-        session["term"] = value
-
-    query = gui_api.AddTextInput(tools, "", "Name or code", update_term)
+    library_note = gui_api.AddLabel(tools, "Browse products, get files or start a new one.")
     search_button = gui_api.AddButton(tools, "Open coreOS library", browse)
     gui_api.AddButton(tools, "Add from Downloads", pull)
     secondary = gui_api.AddGroup(window, "Tools")

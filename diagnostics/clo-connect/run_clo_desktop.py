@@ -47,7 +47,36 @@ def checked_output(directory, reported, suffix):
         raise ValueError("CLO did not return a " + suffix + " file")
 
 
-def export_clo_dxf(path, load_module, bounding_box=DXF_BOUNDS_PER_PATTERN):
+def short_reason(exc):
+    text = " ".join(str(exc).split())
+    return (type(exc).__name__ + (": " + text if text else ""))[:110]
+
+
+def exported(directory, suffix, attempts, target):
+    """Build 1047: CLO builds differ in how these exports take arguments and
+    in what they return. Try each documented form in turn, and accept the
+    file once CLO has written it into this export's own folder."""
+    reasons = []
+    for attempt in attempts:
+        try:
+            result = attempt()
+        except Exception as exc:
+            reasons.append(short_reason(exc))
+            continue
+        try:
+            checked_output(directory, result, suffix)
+            return
+        except Exception as exc:  # a bool or None answer is a TypeError here
+            if target.is_file() and target.stat().st_size > 0:
+                return
+            reasons.append(short_reason(exc))
+    # A failed try can leave an empty file behind; it must not be packaged.
+    if target.is_file() and not target.stat().st_size:
+        target.unlink()
+    raise RuntimeError("; ".join(dict.fromkeys(reasons)) or "CLO wrote no " + suffix + " file")
+
+
+def dxf_options(load_module, bounding_box=DXF_BOUNDS_PER_PATTERN):
     options = load_module("ApiTypes").ExportDxfOption()
     options.m_ExportDXFFormatType = 1  # ASTM
     options.m_ExportBBType = bounding_box
@@ -59,7 +88,11 @@ def export_clo_dxf(path, load_module, bounding_box=DXF_BOUNDS_PER_PATTERN):
     options.m_bExportSelectedPatterns = False
     options.m_bOptimizeCurvePoints = False
     options.m_bCheckedConvertCtoS = False
-    result = load_module("export_api").ExportDXF(str(path), options)
+    return options
+
+
+def export_clo_dxf(path, load_module, bounding_box=DXF_BOUNDS_PER_PATTERN):
+    result = load_module("export_api").ExportDXF(str(path), dxf_options(load_module, bounding_box))
     checked_output(path.parent, result, ".dxf")
 
 
@@ -161,17 +194,27 @@ def run_desktop(output_dir, load_module=importlib.import_module):
 
     def export_dxf(directory):
         require_source_project()
-        export_clo_dxf(directory / "fixture.dxf", load_module)
+        api, target = load_module("export_api"), directory / "fixture.dxf"
+        path = str(target)
+        # Build 1047: if this CLO refuses the ASTM settings, take its own defaults.
+        exported(directory, ".dxf", [lambda: api.ExportDXF(path, dxf_options(load_module)),
+                                     lambda: api.ExportDXF(path)], target)
 
     def export_glb(directory):
         require_source_project()
-        options = load_module("ApiTypes").ImportExportOption()
-        options.bExportGarment = True
-        options.bExportAvatar = False
-        options.bSaveInZip = False
-        options.scale = 0.001  # Millimeters to meters
-        result = load_module("export_api").ExportGLB(str(directory / "fixture.glb"), options)
-        checked_output(directory, result, ".glb")
+        api, target = load_module("export_api"), directory / "fixture.glb"
+        path = str(target)
+
+        def options():
+            value = load_module("ApiTypes").ImportExportOption()
+            value.bExportGarment = True
+            value.bExportAvatar = False
+            value.bSaveInZip = False
+            value.scale = 0.001  # Millimeters to meters
+            return value
+        # Build 1047: builds without ExportGLB write binary glTF (.glb) instead.
+        exported(directory, ".glb", [lambda: api.ExportGLB(path, options()),
+                                     lambda: api.ExportGLTF(path, options(), True)], target)
 
     def export_thumbnail(directory):
         require_source_project()
@@ -180,8 +223,9 @@ def run_desktop(output_dir, load_module=importlib.import_module):
 
     def export_pom(directory):
         require_source_project()
-        result = load_module("export_api").ExportPOM(True, str(directory / "measurements.csv"))
-        checked_output(directory, result, ".csv")
+        api, target = load_module("export_api"), directory / "measurements.csv"
+        path = str(target)
+        exported(directory, ".csv", [lambda: api.ExportPOM(True, path), lambda: api.ExportPOM(path)], target)
 
     def export_fabrics(directory):
         require_source_project()
@@ -189,8 +233,10 @@ def run_desktop(output_dir, load_module=importlib.import_module):
         colorway = load_module("export_api").GetCurrentColorwayIndex()
         count = fabric.GetFabricCount(True)
         for index in range(count):
-            result = fabric.ExportZFab(str(directory / ("fabric-%d.zfab" % index)), colorway, index)
-            checked_output(directory, result, ".zfab")
+            target = directory / ("fabric-%d.zfab" % index)
+            path = str(target)
+            exported(directory, ".zfab", [lambda: fabric.ExportZFab(path, colorway, index),
+                                          lambda: fabric.ExportZFab(path, index)], target)
         if len(list(directory.glob("*.zfab"))) != count:
             raise ValueError("Fabric file count differs from the current colorway.")
 
