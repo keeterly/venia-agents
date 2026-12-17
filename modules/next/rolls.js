@@ -295,4 +295,27 @@
 
   window.vnRollLog = function(ctx){ capture(ctx || {}); };
   window.vnRolls = { log: window.vnRollLog, _suggest: suggest, _review: review };
+
+  /* Build 1058: one Receive on a fabric order. It asks how the fabric came:
+     roll by roll (the tag form above) or the whole amount at once (the
+     app's own poReceive, which asks before it adds anything). */
+  window.vnPoReceive = function(id){
+    const po = (S().pos || []).find(p => p && p.id === id); if (!po) return;
+    const m = matById(po.materialId), unit = po.unit || (m && m.unit) || 'yd';
+    const left = Math.max(0, (parseFloat(po.qty) || 0) - (parseFloat(po.inQty) || 0));
+    const rollsIn = parseInt(po.rollsIn, 10) || 0;
+    const rollsLeft = po.rolls ? Math.max(0, po.rolls - rollsIn) : 0;
+    const html = '<div class="vn-list">'
+      + '<button type="button" class="vn-row" data-k="roll"><span><b>Log each roll</b><small>Roll number, length and colour from its tag, one roll at a time'
+      + (po.rolls ? ' (' + rollsIn + ' of ' + po.rolls + ' in)' : '') + '</small></span></button>'
+      + '<button type="button" class="vn-row" data-k="all"><span><b>' + (rollsIn ? 'Receive the rest at once' : 'Receive it all at once') + '</b><small>'
+      + esc(num(left) + ' ' + unit + (rollsLeft ? ' in ' + rollsLeft + (rollsLeft === 1 ? ' roll' : ' rolls') : '') + ' into stock, with no roll numbers') + '</small></span></button></div>';
+    const b = sheet('Receive ' + ((m && m.name) || 'this fabric'), html, {});
+    b.addEventListener('click', ev => {
+      const r = ev.target.closest('[data-k]'); if (!r) return;
+      try { VN.closeSheet(); } catch(e){}
+      if (r.dataset.k === 'roll') { try { closeModal('po-modal'); } catch(e){} window.vnRollLog({ poId: id }); }
+      else if (has('poReceive')) window.poReceive(id);
+    });
+  };
 })();

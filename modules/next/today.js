@@ -984,6 +984,15 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       if (more.length) more.push('-');
       rowActs(it).forEach(x => more.push({ label: x.label + (all && /^(Done|Snooze|Drop)$/.test(x.label) ? ' (all ' + r.plan + ' runs)' : ''), danger: x.danger, run: then(x.run) }));
     }
+    // Build 1057: a run that can't make its date offers the fix itself.
+    // "Plan from today" opens the run with its steps re-dated from today
+    // (the run page's own rsReplan); nothing is kept until Save there.
+    let hasSty = true; try { hasSty = !fn('rsStyle') || !!window.rsStyle(po); } catch(e){}
+    if (ch && ch.tone === 'bad' && hasSty && fn('rsOpen') && fn('rsReplan') && po.inStockBy) {
+      more.unshift.apply(more, [{ label: 'Open run', run: then(() => window.rsOpen(po.id)) }].concat(more.length ? ['-'] : []));
+      VN.sheet(runName(r.run), body, { action: { label: 'Plan from today', run: then(() => { window.rsOpen(po.id); setTimeout(() => { try { window.rsReplan(); } catch(e){} }, 250); }) }, more });
+      return;
+    }
     VN.sheet(runName(r.run), body, fn('rsOpen') ? { action: { label: 'Open run', run: then(() => window.rsOpen(po.id)) }, more } : (body.appendChild(actsNode(more.filter(x => x !== '-'))), {}));
   }
   function addSheet(){
