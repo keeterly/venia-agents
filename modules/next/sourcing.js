@@ -269,7 +269,8 @@
       + fact('On order', r.oo.qty, u, { extra: r.oo.draft > 0 ? (r.oo.draft >= r.oo.qty ? 'draft, not placed' : num(r.oo.draft) + ' ' + unitWord(u) + ' in draft') : '' })
       + (r.vendor ? '<div class="vn-row vn-src-fact"><span>To order</span><span class="vn-rt">The factory buys it</span></div>'
         : fact('To order', r.toOrder, u, { tone: 'short', none: r.need > 0 ? 'Covered' : '—', extra: r.toOrder > 0 && r.rollsTo ? plural(r.rollsTo, 'roll', 'rolls') + (r.roll.price > 0 ? ', ' + money(r.rollsTo * r.roll.price) : '') + ', ' + num(r.rollsOver) + ' ' + unitWord(u) + ' left over' : (r.toOrder > 0 && r.cost > 0 ? 'about ' + money(r.toOrder * r.cost) : '') }))
-      + '<div class="vn-row vn-src-fact"><span>Lead time' + (l && l.from === 'supplier' ? '<small>the supplier\'s usual</small>' : '') + '</span><span class="vn-rt"><b>' + esc(l ? leadTxt(l) : 'Not set') + '</b></span></div>'
+      + (l ? '<div class="vn-row vn-src-fact"><span>Lead time' + (l.from === 'supplier' ? '<small>the supplier\'s usual</small>' : '') + '</span><span class="vn-rt"><b>' + esc(leadTxt(l)) + '</b></span></div>'
+        : '<button type="button" class="vn-row vn-src-fact vn-src-unset" data-act="open"><span>Lead time</span><span class="vn-rt"><b>Not set</b><i class="vn-src-chev"></i></span></button>')   // Build 1072
       + '</div>';
     const lines = r.e.lines.slice().sort((a, b) => b.qty - a.qty);
     h += '<div class="vn-sec">Used in</div>';
@@ -314,7 +315,10 @@
      what is on file and Edit in "…". */
   function plainMatHtml(m){
     const l = leadOf(m), cost = parseFloat(m.costPerUnit) || 0, u = unitWord(m.unit || '');
-    const row = (k, v) => v ? '<div class="vn-row vn-src-fact"><span>' + esc(k) + '</span><span class="vn-rt"><b>' + esc(v) + '</b></span></div>' : '';
+    // Build 1072: a "Not set" row opens Edit material, so it can be filled in where it is missing.
+    const row = (k, v) => !v ? '' : v === 'Not set'
+      ? '<button type="button" class="vn-row vn-src-fact vn-src-unset" data-act="open"><span>' + esc(k) + '</span><span class="vn-rt"><b>Not set</b><i class="vn-src-chev"></i></span></button>'
+      : '<div class="vn-row vn-src-fact"><span>' + esc(k) + '</span><span class="vn-rt"><b>' + esc(v) + '</b></span></div>';
     let h = '<div class="vn-src-sub">' + esc([m.type || '', m.supplier || 'No supplier'].filter(Boolean).join(' · ')) + '</div>';
     h += '<div class="vn-list">' + row('Price', cost > 0 ? '$' + cost.toFixed(2) + (u ? ' / ' + u : '') : 'Not set') + row('Lead time', l ? leadTxt(l) : 'Not set')
       + row('Width', m.width || '') + row('Minimum order', m.moq ? String(m.moq) : '') + row('Content', m.content || '') + '</div>';
@@ -465,6 +469,7 @@
     const body = VN.sheet(m.name || 'Material', forHtml + plainMatHtml(m), { more });
     if (body && typeof window.vnBsHere === 'function') window.vnBsHere('material', id, m.name || '', body);   // Build 855: the pencil knows
     if (gs.length && body) body.addEventListener('click', ev => { const b = ev.target.closest('[data-g]'); if (b) window.vnBsOpenGoalFrom(b.getAttribute('data-g')); });
+    if (body) body.addEventListener('click', ev => { if (!ev.target.closest('[data-act="open"]')) return; VN.closeSheet(); call('openMatModal', id); });   // Build 1072
   }
   /* Build 878: a run whose product is no longer on file can't open its run
      page (the classic page needs the product), so it kept asking for fabric
@@ -550,8 +555,69 @@
         else if (r.e.noUse.length) { t = 'No amount per piece'; tone = 'warn'; }
       }
       tag(c, 'vn-src-mline', t, tone);
+      // Build 1073: a swatch photo that fails to load shows the fabric's colour instead of a broken picture.
+      const img = $('img.mat-swatch', c);
+      if (img && !img.__vnFb) {
+        img.__vnFb = true;
+        const fb = () => swatchFallback(img, id);
+        if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) fb(); else img.addEventListener('error', fb, { once: true });
+      }
     });
   }
+  function swatchFallback(img, id){
+    if (!img.isConnected) return;
+    const m = matById(id) || {};
+    let html = '';
+    try { if (typeof window.matSwatchBlock === 'function' && String(m.colors || m.color || '').trim()) html = window.matSwatchBlock(m, '#e6e6e3'); } catch(e){}
+    const d = document.createElement('div');
+    if (html) d.innerHTML = html;
+    const chip = d.firstElementChild && d.firstElementChild.classList.contains('mat-swatch') ? d.firstElementChild : null;
+    const el = chip || Object.assign(document.createElement('div'), { className: 'mat-swatch vn-src-noswatch', textContent: String(m.name || '?').trim().charAt(0).toUpperCase() });
+    el.classList.add('vn-src-swfb');
+    img.replaceWith(el);
+  }
+  /* Build 1070: a fabric order opened in the new design reads "<fabric>
+     from <mill>" with its number under it. While it is a draft, Next step
+     has one button, Place the order: it sets the order's own Status to
+     Placed, fills its empty Ex-factory date from the lead time (and says
+     so), and presses the order's own Save. Nothing changes until that tap.
+     Log a roll waits until the order is placed. */
+  function decoratePo(id){
+    const m = document.getElementById('po-modal'); if (!m || !document.documentElement.classList.contains('vn-on')) return;
+    const po = ((window.STATE && STATE.pos) || []).find(p => p && p.id === id); if (!po || po.type !== 'fabric') return;
+    const mat = matById(po.materialId);
+    const t = $('.modal-title', m);
+    if (t && t.dataset.vnPo !== id) { t.dataset.vnPo = id; t.innerHTML = esc((mat && mat.name) || 'Fabric') + (po.vendor ? ' from ' + esc(po.vendor) : '') + '<small class="vn-src-pocode">' + esc(id) + '</small>'; }
+    if (po.status !== 'draft') return;
+    $$('button[onclick*="vnRollLog"]', m).forEach(b => { b.hidden = true; b.style.setProperty('display', 'none', 'important'); });
+    const body = $('.modal-body', m); if (!body || $(':scope > .vn-src-next', body)) return;
+    const sel = $('#po-status', m), exf = $('#po-exfactory', m), saveB = $('button[onclick^="poSave("]', m);
+    if (!sel || !saveB || !$('option[value="placed"]', sel)) return;
+    const vs = (window.STATE && STATE.vendors) || [];
+    const v = vs.find(x => x && ((po.vendorId && x.id === po.vendorId) || (po.vendor && String(x.name || '').trim().toLowerCase() === String(po.vendor).trim().toLowerCase())));
+    const l = (mat && leadOf(mat)) || (v && parseInt(v.lead, 10) > 0 ? { days: parseInt(v.lead, 10), from: 'supplier' } : null);
+    const when = () => { if (!l) return ''; const d = new Date(); d.setDate(d.getDate() + l.days); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+    const nice = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    const fill = exf && !exf.value && l ? when() : '';
+    const p = document.createElement('div'); p.className = 'vn-src-next vn-src-ponext';
+    p.innerHTML = '<div class="vn-src-next-t"><span>Next step</span><b>' + esc('Place it with ' + (po.vendor || 'the mill')) + '</b><small>' + esc('It is counted as on order, but the mill does not have it yet.' + (fill ? ' Expected by ' + nice(fill) + ', from the ' + l.days + '-day lead time. Change the Ex-factory date below if they say otherwise.' : '')) + '</small></div>'
+      + '<button type="button" class="vn-src-next-b">Place the order</button>';
+    $('button', p).addEventListener('click', () => {
+      sel.value = 'placed';
+      if (exf && !exf.value && fill) exf.value = fill;
+      saveB.click();
+    });
+    body.insertBefore(p, body.firstChild);
+  }
+  function hookPo(){
+    const f = window.poOpenModal;
+    if (typeof f !== 'function' || f.__vnSrcPo) return;
+    const g = function(id){ const r = f.apply(this, arguments); try { if (id) decoratePo(id); } catch(e){ console.warn('[VN sourcing] po', e); } return r; };
+    g.__vnSrcPo = true; window.poOpenModal = g;
+  }
+  hookPo();
+  if (document.readyState !== 'complete') window.addEventListener('load', hookPo);
+
   function vendorHtml(v, line){
     const row = (k, val, raw) => val ? '<div class="vn-row vn-src-fact"><span>' + esc(k) + '</span><span class="vn-rt">' + (raw ? val : esc(val)) + '</span></div>' : '';
     const region = typeof window.vendorRegion === 'function' ? window.vendorRegion(v) : '';
@@ -560,9 +626,46 @@
     h += '<div class="vn-list">' + row('Contact', v.contact || '') + row('Email', okEm ? '<a href="mailto:' + esc(em) + '">' + esc(em) + '</a>' : esc(em), true)
       + row('Lead time', v.lead ? v.lead + ' days' : '') + row('Minimum order', v.moq ? String(v.moq) : '') + '</div>';
     if (line) h += '<div class="vn-src-note">' + line + '</div>';
+    h += vendorWork(v);
     if (v.notes) h += '<div class="vn-sec">Notes</div><div class="vn-src-note">' + esc(v.notes) + '</div>';
     return h;
   }
+  /* Build 1071: what this supplier has of ours right now. A factory lists
+     its open runs (product, units, the run's own state word, ex-factory);
+     a mill lists its open fabric orders. Each row opens its run or order.
+     Read only. */
+  function vendorWork(v){
+    const nm = String(v.name || '').trim().toLowerCase();
+    const mine = po => po && ((v.id && po.vendorId === v.id) || (nm && String(po.vendor || '').trim().toLowerCase() === nm));
+    const open = po => ['received', 'cancelled'].indexOf(po.status) < 0;
+    const all = ((window.STATE && STATE.pos) || []).filter(po => po && open(po));
+    // A run on the LA route is made by several shops, one work order a step.
+    const steps = po => (po.work || []).filter(w => mine(w)).map(w => ({ marker: 'Marker', cut: 'Cut', sew: 'Sew', dye: 'Dye or wash', finish: 'Finish' })[w.step] || w.step).filter(Boolean);
+    const runs = all.filter(po => po.kind === 'restock' && (mine(po) || steps(po).length));
+    const fab = all.filter(po => mine(po) && (po.type === 'fabric' || po.type === 'trim'));
+    const dt = d => { const x = String(d || '').slice(0, 10); if (!/^\d{4}-\d\d-\d\d$/.test(x)) return ''; return new Date(x + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); };
+    let h = '';
+    if (runs.length) {
+      h += '<div class="vn-sec">Making now <b>' + runs.length + '</b></div><div class="vn-list vn-src-acts">' + runs.slice(0, 12).map(po => {
+        const name = runName(po.id) || 'Production run';
+        const col = String((((po.items || [])[0]) || {}).colorway || '').trim();
+        const word = safe(() => window.rsStateWord(po), '') || statusTxt(po.status);
+        const st = mine(po) ? [] : steps(po);
+        const sub = [st.length ? st.join(', ') : '', col, (parseInt(po.units, 10) || 0) ? po.units + ' units' : '', word].filter(Boolean).join(' · ');
+        const ex = dt(po.exFactory);
+        return '<button type="button" class="vn-row" data-wrun="' + esc(po.id) + '"><span class="vn-src-nm"><b>' + esc(name) + '</b><small>' + esc(sub) + '</small></span><span class="vn-rt">' + (ex ? '<small>Ex-factory</small><b>' + esc(ex) + '</b>' : '') + '</span><i class="vn-src-chev"></i></button>';
+      }).join('') + '</div>' + (runs.length > 12 ? '<div class="vn-src-note">And ' + (runs.length - 12) + ' more in Production.</div>' : '');
+    }
+    if (fab.length) {
+      h += '<div class="vn-sec">Open orders <b>' + fab.length + '</b></div><div class="vn-list vn-src-acts">' + fab.slice(0, 12).map(po => {
+        const m = matById(po.materialId);
+        return '<button type="button" class="vn-row" data-po="' + esc(po.id) + '"><span class="vn-src-nm"><b>' + esc((m && m.name) || 'Fabric') + '</b><small>' + esc([num(parseFloat(po.qty) || 0) + ' ' + unitWord(po.unit || (m && m.unit) || ''), po.total > 0 ? money(po.total) : ''].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt' + (po.status === 'draft' ? ' vn-src-draft' : '') + '">' + esc(statusTxt(po.status)) + '</span><i class="vn-src-chev"></i></button>';
+      }).join('') + '</div>';
+    }
+    if (!h && /factory/i.test(v.type || '')) h = '<div class="vn-src-note">Nothing in production with them right now.</div>';
+    return h;
+  }
+  function safe(f, d){ try { const r = f(); return r == null ? d : r; } catch(e){ return d; } }
   function openVendor(id){
     const v = ((window.STATE && STATE.vendors) || []).find(x => x && x.id === id); if (!v) { call('openVendorModal', id); return; }
     const card = $$('#vendor-grid .vendor-card').find(c => $('[onclick*="openVendorModal(\'' + id + '\')"]', c));
@@ -573,7 +676,11 @@
     more.push(arch ? { label: 'Restore', run: () => { VN.closeSheet(); call('vendorRestore', id); } } : { label: 'Archive', run: () => { VN.closeSheet(); call('vendorArchive', id); } });
     const opts = { more };
     if (po && !arch) opts.action = { label: 'Purchase order', run: () => { VN.closeSheet(); call('generatePO', id); } };
-    VN.sheet(v.name || 'Supplier', vendorHtml(v, vl ? vl.innerHTML : ''), opts);
+    const body = VN.sheet(v.name || 'Supplier', vendorHtml(v, vl ? vl.innerHTML : ''), opts);
+    if (body) body.addEventListener('click', ev => {   // Build 1071
+      const r = ev.target.closest('[data-wrun]'); if (r) { const rid = r.dataset.wrun; VN.closeSheet(); call('rsOpen', rid); return; }
+      const p = ev.target.closest('[data-po]'); if (p) { const pid = p.dataset.po; VN.closeSheet(); call('poOpenModal', pid); }
+    });
   }
   function paintSuppliers(){
     const grid = document.getElementById('vendor-grid'); if (!grid) return;
