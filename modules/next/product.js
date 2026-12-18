@@ -1841,7 +1841,7 @@
         ['Edit details', () => call('dpEdit')],
         ['Move to the next stage', () => { const a = panelBtn('#dp-advance-btn'); if (a) a.click(); }],
         ['Move back a stage', () => { const a = panelBtn('#dp-back-btn'); if (a) a.click(); }],
-        ['Start production', () => startProd({ sid: dp.sid || ST().currentStyleId, season: (styleById(dp.sid || ST().currentStyleId) || {}).season || '' })]
+        ['Start production', () => { const sid = dp.sid || ST().currentStyleId; startProd(sid ? { sid, season: (styleById(sid) || {}).season || '' } : undefined); }]
       ];
       const frag = document.createElement('div'); frag.className = 'vn-dp-mi';
       items.forEach(([label, run]) => {
