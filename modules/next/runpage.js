@@ -35,8 +35,152 @@
     if (!on()) return;
     const m = document.getElementById('rs-modal'); if (!m || m.__vnRp === m.innerHTML.length) return;
     const d = rsd(); if (!d) return;
-    head(m, d); late(m); todo(m, d); orders(m, d); steps(m); saveState(m, d);
+    head(m, d); late(m); todo(m, d); orders(m, d); steps(m); try { tna(m, d); } catch(e){ console.warn('[VN runpage] tna', e); } saveState(m, d);
     m.__vnRp = m.innerHTML.length;
+  }
+
+  /* ── Builds 1075-1078: the T&A calendar ────────────────────────────────
+     1075: a milestone with no owner shows who the run itself names for it,
+     in grey (Work orders for marker/cut/sew/dye/finish, the factory on a
+     factory run, the mill on the run's fabric order for fabric steps). It
+     is shown, not stored, until someone picks an owner.
+     1076: the owner cell is one tap: a menu right there, with that name
+     first, then the people, then only suppliers who do that kind of work,
+     then "Someone else". A pick goes through the milestone's own owner box
+     and rsRefresh, so it is saved with the run, like a typed owner.
+     1077: a click on an empty row of the calendar adds a 3-day block that
+     ends on the day clicked (rsGanttDates, the bars' own setter); drag its
+     edges after. Done milestones and switched-off steps take no block.
+     1078: "+ Add a milestone" is a line at the foot of the calendar; it
+     sends the classic Add form, which stays the only writer. */
+  const WORK_OF = { marker: 'marker', cut: 'cut', sew: 'sew', dye: 'dye', finish: 'finish' };
+  const FABRIC_STEPS = { sourced: 1, fabricOrd: 1, fabricIn: 1, atCutter: 1 };
+  const FACTORY_STEPS = { techpack: 1, pp: 1, poPlaced: 1, cut: 1, dye: 1, top: 1, packed: 1, exf: 1, sew: 1, finish: 1, qc: 1 };
+  const vendors = () => ((window.STATE && STATE.vendors) || []).filter(v => v && v.name && !v.archived);
+  const vName = (id, name) => { const v = id && vendors().find(x => x.id === id); return (v && v.name) || String(name || '').trim(); };
+  function suggestOwner(d, k){
+    const step = WORK_OF[k];
+    if (step && Array.isArray(d.work)) {
+      const w = d.work.find(x => x && x.step === step && (x.vendorId || x.vendor));
+      if (w) return { name: vName(w.vendorId, w.vendor), from: 'Work orders' };
+    }
+    if (k === 'dye' && d.dyeHouse && d.dyeHouse !== 'none' && d.dyeHouse !== 'factory') {
+      const n = vName(d.dyeHouse, ''); if (n) return { name: n, from: 'the dye house' };
+    }
+    if (FABRIC_STEPS[k]) {
+      const ids = d.fabricPoIds || [];
+      const mills = ((window.STATE && STATE.pos) || []).filter(p => p && ids.indexOf(p.id) >= 0 && p.type === 'fabric' && p.vendor).map(p => String(p.vendor).trim());
+      const uniq = mills.filter((x, i) => mills.indexOf(x) === i);
+      if (uniq.length) return { name: uniq[0] + (uniq.length > 1 ? ' +' + (uniq.length - 1) : ''), pick: uniq[0], from: 'the fabric order' };
+    }
+    if (FACTORY_STEPS[k] && d.maker !== 'cmt') {
+      const n = vName(d.vendorId, d.vendor); if (n) return { name: n, from: 'the factory' };
+    }
+    return null;
+  }
+  const kindFits = (v, k) => {
+    const t = String(v.type || '');
+    if (FABRIC_STEPS[k]) return /fabric|mill/i.test(t);
+    if (k === 'trimsOrd') return /trim|label/i.test(t);
+    if (k === 'dye') return /dye|wash/i.test(t);
+    if (WORK_OF[k] || FACTORY_STEPS[k]) return /factory|manufactur|atelier|sew|cut|contract|finish|press|marker/i.test(t);
+    return false;
+  };
+  function ownerItems(d, k, input){
+    const set = (name) => {
+      input.value = name;
+      try { window.rsGanttOwnerChanged(input); } catch(e){}
+      try { window.rsRefresh(); } catch(e){}
+    };
+    const items = [], seen = {};
+    const add = (name, label) => { const n = String(name || '').trim(); if (!n || seen[n.toLowerCase()]) return; seen[n.toLowerCase()] = 1; items.push({ label: label || n, run: () => set(n) }); };
+    const sug = suggestOwner(d, k);
+    if (sug) add(sug.pick || sug.name, (sug.pick || sug.name) + ' · from ' + sug.from);
+    (Array.isArray(d.work) ? d.work : []).forEach(w => { if (w && (w.vendorId || w.vendor)) add(vName(w.vendorId, w.vendor)); });
+    const vset = {}; vendors().forEach(v => { vset[v.name.toLowerCase()] = 1; });
+    let people = [];
+    try { people = (window.rsOwnerNames ? window.rsOwnerNames(d) : []).filter(n => !vset[String(n).toLowerCase()]); } catch(e){}
+    if (!people.length) people = ['Keeter', 'Christine'];
+    people.forEach(n => add(n));
+    vendors().filter(v => kindFits(v, k)).slice(0, 6).forEach(v => add(v.name));
+    if (items.length) items.push('-');
+    items.push({ label: 'Someone else…', run: () => {
+      const box = document.createElement('div'); box.className = 'vn-rp-ownerbox';
+      box.innerHTML = '<input type="text" class="vn-input" maxlength="80" placeholder="Name" aria-label="Owner">';
+      const inp = $('input', box); inp.value = input.value || '';
+      inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); const v = inp.value.trim(); VN.closeSheet(); if (v) set(v); } });
+      VN.sheet('Who owns it', box, { action: { label: 'Save', run: () => { const v = inp.value.trim(); if (v) set(v); } } });
+      setTimeout(() => { try { inp.focus(); } catch(e){} }, 60);
+    } });
+    if (String(input.value || '').trim()) items.push({ label: 'Clear the owner', run: () => set('') });
+    return items;
+  }
+  const isoAdd = (iso, n) => { const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+  function tna(m, d){
+    const g = $('.rs-gantt', m); if (!g || g.__vnTna) return; g.__vnTna = true;
+    // 1075 + 1076: the owner cell.
+    $$('.rs-g-owner', g).forEach(cell => {
+      const k = String(cell.id || '').replace(/^rs-g-owner-/, ''); if (!k) return;
+      const input = document.getElementById('rs-mso-' + k);
+      if (!input) return;   // a step that's off has no owner box
+      const has = String(input.value || '').trim();
+      const sug = has ? null : suggestOwner(d, k);
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'rs-g-owner vn-rp-owner' + (sug ? ' vn-rp-owner-sug' : has ? '' : ' vn-rp-owner-none');
+      b.id = cell.id;
+      b.textContent = has || (sug ? sug.name : 'Add');
+      b.title = sug ? 'From ' + sug.from + '. Tap to confirm or change' : 'Choose who owns it';
+      b.setAttribute('aria-label', 'Owner: ' + (has || (sug ? sug.name + ', suggested' : 'none')));
+      b.addEventListener('click', ev => { ev.stopPropagation(); VN.menu(b, ownerItems(d, k, input)); });
+      cell.replaceWith(b);
+    });
+    // 1077: click an empty row to add a block.
+    const tr = $('.rs-g-track', g);
+    const first = tr && tr.dataset.first, span = tr && Number(tr.dataset.span);
+    if (first && span > 0) {
+      $$('.rs-g-axis', g).forEach(ax => {
+        const row = ax.closest('.rs-g-row'); const nm = row && $('.rs-g-name', row);
+        const k = nm && String(nm.id || '').replace(/^rs-g-edit-/, '');
+        const date = document.getElementById('rs-ms-' + k), done = document.getElementById('rs-msd-' + k);
+        if (!k || !date || date.disabled || (done && done.checked)) return;
+        ax.classList.add('vn-rp-addable');
+        ax.title = 'Click to add a time block';
+        const ghost = document.createElement('i'); ghost.className = 'vn-rp-ghost'; ghost.setAttribute('aria-hidden', 'true');
+        const dayW = 100 / span;
+        ghost.style.width = (3 * dayW) + '%';
+        ax.appendChild(ghost);
+        const dayAt = ev => { const r = ax.getBoundingClientRect(); if (!r.width) return null; const x = Math.min(Math.max(ev.clientX - r.left, 0), r.width); return Math.round(x / r.width * span); };
+        ax.addEventListener('pointermove', ev => { const n = dayAt(ev); if (n == null) return; ghost.style.left = Math.max(0, (n - 2) * dayW) + '%'; ghost.style.display = 'block'; });
+        ax.addEventListener('pointerleave', () => { ghost.style.display = 'none'; });
+        ax.addEventListener('click', ev => {
+          const n = dayAt(ev); if (n == null) return;
+          const end = isoAdd(first, n), start = isoAdd(end, -2);
+          try { window.rsGanttDates(k, start, end); } catch(e){ console.warn('[VN runpage] block', e); }
+        });
+      });
+    }
+    // 1078: + Add a milestone at the foot of the calendar.
+    const form = $('form[onsubmit^="rsGanttAdd"]', m), det = form && form.closest('details');
+    const inner = $('.rs-g-in', g);
+    if (form && inner && !$('.vn-rp-addms', inner)) {
+      const row = document.createElement('div'); row.className = 'vn-rp-addms';
+      row.innerHTML = '<input type="text" maxlength="100" placeholder="+ Add a milestone" aria-label="Add a milestone">';
+      const inp = $('input', row);
+      inp.addEventListener('keydown', ev => {
+        if (ev.key !== 'Enter') return; ev.preventDefault();
+        const v = inp.value.trim(); if (!v) return;
+        const fi = $('input[name="name"]', form); if (!fi) return;
+        fi.value = v;
+        try { form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); } catch(e){}
+      });
+      inner.appendChild(row);
+      form.classList.add('vn-rp-hide');
+      if (det) {
+        const sm = $('summary', det);
+        const hiddenOnes = $$('.rs-step', det).length;
+        if (!hiddenOnes) det.classList.add('vn-rp-hide');
+        else if (sm) sm.textContent = 'Restore a milestone (' + hiddenOnes + ')';
+      }
+    }
   }
 
   /* the head: ✕, status line, one main button, "…" */
