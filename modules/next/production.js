@@ -726,7 +726,7 @@
     if (sea === null) {
       const c = {}; let rowsBy = {};
       seasonsAll().forEach(x => { try { rowsBy[x] = window.ppRows(x).filter(r => r.toPlan > 0 && !r.run && !r.s.ppHold).length; } catch(e){ rowsBy[x] = 0; } });
-      return '<p class="vn-pp-psub">Which season is it for?</p><div class="vn-list">' + seasonsWithNone().map(x => '<button type="button" class="vn-row vn-pp-allrow" data-sea="' + esc(x) + '"><span class="vn-pp-sn"><b>' + esc(x || 'No season') + '</b><small>'
+      return '<p class="vn-pp-what">Makes a new run, Getting ready, for each product you pick. Nothing is ordered or sent.</p><p class="vn-pp-psub">Which season is it for?</p><div class="vn-list">' + seasonsWithNone().map(x => '<button type="button" class="vn-row vn-pp-allrow" data-sea="' + esc(x) + '"><span class="vn-pp-sn"><b>' + esc(x || 'No season') + '</b><small>'
         + esc(x ? (rowsBy[x] ? plural2(rowsBy[x], 'product') + ' to make with no run yet' : 'Nothing waiting in the plan') : 'A run outside every season plan, for one piece or a few') + '</small></span><i aria-hidden="true">›</i></button>').join('') + '</div>';
     }
     const R = startRows(sea);
@@ -739,13 +739,22 @@
       return '<div class="vn-row vn-pp-strow" data-sid="' + esc(x.id) + '"><span class="vn-pp-sn"><b>' + esc(x.name || 'Untitled') + '</b><small>' + esc([x.fabric, x.colors, R.plan[x.id] ? 'plan says ' + R.plan[x.id] : '', zs ? 'sizes ' + zs : ''].filter(Boolean).join(' · ')) + '</small>'
         + (note ? '<small class="vn-pp-stnote">' + esc(note) + '</small>' : '') + '</span><span class="vn-rt"><input type="number" min="0" inputmode="numeric" class="vn-pp-extra vn-pp-stq" value="' + (v || '') + '" placeholder="0" aria-label="How many ' + esc(x.name || '') + '"></span></div>';
     };
-    return '<p class="vn-pp-psub">' + esc(sea || 'No season') + ' · <button type="button" class="vn-link" data-a="st-sea">Change season</button></p>'
-      + (shown.length ? '<div class="vn-list">' + shown.map(row).join('') + '</div>' : '<div class="vn-pp-empty">Nothing waiting in the plan. Find a product below.</div>')
+    return '<p class="vn-pp-what">Makes a new run, Getting ready, for each product you pick. Nothing is ordered or sent.</p>'
+      + '<p class="vn-pp-psub">' + esc(sea || 'No season') + ' · <button type="button" class="vn-link" data-a="st-sea">Change season</button></p>'
+      + (shown.length ? '<div class="vn-list">' + shown.map(row).join('') + '</div>' : '<div class="vn-pp-empty">' + (sea ? 'Every ' + esc(sea) + ' product the plan asks for already has a run. Search below to add another.' : 'Search below for the product to make.') + '</div>')
       + '<input type="search" class="vn-pp-oneq vn-pp-stsearch" placeholder="Add another product" aria-label="Add another product" autocomplete="off" value="' + esc(START.q) + '">'
       + '<p class="vn-pp-fnote">New runs start as Getting ready. Confirm each one on its page once it\u2019s agreed with whoever makes it.</p>';
   }
   function startSheet(o){
     o = o || {};
+    // Build 1079: asked from one product with no number, its open run in
+    // that season opens instead (Keeter Dec 18 got an empty sheet on the
+    // Lewis Pant, which already had its run). No product: the season step.
+    if (o.sid && !(o.qty > 0)) {
+      let run = null; try { run = fn('ppRunFor') ? window.ppRunFor(o.sid, o.season != null ? o.season : '') : null; } catch(e){ run = null; }
+      if (run && run.id) { try { window.showToast('It already has a run for ' + (String(run.season || '').trim() || 'no season') + '. Opening it.'); } catch(e){} call('rsOpen', run.id); return; }
+    }
+    if (!o.sid && o.season === '') o.season = null;
     START.season = o.season != null ? String(o.season).trim() : (allSea() ? null : (season() || null));
     START.qty = {}; START.q = ''; START.sizes = {};
     if (o.sid && o.sizes) START.sizes[o.sid] = o.sizes;
