@@ -76,7 +76,7 @@
      records, filters and handlers are unchanged. */
   const plainPr = (t) => String(t || '')
     .replace(/garments?/gi, (m) => (m[0] === 'G' ? 'Item' : 'item') + (/s$/i.test(m) ? 's' : ''))
-    .replace(/\bpieces\b/gi, 'items').replace(/\bpiece\b/gi, 'item').replace(/\bworking pull\b/gi, 'working send').replace(/\bpulls\b/g, 'sends').replace(/\bpull\b/g, 'send');
+    .replace(/\bpieces\b/gi, 'items').replace(/\bpiece\b/gi, 'item').replace(/\bworking pull\b/gi, 'working loan').replace(/\bpulls\b/g, 'loans').replace(/\bpull\b/g, 'loan');
   function pullFilter(c){
     const on = c && $('.ag-sec-head .ag-pill.ag-pill-active[onclick^="agPrPullsFilter"]', c);
     const m = on && /agPrPullsFilter\('([a-z]+)'/.exec(on.getAttribute('onclick'));
@@ -102,17 +102,23 @@
   const outValue = (p) => stillOut(p).reduce((a, i) => a + (parseFloat(i.retail) || 0), 0);
   const inDays = (d) => d === 0 ? 'today' : d === 1 ? 'tomorrow' : d > 1 ? 'in ' + d + ' days' : '';
   const signed = (p) => !!(p && p.signature);
+  /* Build 1081: a loan reads as back on the day its last piece came back,
+     not the day it was marked returned (Emmy's: pieces Sep 12, marked Nov 20). */
+  function backDay(p){
+    const t = itemsOf(p).map(i => String(i.returnedAt || '')).filter(x => !isNaN(Date.parse(x))).sort();
+    return t.length && itemsOf(p).every(i => i.returned) ? t[t.length - 1] : (p && p.returnedAt) || '';
+  }
   /* late first (most late first), then out by soonest return date, then
      drafts, then returned (latest first) */
   function dueRank(p){
     if (p.status === 'active') { const d = daysLeft(p); return isLate(p) ? [0, d] : [1, d == null ? 9e6 : d]; }
     if (p.status === 'draft') return [2, 0];
-    return [3, -(Date.parse(p.returnedAt || p.updatedAt || p.createdAt || 0) || 0)];
+    return [3, -(Date.parse(backDay(p) || p.updatedAt || p.createdAt || 0) || 0)];
   }
   const byDue = (a, b) => { const x = dueRank(a), y = dueRank(b); return x[0] - y[0] || x[1] - y[1]; };
   function rowRt(p){
     const d = daysLeft(p);
-    if (p.status === 'returned') return ['Returned', p.returnedAt ? prDate(p.returnedAt) : '', ''];
+    if (p.status === 'returned') { const bd = backDay(p); return ['Returned', bd ? prDate(bd) : '', '']; }
     if (p.status === 'draft') return ['Draft', 'not out yet', ''];
     if (isLate(p)) return [plural(Math.abs(d), 'day') + ' late', p.returnDate ? 'was due ' + prDate(p.returnDate) : '', ' vn-late'];
     if (p.returnDate) return ['Due ' + prDate(p.returnDate), inDays(d), d != null && d <= 3 ? ' vn-pr-soon' : ''];
@@ -185,10 +191,10 @@
   function startHTML(){
     return '<div class="vn-pr-start"><b>Keep track of press</b><p>The samples you lend, the stories you pitch and the coverage that runs, in one place.</p>'
       + '<ol class="vn-pr-first">'
-      + '<li><b>Lend samples</b><span>Who has which items, and the date they come back.</span></li>'
+      + '<li><b>Loan samples</b><span>Who has which items, and the date they come back.</span></li>'
       + '<li><b>Pitch a story</b><span>To an editor or writer, with a date to follow up.</span></li>'
       + '<li><b>Log coverage</b><span>When the story runs, with its link.</span></li>'
-      + '</ol><div class="vn-pr-start-b"><button type="button" class="vn-pri" data-act="send">+ Pull</button>'
+      + '</ol><div class="vn-pr-start-b"><button type="button" class="vn-pri" data-act="send">+ Loan samples</button>'
       + '<button type="button" class="vn-pr-ghost" data-act="pitch">+ New pitch</button>'
       + '<button type="button" class="vn-pr-ghost" data-act="cov">+ Log coverage</button></div></div>';
   }
@@ -206,8 +212,8 @@
     // pill under the line that says what is out, opening a short menu.
     const fo = opts.find(o => o[0] === f) || opts[opts.length - 1];
     h += '<div class="vn-pr-fbar"><button type="button" class="vn-pr-fpill' + (fo[0] === 'all' ? '' : ' on') + '" data-fmenu="1" aria-haspopup="menu">'
-      + esc(fo[0] === 'all' ? 'All sends' : fo[1]) + ' <span>' + fo[2] + '</span></button></div>';
-    prOpts = opts.map(o => ({ label: (o[0] === 'all' ? 'All sends' : o[1]) + '  ' + o[2], on: o[0] === f, k: o[0] }));
+      + esc(fo[0] === 'all' ? 'All loans' : fo[1]) + ' <span>' + fo[2] + '</span></button></div>';
+    prOpts = opts.map(o => ({ label: (o[0] === 'all' ? 'All loans' : o[1]) + '  ' + o[2], on: o[0] === f, k: o[0] }));
     const cards = $$('#ag-pr-pulls-list .pr-pull-card', c);
     const rows = cards.map(card => {
       const id = (/prOpenDetail\('([^']+)'\)/.exec(card.getAttribute('onclick') || '') || [])[1];
@@ -216,7 +222,7 @@
     }).filter(Boolean).sort((a, b) => byDue(a.p, b.p));
     if (rows.length) h += '<div class="vn-list">' + rows.map(r => pullRow(r.p, r.card)).join('') + '</div>';
     else {
-      const empty = !all.length ? 'No samples out yet. Use + Pull when you lend or gift items to press or stylists.'
+      const empty = !all.length ? 'No samples out yet. Use + Loan samples when you loan or gift items to press or stylists.'
         : f === 'active' ? 'Nothing is out right now.' : f === 'overdue' ? 'Nothing is late.' : 'Nothing here.';
       h += '<div class="vn-pr-quiet">' + esc(empty)
         + (f !== 'all' && all.length ? ' <button type="button" class="vn-pr-link" data-f="all">Show all ' + all.length + '</button>' : '') + '</div>';
@@ -236,7 +242,7 @@
     const lede = $$('.ag-nfc-lede div', bar).filter(d => !d.querySelector('div'));
     box.innerHTML = '<p class="vn-pr-p"><b>' + esc(plainPr(txt(lede[1]).replace(/^TAP A GARMENT TAG/i, 'Tap an item tag'))) + '</b><br>' + esc(plainPr(txt(lede[2])).replace(/ below so /, ' so ')) + '</p>'
       + '<div class="vn-list">' + $$('.ag-nfc-actions button', bar).map((b, i) => '<button type="button" class="vn-row" data-i="' + i + '">' + esc(txt(b).replace(/^🏷\s*/, '')) + '<span class="vn-pr-chev" aria-hidden="true">›</span></button>').join('') + '</div>'
-      + '<p class="vn-pr-p vn-pr-dim">Taps log to one send of samples: set it from its row’s “…”.</p>';
+      + '<p class="vn-pr-p vn-pr-dim">Taps log to one loan: set it from its row’s “…”.</p>';
     box.addEventListener('click', ev => { const r = ev.target.closest('[data-i]'); if (!r) return; const b = $$('.ag-nfc-actions button', bar)[+r.dataset.i]; VN.closeSheet(); if (b) b.click(); VN.schedule(); });
     VN.sheet('Item tags', box);
   }
@@ -415,6 +421,58 @@
       if (/^· \d{1,2}\/\d{1,2}\/\d{4}/.test(tx)) sp.textContent = '· ' + prDate(g.at) + (g.remote ? ' · remotely' : '');
     });
   }
+  /* Build 1083: Log coverage from a loan whose samples are back. The
+     classic form opens with the outlet, the type and the pieces filled in;
+     window.__prCovPull tells its Save which loan the story came from (kept
+     as pullId on the new entry). Nothing is saved until Save. */
+  function covFromLoan(p){
+    try { closeModal('pr-detail-modal'); } catch(e){}
+    openCoverageModal();
+    window.__prCovPull = p.id;
+    setTimeout(() => {
+      const put = (id, v) => { const el = document.getElementById(id); if (el && v && !el.value) el.value = v; };
+      put('cov-outlet', p.publication || p.client || '');
+      put('cov-styles', [...new Set(itemsOf(p).map(i => String(i.name || i.styleName || '').trim()).filter(Boolean))].join(', '));
+      const ty = document.getElementById('cov-type');
+      if (ty && /celeb/i.test(p.pullType || '')) ty.value = 'celebrity';
+      const o = document.getElementById('cov-headline'); if (o) try { o.focus(); } catch(e){}
+    }, 0);
+  }
+  /* Build 1082: the payment line under a loan says it once ("Paid $257 by
+     Stripe, Aug 30") and its buttons sit in "…". Display only: each line of
+     "…" clicks the sheet's own classic button, kept hidden. While something
+     is still to do (unpaid, a hold to release) its main button stays out. */
+  const PAY_DONE = ['paid', 'void', 'waived', 'uncollectible', 'released', 'captured'];
+  function payTidy(body, p){
+    const blk = $$(':scope > div', body).filter(d => $('button[onclick^="prOpenPayment("]', d)).pop();
+    if (!blk) return;
+    const pay = p.payment || {}, done = PAY_DONE.includes(pay.status || 'none');
+    setCls(blk, 'vn-pr-pay', true);
+    const line = blk.firstElementChild, btnBox = line && line.nextElementSibling;
+    if (line && pay.status === 'paid' && !line.__vn1082) {
+      line.__vn1082 = true;
+      const amt = pay.amountPaid != null ? Number(pay.amountPaid) : (pay.amount || p.feeAmount || 0);
+      const how = pay.paidAt ? 'by Stripe' : pay.method ? 'by ' + cap(pay.method) : '';
+      const when = pay.paidAt ? prDate(pay.paidAt) : '';
+      line.innerHTML = '<span class="vn-pr-paid">Paid ' + esc(money0(amt)) + '</span>' + ((how || when) ? ' <span class="vn-pr-payw">' + esc([how, when].filter(Boolean).join(', ')) + '</span>' : '');
+    } else if (line) $$('span', line).forEach(sp => { if (/^\s*·\s*checked /.test(sp.textContent || '')) sp.remove(); });
+    if (!btnBox) return;
+    const btns = $$(':scope > button:not(.vn-pr-paymore)', btnBox);
+    const keep = done ? null : btns.find(b => /^prOpenPayment\(/.test(b.getAttribute('onclick') || ''));
+    btns.forEach(b => setCls(b, 'vn-pr-off', b !== keep));
+    const rest = btns.filter(b => b !== keep);
+    let more = $(':scope > .vn-pr-paymore', btnBox);
+    if (!rest.length) { if (more) more.remove(); return; }
+    if (!more) {
+      more = document.createElement('button'); more.type = 'button'; more.className = 'vn-pr-paymore'; more.textContent = '…'; more.setAttribute('aria-label', 'Payment actions');
+      more.addEventListener('click', ev => {
+        ev.stopPropagation();
+        const list = $$(':scope > button.vn-pr-off', btnBox);
+        VN.menu(more, list.map(b => ({ label: txt(b).replace(/^[^A-Za-z0-9]+/, '').replace(/^Update Payment$/, 'Update payment'), run: () => b.click() })));
+      });
+      btnBox.appendChild(more);
+    }
+  }
   function sheetPanel(){
     const body = document.getElementById('pr-detail-body'); if (!body) return;
     const H = document.documentElement;
@@ -426,12 +484,19 @@
     if (!p) { if (old) old.remove(); return; }
     const n = itemsOf(p).length, left = stillOut(p).length, d = daysLeft(p);
     let st;
-    if (p.status === 'returned' || (p.status === 'active' && n && !left)) st = { text: n ? 'All ' + plural(n, 'item') + ' are back' : 'These samples are back', sub: p.returnedAt ? 'Returned ' + prDate(p.returnedAt) + '.' : '' };
+    if (p.status === 'returned' || (p.status === 'active' && n && !left)) {
+      const bd = backDay(p);
+      const ran = safe(() => (STATE.prCoverage || []).some(c => c && c.pullId === p.id), false);
+      st = { text: n ? 'All ' + plural(n, 'item') + ' are back' : 'These samples are back', sub: bd ? 'Back ' + prDate(bd) + '.' : '' };
+      // Build 1083: did it run? Log the story against this loan.
+      if (!ran && has('openCoverageModal')) { st.sub = (st.sub ? st.sub + ' ' : '') + 'Did it run? Log the story here when it does.'; st.label = 'Log coverage'; st.act = 'cov'; }
+    }
     else if (p.status === 'draft') st = { text: 'This draft is not out yet', sub: 'Finish it and mark it as out when the samples leave.', label: 'Finish it', act: 'edit' };
     else if (isLate(p)) st = { text: plural(left, 'item') + ' ' + (left === 1 ? 'is ' : 'are ') + plural(Math.abs(d), 'day') + ' late', sub: 'Due back ' + prDate(p.returnDate) + (left < n ? ', ' + (n - left) + ' of ' + n + ' back so far' : '') + '. Tap Return on each item as it comes back.', label: 'Go to items', act: 'items', late: true };
     else if (p.returnDate) st = { text: plural(left, 'item') + ' due back ' + prDate(p.returnDate), sub: [cap(inDays(d)), left < n ? (n - left) + ' of ' + n + ' back so far' : '', 'Tap Return on each item as it comes back.'].filter(Boolean).join('. ').replace('..', '.'), label: 'Go to items', act: 'items' };
     else st = { text: plural(left, 'item') + ' out, no return date', sub: 'Add a return date with Edit in More.', label: 'Go to items', act: 'items' };
     try { tidySheet(body, p); } catch(e){ console.warn('[VN press] tidy sheet', e); }
+    try { payTidy(body, p); } catch(e){ console.warn('[VN press] payment', e); }
     try { backOnRow(body, p, left); } catch(e){ console.warn('[VN press] back on', e); }
     if (p.pullDate && st.sub !== undefined && left) st.sub = 'Went out ' + prDate(p.pullDate) + '. ' + st.sub;
     const sig = p.id + '|' + JSON.stringify(st);
@@ -445,6 +510,8 @@
       if (st.act === 'items') {
         const b = $$('#pr-detail-body button[onclick^="prReturnItem("]')[0];
         if (b) { b.scrollIntoView({ block: 'center', behavior: 'smooth' }); try { b.focus({ preventScroll: true }); } catch(e){} }
+      } else if (st.act === 'cov') {
+        covFromLoan(p);
       } else if (st.act === 'edit') {
         const f = document.getElementById('pr-detail-foot');
         const b = f && $$('button', f).find(x => (x.getAttribute('onclick') || '').indexOf("openPrCart('" + p.id + "')") >= 0);
@@ -492,7 +559,7 @@
     const t = document.getElementById('pr-cart-title'); if (!t) return;
     const w = (t.textContent || '').trim();
     const m = /^Edit Pull\s*[—-]\s*(.+)$/.exec(w);
-    const want = w === 'New Press Pull' ? 'New pull' : m ? 'Edit pull for ' + m[1] : '';
+    const want = w === 'New Press Pull' ? 'Loan samples' : m ? 'Edit loan for ' + m[1] : '';
     if ((t.getAttribute('data-vn-t') || '') !== want) { if (want) t.setAttribute('data-vn-t', want); else t.removeAttribute('data-vn-t'); }
   }
   (function watchCart(){
@@ -513,6 +580,8 @@
       .sort((a, b) => Date.parse(a.followUpDate) - Date.parse(b.followUpDate))[0];
     if (fu) return { text: 'Follow up with ' + pub(fu), sub: [fu.subject || '', 'follow-up was due ' + prDate(fu.followUpDate)].filter(Boolean).join(' · '), label: 'Open', run: () => openPitchModal(fu.id) };
     const dr = all.filter(p => p.status === 'draft').sort((a, b) => (Date.parse(b.updatedAt || b.createdAt || 0) || 0) - (Date.parse(a.updatedAt || a.createdAt || 0) || 0))[0];
+    // Build 1085: a draft with no address can't be sent yet; say what it needs.
+    if (dr && !String(dr.email || '').trim()) return { text: 'Add who the ' + pub(dr) + ' pitch goes to', sub: (dr.subject ? dr.subject + '. ' : '') + 'It has no email address yet.', label: 'Open', run: () => openPitchModal(dr.id) };
     if (dr) return { text: 'Send the ' + pub(dr) + ' pitch', sub: (dr.subject ? dr.subject + '. ' : '') + 'It is a draft: once it has gone, tap Mark sent.', label: 'Open', run: () => openPitchModal(dr.id) };
     const live = all.filter(p => ['sent', 'opened'].includes(p.status)).length;
     if (live) return { text: 'Waiting on ' + plural(live, 'reply', 'replies'), sub: 'Follow-up dates show here when they come due.' };
@@ -541,7 +610,7 @@
     const p = safe(() => (STATE.prPitches || []).find(x => x && x.id === id), null); if (!p) { if (has('openPitchModal')) openPitchModal(id); return; }
     const row = (k, v) => v ? '<div class="vn-row vn-pr-fact"><span>' + esc(k) + '</span><span class="vn-rt">' + esc(v) + '</span></div>' : '';
     let h = '<div class="vn-pr-sub">' + esc([PSTAT[p.status] || cap(p.status || ''), p.subject || ''].filter(Boolean).join(' · ')) + '</div>';
-    h += '<div class="vn-list">' + row('Contact', p.contact || '') + row('Sent', p.sentAt ? prDate(p.sentAt) : '') + row('Follow up', p.followUpDate ? prDate(p.followUpDate) : '') + '</div>';
+    h += '<div class="vn-list">' + row('Contact', p.contact || '') + row('Email', p.email || (p.status === 'draft' ? 'None yet' : '')) + row('Sent', p.sentAt ? prDate(p.sentAt) : '') + row('Follow up', p.followUpDate ? prDate(p.followUpDate) : '') + '</div>';
     const st = PSTEP[p.status];
     const more = [{ label: 'Open the pitch', run: () => { VN.closeSheet(); if (has('openPitchModal')) openPitchModal(id); } }];
     if (['sent', 'opened'].includes(p.status)) more.push({ label: 'Draft a follow-up', run: () => { VN.closeSheet(); if (has('prDraftFollowUp')) prDraftFollowUp(id); } });
@@ -562,6 +631,18 @@
       }, true);
     }
     if (list) $$('.ag-pitch-card', list).forEach(k => setCls(k, 'vn-g-row', true));   // Build 868: gestures
+    // Build 1085: a follow-up day that has passed reads as late, while the
+    // pitch is still open (not published or passed).
+    if (list) $$('.ag-pitch-card', list).forEach(k => {
+      const id = (/openPitchModal\('([^']+)'\)/.exec(k.getAttribute('onclick') || '') || [])[1];
+      const pt = id && safe(() => (STATE.prPitches || []).find(x => x && x.id === id), null);
+      const due = pt && pt.followUpDate && !['published', 'passed'].includes(pt.status) && Date.parse(pt.followUpDate + (String(pt.followUpDate).length === 10 ? 'T23:59:59' : '')) < Date.now();
+      $$('*', k).forEach(el => {
+        if (el.children.length) return;
+        const t = (el.textContent || '').trim();
+        if (/^Follow-up /.test(t) && due) { const w = 'Follow-up was due ' + prDate(pt.followUpDate); if (t !== w) el.textContent = w; setCls(el, 'vn-pr-late', true); }
+      });
+    });
     // Filters that fit: only the ones with something in them (and the one chosen).
     const all = safe(() => (STATE.prPitches || []).filter(Boolean), []), now = Date.now();
     const n = { all: all.length, active: all.filter(p => ['sent', 'opened', 'replied'].includes(p.status)).length, draft: all.filter(p => p.status === 'draft').length,
@@ -597,6 +678,10 @@
     if (kinds.size === 1) setCls(box, 'vn-pr-onekind', true);
     // Its buttons are the app's own; the list redraws behind, so the sheet closes after one.
     box.addEventListener('click', ev => { if (ev.target.closest('button')) setTimeout(() => VN.closeSheet(), 0); });
+    // Build 1080: the ideas speak of loans, like the rest of Press.
+    const tw = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); const tn = [];
+    while (tw.nextNode()) tn.push(tw.currentNode);
+    tn.forEach(t => { const w = plainPr(t.data); if (w !== t.data) t.data = w; });
     const n = $$('.pr-sug-row', box).length;
     VN.sheet(plural(n, 'story idea'), box);
   }
@@ -644,7 +729,7 @@
     if (anchor && pane.previousElementSibling !== anchor) anchor.insertAdjacentElement('afterend', pane);
     else if (!anchor && pane.parentElement !== c) c.appendChild(pane);
     pane.__named = named;
-    const html = '<div class="vn-pr-namedh">Named on your sample pulls</div><div class="vn-list">'
+    const html = '<div class="vn-pr-namedh">Named on your sample loans</div><div class="vn-list">'
       + named.map((x, i) => '<div class="vn-row vn-pr-namedr"><span class="vn-pr-main">' + esc(x.name)
         + (x.outlet ? '<small>' + esc(x.outlet) + '</small>' : '') + '</span>'
         + '<button type="button" class="vn-pr-add" data-i="' + i + '">Add</button></div>').join('') + '</div>';
@@ -657,7 +742,7 @@
     const em = $('#pr-editors-list > div', c);
     const named = pullNames();
     if (none && em && !em.children.length) setTxt(em, named.length
-      ? 'No contacts yet. The people below are named on your sample pulls. Add the ones you want to keep.'
+      ? 'No contacts yet. The people below are named on your sample loans. Add the ones you want to keep.'
       : 'No contacts yet. Add the editors and stylists you work with.');
     pullNamesPane(c, named);
     $$('.pr-ed-bar .ag-pill', c).forEach(b => {
@@ -675,7 +760,8 @@
     const reach = cv.reachEstimate >= 1e6 ? (cv.reachEstimate / 1e6).toFixed(1) + 'M' : cv.reachEstimate >= 1000 ? Math.round(cv.reachEstimate / 1000) + 'k' : '';
     let h = '<div class="vn-pr-sub"><b class="vn-pr-hl">' + esc(cv.headline || '') + '</b>' + (cv.journalist ? esc(cv.journalist) : '') + '</div>';
     h += '<div class="vn-list">' + row('Type', cap(cv.type || '')) + row('Published', cv.publishDate ? prDate(cv.publishDate) : '') + row('Reach', reach)
-      + row('Featured', (cv.stylesFeature || []).join(', ')) + row('Celebrity', cv.celebRef || '') + '</div>';
+      + row('Featured', (cv.stylesFeature || []).join(', ')) + row('Celebrity', cv.celebRef || '')
+      + row('From the loan to', cv.pullId ? safe(() => { const pl = pulls().find(x => x.id === cv.pullId); return pl ? (pl.client || pl.invoiceNo || '') : ''; }, '') : '') + '</div>';
     const url = /^https?:\/\//.test(String(cv.url || '')) ? String(cv.url) : '';
     const more = [{ label: 'Edit', run: () => { VN.closeSheet(); if (has('openCoverageModal')) openCoverageModal(id); } },
       { label: 'Draft follow-on pitches', run: () => { VN.closeSheet(); if (has('prLeverageHit')) prLeverageHit(id); } },
@@ -712,7 +798,7 @@
   function prAfter(sc){
     wireGestures();
     watch('pr');
-    $$('.ag-actions button[onclick^="openPrCart"]', sc).forEach(b => { if (b.getAttribute('aria-label') !== '+ Pull') b.setAttribute('aria-label', '+ Pull'); });
+    $$('.ag-actions button[onclick^="openPrCart"]', sc).forEach(b => { if (b.getAttribute('aria-label') !== '+ Loan samples') b.setAttribute('aria-label', '+ Loan samples'); });
     const s = section('pr');
     if (sc.dataset.vnPr !== s) sc.dataset.vnPr = s;
     tidyPress(sc, s);
