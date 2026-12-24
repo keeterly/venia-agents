@@ -625,7 +625,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
           const words = (arr, map) => { const out = []; (arr || []).forEach(k => (map[k] || []).forEach(w => { if (out.indexOf(w) < 0) out.push(w); })); return out.join(', '); };
           const give = { make: words(a.makes, ABOUT_MAKE), where: words(a.sells, ABOUT_WHERE) };
           Object.keys(give).forEach(id => {
-            const cur = A && A[id], has = cur && String(cur.a || '').trim();
+            const cur = A && A[id], has = cur && (String(cur.a || '').trim() || cur.na || cur.skip);
             if (!give[id] || has) return;
             if (!S.brPrefs.answers || typeof S.brPrefs.answers !== 'object' || Array.isArray(S.brPrefs.answers)) S.brPrefs.answers = {};
             S.brPrefs.answers[id] = { at: new Date().toISOString(), a: give[id] }; changed = true;

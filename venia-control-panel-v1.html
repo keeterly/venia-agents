@@ -10012,7 +10012,11 @@ function moduleAssemble(rows, base, brandCtx){
   (rows || []).forEach(r => {
     if (!r || !r.data) return;
     if (MODULES[r.module] && MODULES[r.module].project) { if (r.data.styles) projected = true; }
-    else if (r.module === 'product') owned = true;
+    else if (r.module === 'product') {
+      owned = true;
+      // Build 1094: the business name exactly as the cloud has it (veniaIsVenia).
+      try { window.__veniaCloudBrand = String(((r.data.careDefaults || {}).brand) || '').trim(); } catch(e){}
+    }
   });
   const ordered = (rows || []).slice().sort((a, b) =>
     (MODULES[(a || {}).module] && MODULES[(a || {}).module].project ? 0 : 1) -
@@ -19339,6 +19343,7 @@ function mmTypeChanged() {
   try {
     const u = document.getElementById('mm-unit'), t = (document.getElementById('mm-type') || {}).value || '';
     if (!u) return;
+    if (String((document.getElementById('mm-id') || {}).value || '')) return;   // a saved material keeps its unit
     const cloth = /^(fabric|lining)$/i.test(t), cur = String(u.value || '').trim().toLowerCase();
     if (cloth && (cur === '' || cur === 'pcs')) u.value = 'yd';
     else if (!cloth && (cur === '' || cur === 'yd')) u.value = 'pcs';
@@ -27636,7 +27641,7 @@ function tpReadiness(s){
   const ops = (s.sewOps||[]).filter(o => String(o.loc||'').trim() || String(o.ins||'').trim());
   const items = [
     { sec:'sk',   label:'Front and back flats',       ok: !!(sk.front && sk.back) },
-    { sec:'ov',   label:'Primary fabric',             ok: !!String(s.fabric||'').trim() || bom.length > 0 },  // Build 1092: a fabric on the materials list counts
+    { sec:'ov',   label:'Primary fabric',             ok: !!String(s.fabric||'').trim() || bom.some(b => { const m = b.matId ? (STATE.materials||[]).find(x => x.id === b.matId) : null; return /^fabric$/i.test(b.lineType||'') || (m && m.type === 'Fabric'); }) },  // Build 1092: a fabric (not only a lining) on the materials list counts
     { sec:'ov',   label:'Size range',                 ok: expandSizes(s.sizes||'').length > 0 },
     { sec:'ov',   label:'Factory assigned',           ok: !!String(s.vendor||'').trim() },
     { sec:'bom',  label:'Fabric on the BOM',          ok: (typeof tpBomFabricNames === 'function' ? tpBomFabricNames(s) : []).length > 0 },
@@ -28280,7 +28285,7 @@ function careLabelOf(code){ const c=CARE_SYMBOLS[code]; return c?c.label:code; }
 // Drying is one decision: choosing a tumble mode clears any natural-dry mode and vice versa.
 function careExcl(code){ const f=String(code).split('.')[0]; return (f==='tumble'||f==='dry')?'dry':f; }
 function _careLabelDefault(){ return {fiber:'',fiberAuto:false,codes:[],coo:'',size:'',additional:'',standardOverride:'',story:'',format:'',sizePreset:'',labelW:0,labelH:0}; }
-function careCfg(){ return Object.assign({brand:'VENIA',rn:'',defaultCoo:'',standard:'both',labelW:40,labelH:60,logoUrl:'',includeSize:true,footer:'',tagline:'',website:'',format:'single',sizePreset:''}, STATE.careDefaults||{}); }
+function careCfg(){ return Object.assign({brand:((typeof veniaIsVenia !== 'function' || veniaIsVenia()) ? 'VENIA' : ''),rn:'',defaultCoo:'',standard:'both',labelW:40,labelH:60,logoUrl:'',includeSize:true,footer:'',tagline:'',website:'',format:'single',sizePreset:''}, STATE.careDefaults||{}); }
 // Common woven-label sizes (mm). 'narrow' matches VENIA's current woven label.
 const CARE_SIZES=[
   {key:'std',    label:'Standard · 40 × 60 mm', w:40, h:60},
@@ -33427,7 +33432,9 @@ function prRepaintLists() {
 
 function prIsHoldOnly(p) {
   const pay = (p && p.payment) || {};
-  if (pay.stripeInvoiceId || pay.status === 'invoiced') return false;
+  if (pay.stripeInvoiceId || pay.status === 'invoiced' || pay.type === 'charge') return false;
+  // A flat or percent fee is still owed, whatever was put on a card beside it.
+  if (p && (p.feeType === 'flat' || p.feeType === 'percent') && Number(p.feeAmount) > 0) return false;
   return pay.type === 'hold' || (p && p.feeType === 'deposit');
 }
 function prOwedDue(p) {
@@ -45865,8 +45872,9 @@ async function agentSend(key, message, shown) {
   SK.greeted = true;
   // Build 1093: a button may pass the short line the person sees (shown);
   // Enigma still gets the full instruction (message).
-  skAppend('user', (typeof shown === 'string' && shown.trim()) ? shown : message);
-  SK.history.push(skTurn('user', message));
+  const disp = (typeof shown === 'string' && shown.trim()) ? shown : '';
+  skAppend('user', disp || message);
+  SK.history.push(disp ? skTurn('user', message, { disp: disp }) : skTurn('user', message));
   if (SK.history.length > 40) SK.history = SK.history.slice(-40);
   const think = skMakeWorking('Enigma', skWorkSteps(message, key));
   body.appendChild(think); body.scrollTop = body.scrollHeight;
@@ -47196,16 +47204,18 @@ function veniaIsVenia(){
   try { const S = window.STATE || {}; const cd = S.careDefaults || (S.product && S.product.careDefaults) || {}; name = String(cd.brand || '').trim(); } catch(e){}
   if (name) return /^venia\b/i.test(name);
   if ((window.VENIA_TENANT || 'main') !== 'main') return false;
-  // Build 1094: VENIA's own workspace has its name saved, so a workspace with
-  // no name is another brand's and never gets VENIA's voice or wording. Two
-  // cases can't read the name and keep the old answer: the workspace hasn't
-  // loaded yet, and a person with no access to Product, where the name is kept.
+  // Build 1094: with no name on this device, only what is positively known
+  // says "not VENIA": a plan without Product, or the cloud's Product row read
+  // here and carrying no VENIA name. A workspace that hasn't loaded, or a
+  // person who can't read Product (where the name is kept), keeps the old answer.
   try {
-    if (!window.__veniaBooted) return true;
-    const roles = window.VENIA_MY_ROLES;
-    if (veniaModuleEntitled('product') && roles && !roles.product) return true;
-  } catch(e){ return true; }
-  return false;
+    const e = window.VENIA_ENTITLED;
+    if (e && e.product === false) return false;   // VENIA's plan always has Product
+    // The name as the cloud's own Product row has it (moduleAssemble), once
+    // that row has been read on this device. Until then, nothing is known.
+    if (typeof window.__veniaCloudBrand === 'string') return /^venia\b/i.test(window.__veniaCloudBrand);
+  } catch(e){}
+  return true;
 }
 window.veniaIsVenia = veniaIsVenia;
 // The title a NEW tone document gets: VENIA's own, or this brand's.
@@ -50624,7 +50634,7 @@ function prRefreshOverview() {
         const out = (p.items || []).filter(i => i && !i.returned);
         const left = pullDaysLeft(p);
         const pay = p.payment || {};
-        const feeOwed = Number(p.feeAmount) > 0 && ['paid', 'captured'].indexOf(pay.status) < 0;
+        const feeOwed = Number(p.feeAmount) > 0 && ['paid', 'captured'].indexOf(pay.status) < 0 && !prIsHoldOnly(p);
         let what = '', tone = 'var(--muted)', rank = 9;
         if (pullIsOverdue(p)) { what = (-left) + 'd late back'; tone = 'var(--red)'; rank = 0; }
         else if (left !== null && left <= 3 && out.length) { what = left === 0 ? 'due back today' : left === 1 ? 'due back tomorrow' : 'due back in ' + left + 'd'; tone = 'var(--amber)'; rank = 1; }
@@ -51968,7 +51978,7 @@ function socBar(f){
     const at = (typeof mkSocialUndoAt === 'function') ? mkSocialUndoAt() : 0, left = 20000 - (Date.now() - at);
     if (undo && at) {
       if (left <= 0) undo = '';
-      else { clearTimeout(window.__socUndoT); window.__socUndoT = setTimeout(function(){ try { if (!SOC.sel.length) socRender(); } catch(e){} }, left + 50); }
+      else { clearTimeout(window.__socUndoT); window.__socUndoT = setTimeout(function(){ try { if (!SOC.sel.length) { const b = document.querySelector('#cp-screen-mk .soc-bar'); if (b) b.remove(); } } catch(e){} }, left + 50); }
     }
   } catch(e){}
   if (!n) {
@@ -60506,7 +60516,7 @@ function slOpenLinesheetModal() {
   if (!season) { try { season = (rpSeasons() || [])[0] || ''; } catch(e){} }
   // Build 1089: with nothing in the catalogue there is no sheet to build; say so.
   try {
-    const n = (typeof slLsStyles === 'function' ? (slLsStyles() || []).length : 0) + ((window.goodsLink && window.goodsLink.lsRows) ? (window.goodsLink.lsRows(false) || []).length : 0);
+    const n = (VeniaOS.get('core.catalog') || []).filter(s => s && s.status !== 'archived').length + ((window.goodsLink && window.goodsLink.ready) ? (window.goodsLink.ready() || []).length : 0);
     if (!n) { showToast('Nothing to put on a line sheet yet. Add a product first.', 'warning'); return; }
   } catch(e){}
   agentSend('sl','Generate a complete ' + (season ? season + ' ' : '') + 'wholesale line sheet. For each active style' + (season ? ' in ' + season : '') + ' include: style number, name, brief description in VENIA voice, wholesale price, retail price, colors, sizes, MOQ, and estimated delivery. Format as clean text, ready to paste into a document.');

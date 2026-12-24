@@ -177,7 +177,7 @@
     if (w.length === 1) return w[0].slice(0, 2).toUpperCase();
     return w.slice(0, 3).map(x => x[0]).join('').toUpperCase();
   }
-  function brandName(){ try { return typeof window.veniaBrandName === 'function' ? window.veniaBrandName() : ''; } catch(e){ return ''; } }
+  function brandName(){ try { const n = typeof window.veniaBrandName === 'function' ? window.veniaBrandName() : ''; return n === 'Your brand' ? '' : n; } catch(e){ return ''; } }
   function prefix(){ return trim(prefs().codePrefix) || initials(brandName()); }
   function nextNo(pfx){
     let n = num((prefs().lastNo || {})[pfx]);

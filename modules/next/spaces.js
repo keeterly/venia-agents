@@ -182,7 +182,7 @@
   // Build 787: the name is edited here, in Settings. It is still kept where
   // labels and drafts already read it (veniaBrandName), saved by the care
   // label form's own handler, only when the person taps Save.
-  const usedName = () => ownName() || safe(() => window.veniaBrandName ? window.veniaBrandName() : '', '') || '';
+  const usedName = () => { const n = ownName() || safe(() => window.veniaBrandName ? window.veniaBrandName() : '', '') || ''; return n === 'Your brand' ? '' : n; };   // Build 1094: the stand-in is never offered as the name
   function openName(){
     const cur = usedName();
     const body = document.createElement('div');

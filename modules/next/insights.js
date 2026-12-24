@@ -666,5 +666,5 @@
 
   VN.insights = { analyze, data: () => D, open: () => { ins = true; fresh = true; paintNow(); }, load, context,
     // Build 937: Social's post sheet and grid read these.
-    postResult, postResultHtml, ratioWord, ensure: () => { if (!loading && (!D || Date.now() - Date.parse(D.fetchedAt) > STALE)) load(false); } };
+    postResult, postResultHtml, ratioWord, ensure: () => { if (!loading && (!D || Date.now() - Date.parse(D.fetchedAt) > STALE) && Date.now() - lastTry > RETRY) load(false); } };
 })();
