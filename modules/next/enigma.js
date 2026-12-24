@@ -34,11 +34,13 @@
     pr:   ['Which samples are due back?', 'Write 3 editor pitches', 'Who should we pitch next?'],
     cmd:  ['Which bills are due this month?', 'Where did the money go last month?', 'Can we afford a new sample run?'],
     mk:   ['Plan this week’s posts', 'Write captions for the next post', 'What’s missing before posts go out?'],
-    br:   ['Where is VENIA positioned?', 'Review the brand kit', 'Direction for next season?'],
+    br:   ['Where is {brand} positioned?', 'Review the brand kit', 'Direction for next season?'],
     set:  ['What isn’t connected yet?', 'Who has access?', 'How do I connect the bank?'],
     gd:   ['Which products are low on stock?', 'What should I reorder?', 'Summarize sales by product']
   };
-  const ideasFor = () => IDEAS[H.dataset.vnScreen] || IDEAS.cp;
+  // Build 1094: an idea that names the brand names this workspace's brand.
+  const brandNm = () => { try { const n = typeof window.veniaBrandName === 'function' ? window.veniaBrandName() : 'VENIA'; return n === 'Your brand' ? 'the brand' : n; } catch(e){ return 'VENIA'; } };
+  const ideasFor = () => (IDEAS[H.dataset.vnScreen] || IDEAS.cp).map(t => t.replace('{brand}', brandNm()));
 
   /* ── hooks into the classic dock ─────────────────────────────────────── */
   function hook(name, wrap){
@@ -405,7 +407,7 @@
     const chips = items.map(it => {
       const K = RK[it.kind]; let rec = null;
       try { rec = K.find ? K.find(it.name) : null; } catch(e){}
-      const label = it.kind === 'brand' && /^voice$/i.test(it.name) ? 'VENIA voice'
+      const label = it.kind === 'brand' && /^voice$/i.test(it.name) ? (brandNm() === 'the brand' ? 'Brand voice' : brandNm() + ' voice')
         : it.kind === 'page' ? (it.name ? 'This page: ' + it.name.replace(/^this page:?\s*/i, '') : 'This page')
         : (it.name || K.word);
       return '<span class="vn-rd-s' + (rec ? ' is-open' : '') + '" data-k="' + esc(it.kind) + '" data-n="' + esc(it.name) + '"' + (rec ? ' data-id="' + esc(rec.id) + '"' : '') + '>'

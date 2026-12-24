@@ -73,7 +73,7 @@
       ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
       : { type: 'image', source: { type: 'base64', media_type: /png|webp|gif/.test(type) ? type : 'image/jpeg', data } };
     const cl = cats();
-    const sys = 'You read receipts and invoices for the bookkeeping of VENIA, a small fashion label. '
+    const sys = 'You read receipts and invoices for the bookkeeping of ' + ((() => { try { return typeof window.veniaIsVenia !== 'function' || window.veniaIsVenia(); } catch(e){ return true; } })() ? 'VENIA, a small fashion label' : (() => { try { return (typeof window.veniaBrandName === 'function' && window.veniaBrandName()) || 'VENIA'; } catch(e){ return 'VENIA'; } })() + ', a small business') + '. '
       + 'Read the attached receipt exactly as printed and return ONLY one JSON object, no prose and no code fence, with these keys: '
       + '"merchant" (the business name as printed), "date" (YYYY-MM-DD, the purchase date), "currency" (ISO code, USD unless another is printed), '
       + '"subtotal", "tax", "tip", "shipping", "discount", "total" (numbers, null if not printed; total is what was charged), '

@@ -54,7 +54,7 @@
   async function read(blob){
     if (!has('callClaude')) throw new Error('Enigma is not connected on this device');
     const data = await b64(blob);
-    const sys = 'You read the tag or label on a roll of fabric that has arrived at VENIA, a small fashion label. '
+    const sys = 'You read the tag or label on a roll of fabric that has arrived at ' + ((() => { try { return typeof window.veniaIsVenia !== 'function' || window.veniaIsVenia(); } catch(e){ return true; } })() ? 'VENIA, a small fashion label' : (() => { try { return (typeof window.veniaBrandName === 'function' && window.veniaBrandName()) || 'VENIA'; } catch(e){ return 'VENIA'; } })()) + '. '
       + 'Read the tag exactly as printed and return ONLY one JSON object, no prose and no code fence, with these keys: '
       + '"rollNo" (the roll or piece number as printed, as text, null if none), "lot" (a lot, batch or dye lot number if printed, else null), '
       + '"length" (the length of fabric on the roll as a number, null if not printed), "lengthUnit" ("yd" or "m", as printed), '

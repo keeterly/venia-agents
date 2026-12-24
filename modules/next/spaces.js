@@ -522,7 +522,7 @@
     }).join('');
     return '<p class="vn-mods-intro">Each module adds a set of tools. Hide the ones you don’t use: they leave your menu on this device, and nothing in them is lost.</p>'
       + (VN.aboutBusiness ? '<button type="button" class="vn-btn vn-mods-about" data-about="1">Suggest modules for my business</button>' : '')
-      + (M.some(m => !modsOn(m.id) && (m.id !== 'goods' || (typeof window.goodsPlanOff === 'function' && window.goodsPlanOff()))) ? '<p class="vn-mods-intro">A module marked Off isn’t part of your plan yet. To add one, ask VENIA to switch it on.</p>' : '')
+      + (M.some(m => !modsOn(m.id) && (m.id !== 'goods' || (typeof window.goodsPlanOff === 'function' && window.goodsPlanOff()))) ? '<p class="vn-mods-intro">A module marked Off isn’t part of your plan yet. To add one, ask ' + ((() => { try { return typeof window.veniaIsVenia !== 'function' || window.veniaIsVenia(); } catch(e){ return true; } })() ? 'VENIA' : 'coreOS') + ' to switch it on.</p>' : '')
       + '<div class="vn-mods-grid">' + cards + '</div>'
       + '<button type="button" class="vn-mods-tech" data-tech="1" aria-expanded="' + techOpen + '">'
       + '<span>Technical detail</span><span class="vn-chev" aria-hidden="true">' + (techOpen ? '⌃' : '›') + '</span></button>';
