@@ -217,7 +217,7 @@
     const gcd = (a, b) => { while (b) { const t = a % b; a = b; b = t; } return a; };
     const nz = keys.map(k => parseInt(sz[k], 10) || 0).filter(n => n > 0);
     const g = nz.length ? nz.reduce((a, b) => gcd(a, b)) : 0;
-    const brand = (((STATE.careDefaults || {}).brand) || 'VENIA');
+    const brand = (((STATE.careDefaults || {}).brand) || (() => { try { const n = (typeof window.veniaBrandName === 'function' && window.veniaBrandName()) || 'VENIA'; return n === 'Your brand' ? '' : n; } catch(e){ return 'VENIA'; } })());
     const vend = id => ((STATE.vendors || []).find(v => v.id === id) || {}).name || '';
     const cmt = fn('rsMaker') && rsMaker(d) === 'cmt';
     const cutW = (d.work || []).find(w => w.step === 'cut');

@@ -758,8 +758,12 @@
   function suggestFor(t){
     const k = safe(() => finMerchantKey(t.desc), ''); if (!k) return '';
     const n = {};
+    // Build 1091: only this payee's lines going the same way count, so money
+    // going out is never suggested as Income because the payee usually pays in.
+    const out = (t.amount || 0) < 0;
     ((window.STATE || {}).finTxns || []).forEach(x => {
       if (!x || x === t || x.status === 'void') return;
+      if (((x.amount || 0) < 0) !== out) return;
       const c = safe(() => finTxnCat(x), ''); if (!c) return;
       if (safe(() => finMerchantKey(x.desc), '') !== k) return;
       n[c] = (n[c] || 0) + 1;

@@ -58,13 +58,20 @@
   }
   // The Settings > Modules button (classic table and new-design card).
   window.goodsSwitchHtml = function(isOn){
+    // Build 1088: no button where the plan says Goods is off.
+    try { if (!isOn && window.goodsPlanOff && window.goodsPlanOff()) return ''; } catch(e){}
     return ' <button type="button" class="gd-switch' + (isOn ? ' on' : '') + '" onclick="goodsSetOn(' + (isOn ? 'false' : 'true') + ')"'
       + ' aria-pressed="' + (isOn ? 'true' : 'false') + '">' + (isOn ? 'Turn off' : 'Turn on') + '</button>';
   };
+  // Build 1088: true only when the plan row itself says Goods is off.
+  window.goodsPlanOff = function(){ try { const e = window.VENIA_ENTITLED; return !!(e && e.goods === false); } catch(e){ return false; } };
   // THE SWITCH. Only ever called from a tap on that button.
   window.goodsSetOn = function(want){
     want = !!want;
     if (!canSwitch()) { toast('Only the people who run this workspace can switch modules on or off.', 'warning'); return; }
+    // Build 1088: where the plan says Goods is off, the switch can't turn it
+    // on (veniaModuleEntitled reads the plan first), so say so and write nothing.
+    if (want && window.goodsPlanOff()) { toast('Goods isn’t part of this workspace’s plan yet.', 'warning'); return; }
     const st = S();
     const prev = (st.moduleSwitches && typeof st.moduleSwitches === 'object' && !Array.isArray(st.moduleSwitches)) ? st.moduleSwitches : {};
     st.moduleSwitches = Object.assign({}, prev, { goods: { on: want, at: new Date().toISOString(), by: who() } });
@@ -170,7 +177,7 @@
     if (w.length === 1) return w[0].slice(0, 2).toUpperCase();
     return w.slice(0, 3).map(x => x[0]).join('').toUpperCase();
   }
-  function brandName(){ try { return typeof window.veniaBrandName === 'function' ? window.veniaBrandName() : ''; } catch(e){ return ''; } }
+  function brandName(){ try { const n = typeof window.veniaBrandName === 'function' ? window.veniaBrandName() : ''; return n === 'Your brand' ? '' : n; } catch(e){ return ''; } }
   function prefix(){ return trim(prefs().codePrefix) || initials(brandName()); }
   function nextNo(pfx){
     let n = num((prefs().lastNo || {})[pfx]);
@@ -805,6 +812,9 @@
     on: () => on(),
     find: id => (on() ? byId(id) : null),
     ready: () => (on() ? items().filter(isReady).sort(byCode) : []),
+    // Build 1089: the ones still being set up, and what each still needs.
+    notReady: () => (on() ? items().filter(it => !isReady(it)).sort(byCode) : []),
+    needs: it => (it ? needsWords(it) : ''),
     // Rows for a NEW export or freeze. Published (frozen) sheets are never
     // touched: they keep the rows they were frozen with.
     lsRows: withCost => (on() ? items().filter(it => isReady(it) && it.lsOff !== true).sort(byCode).map(it => lsRow(it, !!withCost)) : []),

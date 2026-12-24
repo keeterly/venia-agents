@@ -527,7 +527,9 @@
      use it. It only changes what the next tap stamps. */
   let backFor = '';
   function backOnRow(body, p, left){
-    let row = $(':scope > .vn-pr-backon', body);
+    // Build 1090: the row sits inside the sheet's inner block, so look there
+    // too; looking only at the top level added a second row on every repaint.
+    let row = $('.vn-pr-backon', body);
     if (!(p.status === 'active' && left)) { if (row) row.remove(); if (backFor === p.id) { window.__prBackOn = ''; backFor = ''; } return; }
     if (backFor !== p.id) { backFor = p.id; window.__prBackOn = ''; }
     const today = (() => { try { return veniaYmd(); } catch(e){ return new Date().toISOString().slice(0, 10); } })();
