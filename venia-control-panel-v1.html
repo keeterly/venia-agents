@@ -3409,6 +3409,7 @@ body:has(.overlay.open) #sk-launch{ display:none !important; }
 /* Agenda (mobile calendar) and week grid (desktop) — both read the same posts. */
 .soc-day{border-bottom:1px solid var(--border);padding:10px 0;display:flex;gap:12px}
 .soc-day-d{min-width:52px;text-align:center;border:1px solid var(--border);background:var(--bg-off);padding:5px 4px}
+.soc-ag-earlier{display:block;margin:0 0 10px;padding:6px 0;background:none;border:0;font:inherit;font-size:11px;color:var(--muted);text-decoration:underline;cursor:pointer;text-align:left}
 .soc-day-dow{font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
 .soc-day-n{font-size:15px;font-weight:700;font-family:'DM Mono',monospace;color:var(--ink);line-height:1.1}
 .soc-day-m{font-size:8px;letter-spacing:.5px;text-transform:uppercase;color:var(--muted)}
@@ -45855,14 +45856,16 @@ function wireAgent(key, screenKey) {
 // ONE assistant: workspace prompt cards and chips now speak through the
 // Enigma dock — same agent system prompt, same ACTION powers (file prospects,
 // etc.), one conversation surface everywhere.
-async function agentSend(key, message) {
+async function agentSend(key, message, shown) {
   const agent = AGENTS[key];
   if (!agent) return;
   if (!SK.open) skToggle(true);
   const body = document.getElementById('sk-body');
   if (!body) return;
   SK.greeted = true;
-  skAppend('user', message);
+  // Build 1093: a button may pass the short line the person sees (shown);
+  // Enigma still gets the full instruction (message).
+  skAppend('user', (typeof shown === 'string' && shown.trim()) ? shown : message);
   SK.history.push(skTurn('user', message));
   if (SK.history.length > 40) SK.history = SK.history.slice(-40);
   const think = skMakeWorking('Enigma', skWorkSteps(message, key));
@@ -51302,6 +51305,7 @@ function mkSocialTx(label, keys, fn, afterUndo){
   return out;
 }
 window.mkSocialUndoAvailable = function(){ return MK_SOCIAL_UNDO ? MK_SOCIAL_UNDO.label : ''; };
+window.mkSocialUndoAt = function(){ return MK_SOCIAL_UNDO ? (MK_SOCIAL_UNDO.at || 0) : 0; };
 window.mkSocialUndo = function(){
   const u = MK_SOCIAL_UNDO; if (!u) return false;
   MK_SOCIAL_UNDO = null;
@@ -51947,7 +51951,16 @@ function socViewsRow(){
 // so nothing is taking up room on a phone until it has a job to do.
 function socBar(f){
   const n = SOC.sel.length;
-  const undo = (typeof mkSocialUndoAvailable === 'function') ? mkSocialUndoAvailable() : '';
+  let undo = (typeof mkSocialUndoAvailable === 'function') ? mkSocialUndoAvailable() : '';
+  // Build 1093: the "Undo" line stays for 20 seconds after a change, then
+  // leaves the screen (it used to stay until the next change or a reload).
+  try {
+    const at = (typeof mkSocialUndoAt === 'function') ? mkSocialUndoAt() : 0, left = 20000 - (Date.now() - at);
+    if (undo && at) {
+      if (left <= 0) undo = '';
+      else { clearTimeout(window.__socUndoT); window.__socUndoT = setTimeout(function(){ try { if (!SOC.sel.length) socRender(); } catch(e){} }, left + 50); }
+    }
+  } catch(e){}
   if (!n) {
     if (!undo) return '';
     return '<div class="soc-bar"><span class="soc-bar-n" style="font-weight:400;color:var(--muted)">'
@@ -52004,11 +52017,23 @@ function socAgendaView(f){
   if (!items.length) return '<div class="soc-empty">No post carries a date yet.</div>';
   const days = {};
   items.forEach(function(p){ (days[socWhen(p)] = days[socWhen(p)] || []).push(p); });
-  const keys = Object.keys(days).sort();
+  let keys = Object.keys(days).sort();
+  // Build 1093: the list opens on this week. Earlier days fold under one
+  // line at the top (when there is anything from this week on to show).
+  let earlier = '';
+  try {
+    const mon = new Date(); mon.setHours(12, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+    const from = mon.getFullYear() + '-' + String(mon.getMonth() + 1).padStart(2, '0') + '-' + String(mon.getDate()).padStart(2, '0');
+    const past = keys.filter(function(d){ return d < from; });
+    if (past.length && past.length < keys.length) {
+      if (SOC.agPast) earlier = '<button type="button" class="soc-ag-earlier" onclick="SOC.agPast=false;socRender()">Hide earlier days</button>';
+      else { keys = keys.filter(function(d){ return d >= from; }); earlier = '<button type="button" class="soc-ag-earlier" onclick="SOC.agPast=true;socRender()">Show ' + past.length + ' earlier day' + (past.length === 1 ? '' : 's') + '</button>'; }
+    }
+  } catch(e){}
   // Mobile is an agenda by design — seven columns do not fit 393px and pretending
   // otherwise produces a week view nobody can read. The week grid below is the
   // same records, and only renders where there is width for it.
-  const agenda = '<div class="soc-agenda">' + keys.map(function(d){
+  const agenda = '<div class="soc-agenda">' + earlier + keys.map(function(d){
     const x = new Date(d + 'T12:00:00');
     return '<div class="soc-day"><div class="soc-day-d">'
       + '<div class="soc-day-dow">' + x.toLocaleDateString('en-US', { weekday: 'short' }) + '</div>'
@@ -52088,7 +52113,7 @@ function socCreateView(f){
     + '<div class="ag-wf" onclick="agentSend(\'mk\',\'Look at my planned Social Command sequence and tell me what the arc is: what each post is doing, where it repeats itself, and what is missing before it could go out.\')">'
     +   '<div class="ag-wf-tag">Direct</div><div class="ag-wf-title">Read My Sequence</div>'
     +   '<div class="ag-wf-desc">A critique of the order you have, post by post.</div></div>'
-    + '<div class="ag-wf" onclick="agentSend(\'mk\',\'Propose a 12-post sequence for the feed and write it in. Use the campaign and asset ids you have been given. For each post give it a narrative job, a format and roughly when it goes out.\')">'
+    + '<div class="ag-wf" onclick="agentSend(\'mk\',\'Propose a 12-post sequence for the feed and write it in. Use the campaign and asset ids you have been given. For each post give it a narrative job, a format and roughly when it goes out.\',\'Suggest 12 posts for the feed\')">'
     +   '<div class="ag-wf-tag">Plan</div><div class="ag-wf-title">Propose 12 Posts</div>'
     +   '<div class="ag-wf-desc">Enigma writes them straight into the grid as proposals. One undo, and it cannot approve or schedule anything.</div></div>'
     + '</div>';
