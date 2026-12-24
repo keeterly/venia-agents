@@ -59062,8 +59062,12 @@ function slQuoteGoodsRowHTML(it) {
   const cur = (G && G.find(it.goodsId)) || null;
   const list = ((G && G.ready()) || []).slice();
   if (cur && list.indexOf(cur) < 0) list.unshift(cur);
+  // Build 1089: products Goods is still setting up are listed too, greyed,
+  // with what each still needs, so the list is never empty without a reason.
+  const held = ((G && G.notReady && G.notReady()) || []).filter(g => list.indexOf(g) < 0);
   const opts = '<option value="">Pick a Goods product</option>' + list.map(g => '<option value="' + slEsc(g.id) + '"' + (cur && cur.id === g.id ? ' selected' : '') + '>'
-    + slEsc(G.label(g)) + (G.wholesale(g) ? ' ($' + G.wholesale(g) + ' ws)' : '') + '</option>').join('');
+    + slEsc(G.label(g)) + (G.wholesale(g) ? ' ($' + G.wholesale(g) + ' ws)' : '') + '</option>').join('')
+    + held.map(g => '<option value="" disabled>' + slEsc(G.label(g) + ' · ' + (G.needs(g) || 'Not ready yet') + ' in Goods') + '</option>').join('');
   const vs = cur ? G.variants(cur) : [];
   const runs = vs.length ? vs : ['Each'];
   const vals = it.sizes || {};
@@ -59124,7 +59128,7 @@ function slQuoteItemRowHTML(it) {
     <div class="sl-qi-top">
       <input class="sl-qi-style" type="text" list="sl-style-options" autocomplete="off"
         placeholder="Type a style name or number — ETHEREA, or WB01"
-        value="${slEsc(style ? slStyleLabel(style) : '')}"
+        value="${slEsc(style ? slStyleLabel(style) : (it.name || ''))}"
         oninput="slQuoteStylePick(this)" onchange="slQuoteStylePick(this)">
       <input type="hidden" class="sl-qi-styleid" value="${slEsc(it.styleId||'')}">
       <button type="button" class="sl-qi-del" title="Remove line" onclick="this.closest('.sl-q-item').remove();slQuoteRecalc()">✕</button>
@@ -59218,7 +59222,9 @@ window.slQuoteReadItems = function(){
     const note = (r.querySelector('.sl-qi-note') || {}).value;
     return {
       styleId: sid,
-      name: st ? ((st.styleId ? st.styleId + ' ' : '') + (st.name || '')).trim() : '',
+      // Build 1089: a line typed by hand (no catalogue match) keeps the name
+      // that was typed, instead of being saved with none.
+      name: st ? ((st.styleId ? st.styleId + ' ' : '') + (st.name || '')).trim() : String((r.querySelector('.sl-qi-style') || {}).value || '').trim(),
       note: note ? String(note).trim() : '',
       color: (r.querySelector('.sl-qi-color')||{}).value ? r.querySelector('.sl-qi-color').value.trim() : '',
       sizes,
@@ -60398,6 +60404,11 @@ function slOpenLinesheetModal() {
   // the line — not a hard-coded FW26.
   let season = (typeof SL_LS_SEASON === 'string' && SL_LS_SEASON && SL_LS_SEASON !== 'all') ? SL_LS_SEASON : '';
   if (!season) { try { season = (rpSeasons() || [])[0] || ''; } catch(e){} }
+  // Build 1089: with nothing in the catalogue there is no sheet to build; say so.
+  try {
+    const n = (typeof slLsStyles === 'function' ? (slLsStyles() || []).length : 0) + ((window.goodsLink && window.goodsLink.lsRows) ? (window.goodsLink.lsRows(false) || []).length : 0);
+    if (!n) { showToast('Nothing to put on a line sheet yet. Add a product first.', 'warning'); return; }
+  } catch(e){}
   agentSend('sl','Generate a complete ' + (season ? season + ' ' : '') + 'wholesale line sheet. For each active style' + (season ? ' in ' + season : '') + ' include: style number, name, brief description in VENIA voice, wholesale price, retail price, colors, sizes, MOQ, and estimated delivery. Format as clean text, ready to paste into a document.');
 }
 
