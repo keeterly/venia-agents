@@ -4519,11 +4519,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1096';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1097';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1096'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1097'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4657,8 +4657,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=1096">
-<script src="/modules/goods/goods.js?b=1096" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=1097">
+<script src="/modules/goods/goods.js?b=1097" defer></script>
 </head>
 <body>
 <script>
@@ -4816,7 +4816,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '1096';
+  const BUILD = '1097';
   const BUILD_DATE = '2026.12.18';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -9077,7 +9077,13 @@ const MODULES = {
            // because it is core: always written, and read by everyone with any
            // access. Nothing here exists until someone adds a product to the
            // list, so a brand that runs Product (VENIA) carries no such key.
-           'sellItems'],
+           'sellItems',
+           // Build 1097: a copy of the workspace's own module switches (today
+           // only Goods) that every member can read. The switch itself lives
+           // in the Settings row, which only its holders are sent, so a
+           // teammate given Goods could never learn it was on. Written beside
+           // the switch on a tap (goodsSetOn); absent until then.
+           'moduleSwitchesShared'],
     // THE CONVERSATION IS THE FOUNDER'S, NOT THE LAPTOP'S. It lived in
     // localStorage — one browser, one machine — so a question asked on the
     // desktop, answered by a cloud job, and announced by a push to the phone
@@ -9211,8 +9217,12 @@ const MODULES = {
   // The screen is drawn by modules/goods/goods.js; nothing here runs for a
   // workspace that has it off. None of these keys is in the STATE literal:
   // they appear only once someone adds a Goods product.
+  // Build 1097: `owners: true` — Goods is reached and written by an owner of
+  // the workspace, or by a teammate given a 'goods' grant in Team. Before this
+  // nobody could hold a Goods grant, so nobody's save sent the Goods row and
+  // every Goods record stayed on the device it was typed on.
   goods: {
-    label: 'Goods', space: 'gd', nav: true,
+    label: 'Goods', space: 'gd', nav: true, owners: true,
     owns: 'products that are not clothing: materials and cost, labels and batches',
     keys: ['goodsItems', 'goodsBatches', 'goodsPrefs'],
     ls: [],
@@ -9601,6 +9611,21 @@ const VENIA_OFFERS = {
 // or broken read can never hide VENIA's own data.
 window.VENIA_TENANT = 'main';
 window.VENIA_ENTITLED = null;
+// IS THIS PERSON AN OWNER OF THE WORKSPACE (Build 1097).
+// window.VENIA_IS_OWNER is the database's own answer (venia_is_founder(), the
+// function its row rules use), read once at sign-in by veniaLoadAccess: true,
+// false, or null when it could not be read. With no answer, the person who
+// holds the owners-only legacy store counts, as the save has always assumed.
+// Used only for a module marked `owners` in the registry (Goods): the database
+// lets an owner write any module row, so the app must send that row for them.
+window.VENIA_IS_OWNER = null;
+function veniaOwnerHere(roles){
+  if (window.VENIA_IS_OWNER === true) return true;
+  if (window.VENIA_IS_OWNER === false) return false;
+  const r = (roles === undefined) ? window.VENIA_MY_ROLES : roles;
+  return !!(r && typeof r === 'object' && r.legacy === 'owner');
+}
+window.veniaOwnerHere = veniaOwnerHere;
 function veniaModuleEntitled(id){
   if (!id || !MODULES[id]) return true;
   if (MODULES[id].projection) return true;
@@ -9614,16 +9639,26 @@ function veniaModuleEntitled(id){
   if (id === 'goods') {
     if (e && e.goods === false) return false;
     const sw = veniaGoodsSwitch();
-    return sw === null ? !!(e && e.goods === true) : sw;
+    if (sw !== null) return sw;
+    if (e && e.goods === true) return true;
+    // Build 1097: no switch this person can read and no plan row. Someone
+    // holding a Goods grant was given it by an owner of a workspace that has
+    // Goods, so for them it is on (a workspace that switched it on before
+    // this build has no shared copy of the switch yet).
+    const held = window.VENIA_MY_ROLES;
+    return !!(held && typeof held === 'object' && held.goods);
   }
   return !(e && e[id] === false);
 }
 // Build 763: the workspace's own Goods switch (Settings > Modules): true or
 // false once someone tapped it, null for a workspace that never did.
+// Build 1097: the Settings row decides for whoever is sent it; everyone else
+// reads the shared copy in the Today row (moduleSwitchesShared).
 function veniaGoodsSwitch(){
   try {
-    const s = STATE.moduleSwitches, g = s && typeof s === 'object' ? s.goods : null;
-    return g && typeof g === 'object' && typeof g.on === 'boolean' ? g.on : null;
+    const pick = s => { const g = s && typeof s === 'object' ? s.goods : null; return g && typeof g === 'object' && typeof g.on === 'boolean' ? g.on : null; };
+    const own = pick(STATE.moduleSwitches);
+    return own !== null ? own : pick(STATE.moduleSwitchesShared);
   } catch(e){ return null; }
 }
 window.veniaGoodsSwitch = veniaGoodsSwitch;
@@ -9658,6 +9693,16 @@ const VeniaOS = (function(){
     const man = (typeof MODULE_MANIFEST !== 'undefined') && MODULE_MANIFEST[id];
     if (man && man.tier === 'core') return true;
     if (!veniaModuleEntitled(id)) return false;
+    // Build 1097: a module marked `owners` (Goods) is reached by an owner of
+    // the workspace or by someone given it, and by nobody else. It reads what
+    // the person HOLDS, because someone holding every other module has
+    // VENIA_MY_MODULES nulled and would otherwise see a Goods screen the
+    // database sends nothing to. No roles loaded still means show.
+    if (MODULES[id] && MODULES[id].owners) {
+      const held = window.VENIA_MY_ROLES;
+      if (!held || typeof held !== 'object') return true;
+      return !!held[id] || veniaOwnerHere(held);
+    }
     // VENIA_MY_MODULES is {module: role} for a scoped member, null for a
     // founder or anyone holding everything.
     const mine = window.VENIA_MY_MODULES;
@@ -9902,6 +9947,9 @@ function moduleWritable(id, roles){
   // the modules listed as its writers, the same rule as its RLS policy.
   const w = MODULES[id] && MODULES[id].writers;
   if (w) return w.some(x => r[x] === 'owner' || r[x] === 'editor');
+  // Build 1097: an owner of the workspace writes a module marked `owners`
+  // (Goods) without holding a grant for it, as the database allows.
+  if (MODULES[id] && MODULES[id].owners && veniaOwnerHere(r)) return true;
   const m = MODULES[id].projection || id;
   return r[m] === 'owner' || r[m] === 'editor';
 }
@@ -46077,6 +46125,8 @@ function agentCanWriteModule(m){
   // those modules may (moduleWritable says the same for the sync push).
   const w = window.MODULES && MODULES[m] && MODULES[m].writers;
   if (w) return w.some(x => roles[x] === 'owner' || roles[x] === 'editor');
+  // Build 1097: the same answer as the save gives for an owner and Goods.
+  try { if (MODULES[m] && MODULES[m].owners && veniaOwnerHere(roles)) return true; } catch(e){}
   return roles[m] === 'owner' || roles[m] === 'editor';
 }
 function agentCanAct(type){
@@ -72940,12 +72990,26 @@ setTimeout(function(){ initBrandWatch(); initCostSheetCalc(); }, 1500);
       await window.veniaLoadEntitlements();
       var u = window.veniaAuthUser;
       var c = window.__sbClient;
-      if (!u || !u.email || !c) { window.VENIA_MY_MODULES = null; window.VENIA_MY_ROLES = null; apply(); return; }
+      if (!u || !u.email || !c) { window.VENIA_MY_MODULES = null; window.VENIA_MY_ROLES = null; window.VENIA_IS_OWNER = null; apply(); return; }
       var em = String(u.email).toLowerCase();
-      var r = await c.from('venia_members').select('module, role').eq('email', em);
+      // Build 1097: is this person an owner of the workspace? Asked of the
+      // database, with the same function its row rules use, alongside the
+      // grants. Anything but a plain true or false is "not known" (see
+      // veniaOwnerHere); one more try before settling for that.
+      var askOwner = async function(){
+        for (var i = 0; i < 2; i++) {
+          try { var ow = await c.rpc('venia_is_founder'); if (ow && !ow.error && typeof ow.data === 'boolean') return ow.data; } catch(e){}
+        }
+        return null;
+      };
+      var both = await Promise.all([c.from('venia_members').select('module, role').eq('email', em), askOwner()]);
+      var r = both[0], isOwner = both[1];
+      // Someone else signed in on this device while this was waiting: their
+      // own load decides, and this one's answers are about the wrong person.
+      if (String(((window.veniaAuthUser || {}).email) || '').toLowerCase() !== em) return;
       // An error, or a workspace with no membership rows at all, means we do
       // not know — and not knowing must never hide anything.
-      if (r.error || !r.data || !r.data.length) { window.VENIA_MY_MODULES = null; window.VENIA_MY_ROLES = null; apply(); return; }
+      if (r.error || !r.data || !r.data.length) { window.VENIA_MY_MODULES = null; window.VENIA_MY_ROLES = null; window.VENIA_IS_OWNER = isOwner; apply(); return; }
       // Build 754: a paused person keeps their grants but the database sends
       // them nothing. Say that, instead of a workspace that looks empty.
       try {
@@ -72964,6 +73028,7 @@ setTimeout(function(){ initBrandWatch(); initCostSheetCalc(); }, 1500);
       // Roles are kept EVEN WHEN nothing is hidden: the nav can stop hiding
       // things without the assistant losing track of what this person may
       // change. Conflating the two is how a viewer ends up with a writing agent.
+      window.VENIA_IS_OWNER = isOwner;    // Build 1097: set with the roles, never apart from them
       window.VENIA_MY_ROLES = mine;
       // May the assistant act for them at all? One row, read once. A missing
       // row, an error or an offline boot all mean YES — the switch can only
@@ -72973,7 +73038,7 @@ setTimeout(function(){ initBrandWatch(); initCostSheetCalc(); }, 1500);
         window.VENIA_AGENT_WRITE = (pol && pol.data && pol.data.can_write === false) ? false : null;
       } catch(e){ window.VENIA_AGENT_WRITE = null; }
       apply();
-    } catch(e){ window.VENIA_MY_MODULES = null; window.VENIA_MY_ROLES = null; apply(); }
+    } catch(e){ window.VENIA_MY_MODULES = null; window.VENIA_MY_ROLES = null; window.VENIA_IS_OWNER = null; apply(); }
   };
 })();
 
@@ -73061,13 +73126,18 @@ window.veniaModulesRender = async function(){
   // Build 684: Dr4ft ('pattern-cad', its own app module) can be granted too. A
   // grant is one venia_members row with module 'pattern-cad', which is what
   // veniaPatternCadOn() and the pattern-cad function already read.
-  var MOD_LABEL = { home:'Today', product:'Product', growth:'Press & Social', sales:'Sales',
+  // Build 1097: Goods can be given too, where the workspace has Goods on. A
+  // grant is one venia_members row with module 'goods', which the row rules
+  // on venia_module_data already read for the 'goods' row.
+  var MOD_LABEL = { home:'Today', product:'Product', goods:'Goods', growth:'Press & Social', sales:'Sales',
                     money:'Money', brainstorm:'Brainstorm', boards:'Boards', 'pattern-cad':'Dr4ft', settings:'Settings' };
+  function goodsOffered(){ try { return typeof veniaModuleEntitled === 'function' && !!veniaModuleEntitled('goods'); } catch(e){ return false; } }
   // What each module actually hands over, in the words a founder would use to
   // decide. "Money" is not a screen name here, it is a warning.
   var MOD_WHAT = {
     home:       'the day view — always included',
     product:    'styles, materials, tech packs, costing, POs',
+    goods:      'products that are not clothing: materials, cost, labels and batches',
     growth:     'Press and Social — pulls, pitches, coverage, the posting plan (and Brand\'s voice and library, which ride with it for now)',
     sales:      'buyers, quotes, orders, line sheets — plus the line itself, prices but no costs',
     money:      'cash, P&L, margins, the bank feed',
@@ -73082,7 +73152,7 @@ window.veniaModulesRender = async function(){
   // it holds the workspace's connections, and stays with the founders.
   var PRESETS = {
     admin:      { label:'Admin',         what:'Runs the business with you: every module except Settings, including Money. Cannot add or remove people.',
-                  grants:{ product:'owner', growth:'owner', sales:'owner', money:'owner', brainstorm:'owner', boards:'owner', 'pattern-cad':'owner' } },
+                  grants:{ product:'owner', goods:'owner', growth:'owner', sales:'owner', money:'owner', brainstorm:'owner', boards:'owner', 'pattern-cad':'owner' } },
     production: { label:'Production',    what:'Product, Dr4ft and Boards. No Sales, Money or Press.',
                   grants:{ product:'editor', 'pattern-cad':'editor', brainstorm:'editor', boards:'editor' } },
     sales:      { label:'Sales',         what:'Buyers, quotes, orders and line sheets; Boards to look at. Sees prices, never costs or Money.',
@@ -73150,8 +73220,21 @@ window.veniaModulesRender = async function(){
     // The tick boxes are built from the SAME registry the storage split uses,
     // so a module can never exist in one and not the other.
     var picks = document.getElementById('team-modules');
-    if (picks && !picks.childElementCount) {
-      picks.innerHTML = Object.keys(MOD_LABEL).filter(function(m){ return m !== 'home'; }).map(function(m){
+    // Build 1097: the Goods box shows where the workspace has Goods on, or
+    // where someone already holds Goods (so changing their role never drops
+    // it unseen). The boxes are drawn again when that answer changes, and the
+    // ticks made by hand are put back.
+    var drawPicks = function(){
+      if (!picks) return;
+      var gOn = (goodsOffered() || (window.__teamPeople || []).some(function(p){ return p && p.modules && p.modules.goods; })) ? '1' : '0';
+      var redo = false, ticked = null;
+      if (picks.childElementCount && picks.getAttribute('data-goods') !== gOn) {
+        ticked = [].slice.call(picks.querySelectorAll('.team-mod:checked')).map(function(x){ return x.value; });
+        picks.innerHTML = ''; redo = true;
+      }
+      if (picks.childElementCount) return;
+      picks.setAttribute('data-goods', gOn);
+      picks.innerHTML = Object.keys(MOD_LABEL).filter(function(m){ return m !== 'home' && (m !== 'goods' || gOn === '1'); }).map(function(m){
         return '<label style="display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:var(--ink);cursor:pointer;width:210px">'
           + '<input type="checkbox" class="team-mod" value="' + m + '" onchange="teamTickChanged()" style="accent-color:var(--ink);margin-top:2px">'
           + '<span><b>' + esc(MOD_LABEL[m]) + '</b><br><span style="color:var(--muted);font-size:10px">' + esc(MOD_WHAT[m]) + '</span></span></label>';
@@ -73173,7 +73256,15 @@ window.veniaModulesRender = async function(){
         + 'It is never told about actions it would only have to refuse, and it can never '
         + 'reach a module they were not given — not because it is asked not to, but because '
         + 'that data never arrives on their device.</div>');
-    }
+      if (redo) {
+        try {
+          var ps = document.getElementById('team-preset');
+          if (ps && ps.value && ps.value !== 'custom') window.teamPickPreset(ps.value);
+          else picks.querySelectorAll('.team-mod').forEach(function(x){ x.checked = ticked.indexOf(x.value) >= 0; });
+        } catch(e){}
+      }
+    };
+    drawPicks();
     presetFill();
     box.innerHTML = '<div style="font-size:11px;color:var(--muted)">Loading…</div>';
     var d;
@@ -73183,6 +73274,7 @@ window.veniaModulesRender = async function(){
       return (b.founder?1:0) - (a.founder?1:0) || String(a.email).localeCompare(String(b.email)); });
     var others = people.filter(function(x){ return !x.founder; });
     window.__teamPeople = people;
+    drawPicks();      // Build 1097: someone may hold Goods while it is switched off
     box.innerHTML = people.map(function(pn){
       var mods = Object.keys(pn.modules || {}).filter(function(m){ return m !== 'home'; });
       var chips = mods.length ? mods.map(function(m){
@@ -74343,6 +74435,11 @@ window.veniaModulesRender = async function(){
         // this batch: one refused row would take every module down with it.
         if (id === 'brand') return false;
         if (!moduleWritable(id, roles)) return false;
+        // Build 1097: Goods' keys exist in memory only once someone has a
+        // Goods record or this device has read them from the cloud. A Goods
+        // row carrying none of them says nothing, and sent from a device that
+        // could not read the cloud it would replace a row that holds records.
+        if (MODULES[id] && MODULES[id].owners && !MODULES[id].keys.some(function(k){ return parts[id] && parts[id][k] !== undefined; })) return false;
         if (typeof veniaModuleEntitled !== 'function' || veniaModuleEntitled(id)) return true;
         if (!(MODULES[id] && MODULES[id].coreKeys)) return false;
         if (!cloudRow || !cloudRow.data) return false;
@@ -76662,6 +76759,7 @@ window.veniaModulesRender = async function(){
     // signed the phone out too, and Boards there fell back to "this device".
     try { if (c && c.auth) await c.auth.signOut({ scope: 'local' }); } catch(e){}
     window.veniaAuthUser = null; render();
+    window.VENIA_IS_OWNER = null;        // Build 1097: the next person is asked afresh
     try { veniaAccountPaint(); } catch(e){}
     showToast('Signed out','info');
     // The database is locked to VENIA accounts, so being signed out inside the
