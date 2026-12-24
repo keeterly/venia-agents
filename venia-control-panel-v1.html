@@ -8489,7 +8489,7 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
             <div class="form-section-title">Who it's for</div>
             <div class="form-grid">
               <div class="fg"><label class="fl" for="pr-client-name">Publication or client</label><input class="fi" id="pr-client-name" placeholder="e.g. Basic Magazine, or the stylist's name"></div>
-              <div class="fg"><label class="fl" for="pr-contact-name">Stylist or contact</label><input class="fi" id="pr-contact-name" placeholder="Who you're dealing with"></div>
+              <div class="fg"><label class="fl" for="pr-contact-name">Stylist or contact</label><input class="fi" id="pr-contact-name" placeholder="Who you're dealing with" list="pr-contact-options" autocomplete="off" onchange="prContactPick(this,'pr-contact-email','pr-client-name')"></div>
               <div class="fg"><label class="fl" for="pr-contact-email">Email</label><input class="fi" type="email" id="pr-contact-email" placeholder="stylist@publication.com"></div>
               <div class="fg"><label class="fl" for="pr-contact-phone">Phone (optional)</label><input class="fi" id="pr-contact-phone" placeholder="+1 000 000 0000"></div>
               <div class="fg"><label class="fl" for="pr-pull-date">Going out</label><input class="fi" type="date" id="pr-pull-date"></div>
@@ -8523,14 +8523,14 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
         <div class="modal-tab-panel" id="pr-tab-styles">
           <div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;align-items:end">
             <div class="fg" style="flex:1;min-width:200px">
-              <label class="fl" for="pr-style-search">Search & Add Style to Pull</label>
+              <label class="fl" for="pr-style-search">Add a piece to this loan</label>
               <input class="fi" id="pr-style-search" placeholder="Type style name or ID…" oninput="prSearchStyles(this.value)" autocomplete="off">
             </div>
             <button class="btn btn-ghost btn-sm" onclick="openModal('pr-nfc-modal');prStartNFCScan()" style="white-space:nowrap">◎ Scan NFC Tag</button>
           </div>
           <div id="pr-style-results" style="display:flex;flex-direction:column;gap:1px;background:var(--border);margin-bottom:16px;max-height:200px;overflow-y:auto;min-height:0"></div>
           <div style="font-size:10px;letter-spacing:2.5px;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:10px">
-            Pull Cart — <span id="pr-cart-count">0 items</span>
+            On this loan — <span id="pr-cart-count">0 items</span>
             <span id="pr-cart-val-inline" style="color:var(--gold);margin-left:12px"></span>
           </div>
           <div id="pr-cart-items" style="display:flex;flex-direction:column;gap:1px;background:var(--border)">
@@ -8772,7 +8772,7 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
     <div class="modal-body" style="padding:24px;overflow-y:auto;max-height:calc(100vh - 200px)">
       <div class="form-grid">
         <div class="fg"><label class="fl" for="pitch-publication">Publication *</label><input class="fi" id="pitch-publication" placeholder="i-D, NME, Kerrang!, Rolling Stone…"></div>
-        <div class="fg"><label class="fl" for="pitch-contact">Contact / Editor *</label><input class="fi" id="pitch-contact" placeholder="Editor or journalist name"></div>
+        <div class="fg"><label class="fl" for="pitch-contact">Contact / Editor *</label><input class="fi" id="pitch-contact" placeholder="Editor or journalist name" list="pr-contact-options" autocomplete="off" onchange="prContactPick(this,'pitch-email','pitch-publication')"></div>
         <div class="fg"><label class="fl" for="pitch-email">Email</label><input class="fi" type="email" id="pitch-email" placeholder="editor@publication.com"></div>
         <div class="fg"><label class="fl" for="pitch-status">Status</label>
           <select class="fs" id="pitch-status">
@@ -33399,9 +33399,17 @@ function prRepaintLists() {
   try { if (document.getElementById('pr-content')) renderPR(PR_FILTER); } catch(e){}
 }
 
+function prIsHoldOnly(p) {
+  const pay = (p && p.payment) || {};
+  if (pay.stripeInvoiceId || pay.status === 'invoiced') return false;
+  return pay.type === 'hold' || (p && p.feeType === 'deposit');
+}
 function prOwedDue(p) {
   const pay = p.payment || {};
   if (pay.status === 'paid' || pay.status === 'waived' || pay.status === 'void' || pay.status === 'released' || pay.status === 'captured') return 0;
+  // Build 1090: a card hold is a guarantee, not a bill. Nothing is owed on it
+  // whether it is placed, expired or not placed yet (an invoice still counts).
+  if (prIsHoldOnly(p)) return 0;
   // What Stripe says is left, when Stripe has told us; the fee otherwise.
   return Number(pay.amountRemaining != null ? pay.amountRemaining : (p.feeAmount || 0)) || 0;
 }
@@ -33503,10 +33511,10 @@ function prPullCard(p, now) {
       <div style="margin-left:auto;display:flex;gap:14px;align-items:center">
         ${itemsReturned > 0 ? `<span style="font-size:10px;color:var(--green)">${itemsReturned}/${totalItems} returned</span>` : ''}
         <span style="font-family:'DM Mono',monospace;font-size:13px;font-weight:700">${veniaMoney((p.totalRetail||0), { cents: 'auto' })}</span>
-        ${p.feeAmount ? `<span style="font-size:10px;color:var(--gold)">Fee: ${p.feeAmount.toFixed ? '$'+p.feeAmount.toFixed(2) : '$'+p.feeAmount}</span>` : ''}
+        ${p.feeAmount ? `<span style="font-size:10px;color:var(--gold)">${prIsHoldOnly(p) ? 'Card hold' : 'Fee'}: ${p.feeAmount.toFixed ? '$'+p.feeAmount.toFixed(2) : '$'+p.feeAmount}</span>` : ''}
         ${(()=>{
           const pay = p.payment;
-          if (!pay || !pay.status || pay.status === 'none') return p.feeAmount && p.feeType !== 'none' ? `<span style="font-size:10px;padding:2px 7px;background:var(--amber-dim);color:var(--amber);border:1px solid rgba(230,160,0,.2)">UNPAID</span>` : '';
+          if (!pay || !pay.status || pay.status === 'none') return p.feeAmount && p.feeType !== 'none' && !prIsHoldOnly(p) ? `<span style="font-size:10px;padding:2px 7px;background:var(--amber-dim);color:var(--amber);border:1px solid rgba(230,160,0,.2)">UNPAID</span>` : '';
           if (pay.status === 'paid')     return `<span style="font-size:10px;padding:2px 7px;background:var(--green-dim);color:var(--green);border:1px solid rgba(39,174,96,.2)">PAID</span>`;
           if (pay.status === 'invoiced') return `<span style="font-size:10px;padding:2px 7px;background:var(--bg-off);color:var(--muted);border:1px solid var(--border)">INVOICED</span>`;
           if (pay.status === 'waived')   return `<span style="font-size:10px;padding:2px 7px;background:var(--bg-off);color:var(--muted);border:1px solid var(--border)">WAIVED</span>`;
@@ -33524,7 +33532,29 @@ function prFilter(filter, el) {
 }
 
 // ── Cart management ─────────────────────────────────────────────────────────
+// Build 1090: the loan and pitch forms offer the contacts already saved in
+// Press > Contacts. Picking one fills the email and outlet, only where those
+// boxes are still empty; typing someone new works as before. Reads only.
+function prContactOptions() {
+  try {
+    let dl = document.getElementById('pr-contact-options');
+    if (!dl) { dl = document.createElement('datalist'); dl.id = 'pr-contact-options'; document.body.appendChild(dl); }
+    const seen = {};
+    dl.innerHTML = (STATE.prEditors || []).filter(c => c && String(c.name || '').trim() && !seen[String(c.name).trim().toLowerCase()] && (seen[String(c.name).trim().toLowerCase()] = 1))
+      .map(c => '<option value="' + escHtml(String(c.name).trim()) + '">' + escHtml([c.publication, c.role].filter(Boolean).join(' · ')) + '</option>').join('');
+  } catch(e){}
+}
+window.prContactPick = function(inp, emailId, outletId) {
+  try {
+    const v = String(inp.value || '').trim().toLowerCase(); if (!v) return;
+    const c = (STATE.prEditors || []).find(x => x && String(x.name || '').trim().toLowerCase() === v); if (!c) return;
+    const em = document.getElementById(emailId), ou = document.getElementById(outletId);
+    if (em && !String(em.value || '').trim() && c.email) em.value = c.email;
+    if (ou && !String(ou.value || '').trim() && c.publication && c.publication !== c.name) ou.value = c.publication;
+  } catch(e){}
+};
 function openPrCart(pullId=null) {
+  prContactOptions();
   prInit();
   PR_CART = [];
   PR_CURRENT_ID = pullId;
@@ -35219,7 +35249,7 @@ function prRenderCart() {
         ${item.oneOff && !prItemStyle(item)
           ? `<input class="fi" value="${escHtml(item.styleName||'')}" placeholder="What is it?" oninput="prCartName(${idx},this.value)"
                  style="width:100%;min-height:auto;padding:3px 0;font-size:12px;font-weight:600" title="Name of this piece">
-             <div style="font-size:9px;letter-spacing:.8px;text-transform:uppercase;color:var(--amber);margin-top:3px" title="This piece lives on this pull only — it is not added to your Styles library">Not in Styles</div>`
+             ${(window.VeniaOS && !VeniaOS.enabled('product')) ? '' : `<div style="font-size:9px;letter-spacing:.8px;text-transform:uppercase;color:var(--amber);margin-top:3px" title="This piece lives on this pull only — it is not added to your Styles library">Not in Styles</div>`}`
           : `<div style="font-size:12px;font-weight:600;color:var(--ink)">${item.styleName}</div>
              <div style="font-size:10px;color:var(--muted);font-family:'DM Mono',monospace;margin-top:2px">${[item.styleCode, item.season].filter(Boolean).join(' · ')}</div>
              <div style="font-size:10px;color:var(--soft);margin-top:2px;display:flex;align-items:center;gap:5px;min-width:0">${prFabLine(prItemStyle(item))}</div>`}
@@ -35768,6 +35798,9 @@ function prOpenDetail(pullId) {
       // an unpaid one, and now says so.
       : !(pull.feeAmount > 0)
         ? `<span style="color:var(--muted)">No fee on this pull</span>`
+        // Build 1090: a card hold that hasn't been placed is not an unpaid bill.
+        : prIsHoldOnly(pull)
+        ? `<span style="color:var(--muted)">Card hold of $${Number(pull.feeAmount).toFixed(2)} not placed yet. Nothing is held or owed.</span>`
         : `<span style="color:var(--amber)">⚠ Unpaid — $${Number(pull.feeAmount).toFixed(2)} outstanding</span>`;
     // A Stripe invoice can be paid without this app ever hearing about it, so
     // the answer is one tap away rather than a state you have to trust.
@@ -44402,7 +44435,7 @@ function agBuildPullIntelSection() {
   const returnedPulls = all.filter(p => p.status === 'returned');
   const allItems     = all.flatMap(p => p.items || []);
   const totalValue   = all.reduce((s,p) => s + (p.totalRetail||0), 0);
-  const totalFees    = all.filter(p => p.feeType !== 'none').reduce((s,p) => s + (p.feeAmount||0), 0);
+  const totalFees    = all.filter(p => p.feeType !== 'none' && !prIsHoldOnly(p)).reduce((s,p) => s + (p.feeAmount||0), 0);
   const paidFees     = all.filter(p => p.payment?.status === 'paid').reduce((s,p) => s + (p.payment.amount||0), 0);
 
   // ── Top publications ──
@@ -45030,6 +45063,7 @@ function prInitPitches() { if (!STATE.prPitches) STATE.prPitches = []; }
 
 function openPitchModal(pitchId = null) {
   prInitPitches();
+  prContactOptions();
   PR_PITCH_CURRENT_ID = pitchId;
   const modal = document.getElementById('pr-pitch-modal');
   if (!modal) return;
@@ -45396,6 +45430,8 @@ function openCoverageModal(covId) {
     document.getElementById('cov-value').value = '';
   }
   openModal('pr-coverage-modal');
+  // Build 1090: always from the top, not where it was last scrolled to.
+  try { const m = document.getElementById('pr-coverage-modal'); if (m) [m].concat([...m.querySelectorAll('.modal, .modal-body')]).forEach(el => { el.scrollTop = 0; }); } catch(e){}
 }
 
 function prSaveCoverage() {
