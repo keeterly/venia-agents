@@ -66110,6 +66110,9 @@ window.cmdRenderMoney = function() {
   const d = cmdMoneyData();
   const money = (n) => veniaMoney(n);
   const ck = d.costKnown !== false;
+  // Build 1091: with Sales off, wholesale rows say so instead of showing $0.
+  const sk = (() => { try { return !window.VeniaOS || VeniaOS.enabled('sales'); } catch(e){ return true; } })();
+  const NO_SALES = 'Sales not installed';
   // A line with no number to give: "—" and why, never a fake $0.
   const lineNA = (label, sub, strong) => `<div style="display:flex;justify-content:space-between;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--border)">
       <span style="font-size:11px;${strong?'font-weight:700;':''}color:var(--ink)">${label}${sub?` <span style="color:var(--muted);font-weight:400;font-size:10px">· ${sub}</span>`:''}</span>
@@ -66128,7 +66131,7 @@ window.cmdRenderMoney = function() {
       </div>`).join('');
   el.innerHTML = `
     <div class="ag-stats">
-      <div class="ag-stat"><div class="ag-stat-l">Revenue YTD</div><div class="ag-stat-v">${money(d.revYtd)}</div><div class="ag-stat-s">DTC ${money(d.p.ytd||0)} · wholesale ${money(d.wsYtd)}</div></div>
+      <div class="ag-stat"><div class="ag-stat-l">Revenue YTD</div><div class="ag-stat-v">${money(d.revYtd)}</div><div class="ag-stat-s">DTC ${money(d.p.ytd||0)} · ${sk ? 'wholesale ' + money(d.wsYtd) : NO_SALES + ', so no wholesale'}</div></div>
       <div class="ag-stat"><div class="ag-stat-l">Real COGS YTD</div><div class="ag-stat-v"${ck?'':' style="color:var(--muted)"'}>${ck ? money(d.cogsYtd) : '—'}</div><div class="ag-stat-s">${ck ? 'landed cost × units sold' : MONEY_NO_COST + ', so no landed costs'}</div></div>
       <div class="ag-stat"><div class="ag-stat-l">Operating expense YTD</div><div class="ag-stat-v">${money(d.opexTotal)}</div><div class="ag-stat-s">${d.bankOpex ? 'rent, payroll, software, marketing — from the bank feed' : 'marketing only (' + (d.spendNote || 'budget tracker') + ') — connect the bank for the real number'}</div></div>
       <div class="ag-stat"><div class="ag-stat-l">${ck ? 'Operating YTD' : 'Operating YTD, before COGS'}</div><div class="ag-stat-v" style="color:${!ck?'var(--ink)':d.operating<0?'var(--red)':'var(--green)'}">${money(d.operating)}</div><div class="ag-stat-s">${ck ? 'revenue − COGS − operating expense' : 'revenue − operating expense; cost of goods not counted'}</div></div>
@@ -66143,8 +66146,8 @@ window.cmdRenderMoney = function() {
     </div>
     <div class="money-block">
       ${line('DTC revenue', d.p.ytd||0, 'Shopify, live')}
-      ${line('Booked this year', d.wsYtd, 'wholesale orders since Jan 1')}
-      ${line('Wholesale collected', d.wsCollectedYtd, d.arOpen.length ? (d.arOpen.length + ' invoice' + (d.arOpen.length>1?'s':'') + ' still open — see AR below') : 'Stripe-confirmed, net of deductions')}
+      ${sk ? line('Booked this year', d.wsYtd, 'wholesale orders since Jan 1') : lineNA('Booked this year', NO_SALES)}
+      ${sk ? line('Wholesale collected', d.wsCollectedYtd, d.arOpen.length ? (d.arOpen.length + ' invoice' + (d.arOpen.length>1?'s':'') + ' still open — see AR below') : 'Stripe-confirmed, net of deductions') : lineNA('Wholesale collected', NO_SALES)}
       ${ck ? line('Cost of goods — DTC', -d.dtcCogsYtd, 'landed × units sold') : lineNA('Cost of goods — DTC', MONEY_NO_COST)}
       ${ck ? line('Cost of goods — wholesale', -d.wsCogsYtd, 'landed × order units') : lineNA('Cost of goods — wholesale', MONEY_NO_COST)}
       ${d.bankOpex
@@ -66181,13 +66184,13 @@ window.cmdRenderMoney = function() {
         <span style="font-family:'DM Mono',monospace;white-space:nowrap"><span style="color:${a.days>30?'var(--red)':a.days>0?'var(--amber)':'var(--muted)'};font-size:10px;letter-spacing:1px;text-transform:uppercase;margin-right:8px">${a.bucket}${a.days>0?' · '+a.days+'d over':''}</span>${String(a.currency||'USD').toUpperCase() !== 'USD' ? slMoney(a.openNative, a.currency) + ' <span style="color:var(--muted);font-size:10px">≈ $' + Math.round(a.open).toLocaleString() + '</span>' : veniaMoney(Math.round(a.open), { cents: 'auto' })}</span>
       </div>`).join('')}
     </div></section>` : ''}
-    <section>
+    ${sk ? `<section>
     <div class="ag-sec-head"><h2 class="ag-sec-title">Pipeline — not yet revenue</h2></div>
     <div class="money-block">
       ${line('Quotes out (sent)', d.pipeSent, 'awaiting reply')}
       ${line('Accepted, not yet ordered', d.pipeAccepted, 'one tap from an order')}
     </div>
-    </section>
+    </section>` : ''}
     ${d.poPaidYtd ? `<section>
     <div class="ag-sec-head"><h2 class="ag-sec-title">Production cash — factories</h2><div class="ag-sec-actions"><button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="cpGoto('plm');setTimeout(function(){goTo('production',document.querySelector('[data-page=production]'))},150)">POs →</button></div></div>
     <div class="money-block">
@@ -67404,7 +67407,9 @@ function finWatchAlerts(){
         const m = Math.round((1 - lc / s.wholesale) * 100);
         return m < cfg.marginFloor ? { s, m } : null;
       }).filter(Boolean).sort((a,b) => a.m - b.m);
-      if (under.length) out.push({ key:'fin|margin', pri:'med', act: goMoney,
+      // Build 1091: Open goes to the worst product, where its cost and price
+      // are (it used to reopen the page the card is already on).
+      if (under.length) out.push({ key:'fin|margin', pri:'med', act: (VeniaOS.enabled('product') && typeof openDp === 'function') ? "cpGoto('plm');setTimeout(function(){openDp('" + String(under[0].s.id).replace(/[^A-Za-z0-9_-]/g, '') + "')},150)" : goMoney,
         text:`${under.length} style${under.length>1?'s':''} under ${cfg.marginFloor}% wholesale margin — worst: ${under[0].s.name||under[0].s.styleId} at ${under[0].m}%` });
     }
   } catch(e){}
