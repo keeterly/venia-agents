@@ -60,7 +60,7 @@
     if (a && a.mediaType === 'video') return a.thumbUrl || '';
     return (a && (a.thumbUrl || a.sourceUrl)) || '';
   }
-  function styleName(id){ const s = (S().styles || []).find(x => x && x.id === id); return s ? val(s.name || s.title) : ''; }
+  function styleName(id){ const s = ((function(){ try { return window.VeniaOS ? VeniaOS.get('core.catalog') : null; } catch(e){ return null; } })() || S().styles || []).find(x => x && x.id === id); return s ? val(s.name || s.title) : ''; }   // Build 1095: the catalogue
   // Photos not in a live post and not in a post still planned.
   function candidates(max){
     const posted = typeof window.socPostedPhotos === 'function' ? window.socPostedPhotos() : {};

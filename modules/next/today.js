@@ -414,6 +414,9 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const n = (a) => Array.isArray(a) ? a.filter(Boolean).length : 0;
     let styles = 0;
     try { styles = fn('veniaStyleCount') ? +window.veniaStyleCount() || 0 : n(S.styles); } catch(e){ styles = n(S.styles); }
+    // Build 1095: that count reads the catalogue, which now ends with the
+    // plain list (sell.js). The Product step is about Product's own styles.
+    try { if (styles && VN.sell) styles = Math.max(0, styles - VN.sell.count()); } catch(e){}
     if (!styles) styles = n(S.styles);
     const buyers = n(S.slBuyers);
     const fb = S.finBank || {};

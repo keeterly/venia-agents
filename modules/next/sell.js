@@ -15,9 +15,11 @@
      same field names a style does (id, name, styleId, wholesale, retail,
      sizes, colors, photoUrl, status), marked source:'list', so every reader
      of the catalogue takes them without knowing the difference.
-   - Offered only where Product and Goods are both off. A brand that runs
-     either (VENIA) never sees this, and with nothing on the list the
-     catalogue is exactly Product's styles, as before.
+   - Offered only where the workspace runs neither Product nor Goods (its
+     plan and switches, not one person's access). A brand that runs either
+     (VENIA) never sees this, and with nothing on the list the catalogue is
+     exactly Product's styles, as before. A list someone started stays
+     reachable from Brand if the brand later turns Product or Goods on.
    - Removing a product archives it (status 'archived', as Product does), so
      a quote or loan that names it keeps its name and photo. Put back undoes.
    - Never reads or writes another module's keys. Saves through the app's own
@@ -37,7 +39,14 @@
   const uid = () => 'SELL' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
   const who = () => { try { return fn('veniaWho') ? window.veniaWho() : ''; } catch(e){ return ''; } };
   const money = n => { try { return fn('veniaMoney') ? window.veniaMoney(n, { cents: 'auto' }) : '$' + n; } catch(e){ return '$' + n; } };
-  const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.]/g, '')); return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0; };
+  // "12.50", "$1,250", "12,50" (a decimal comma) and "1.250,00" all read right.
+  const num = v => {
+    let t = String(v == null ? '' : v).replace(/[^0-9.,]/g, '');
+    if (/,\d{1,2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else t = t.replace(/,/g, '');
+    const n = parseFloat(t); return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+  };
+  // Is there a number in it at all? ("free" is not a price of 0.)
+  const hasNum = v => /\d/.test(String(v == null ? '' : v));
   // "Small, Large ,  " -> "Small, Large": one tidy comma list, no repeats.
   const tidy = v => { const out = []; String(v || '').split(',').forEach(x => { x = trim(x); if (x && out.map(y => y.toLowerCase()).indexOf(x.toLowerCase()) < 0) out.push(x); }); return out.join(', '); };
 
@@ -47,9 +56,23 @@
   function removed(){ return all().filter(x => x.status === 'archived'); }
   function find(id){ return all().find(x => String(x.id) === String(id)) || null; }
   function isListItem(s){ return !!(s && s.source === 'list'); }
-  // Offered where the brand has no product module of its own. A list someone
-  // already started stays reachable from the same places even if that changes.
-  function offered(){ return !modOn('product') && !modOn('goods'); }
+  // Offered where the WORKSPACE has no product module of its own: its plan and
+  // switches (veniaModuleEntitled), never what this one person was granted. A
+  // teammate with Sales alone in a brand that runs Product is not in a list
+  // brand. Unknown means on there, so a slow read never offers the list.
+  const runs = id => { try { return fn('veniaModuleEntitled') ? !!window.veniaModuleEntitled(id) : true; } catch(e){ return true; } };
+  function offered(){ return !runs('product') && !runs('goods'); }
+  // A list someone started stays reachable (to open, change and remove) from
+  // Brand and the catalogue even after the brand turns Product or Goods on.
+  function reachable(){ return offered() || all().length > 0; }
+  // Where a product from this list can be used, by the modules that are on.
+  function usesText(){
+    const u = [modOn('sales') ? 'a quote and your catalogue' : '', modOn('press') ? 'a sample loan' : '', modOn('social') ? 'a post' : ''].filter(Boolean);
+    return u.length > 1 ? u.slice(0, -1).join(', ') + ' or ' + u[u.length - 1] : (u[0] || '');
+  }
+  // Two active products may not share a name and code: a quote finds a product by them.
+  const labelOf = (name, code) => (trim(code) + '|' + trim(name)).toLowerCase();
+  function clash(name, code, selfId){ const l = labelOf(name, code); return list().find(x => String(x.id) !== String(selfId || '') && labelOf(x.name, x.styleId) === l) || null; }
   // The Today row is the one this list is saved in.
   function canEdit(){ try { return !fn('moduleWritable') || !!window.moduleWritable('home'); } catch(e){ return true; } }
   // What a line of a quote or an order is counted in: the product's own
@@ -79,7 +102,7 @@
   function productSheet(it, opts){
     opts = opts || {};
     const isNew = !it;
-    if (isNew && !canEdit()) { toast('Only an owner of this workspace can add to what you sell.', 'warning'); return; }
+    if (isNew && !canEdit()) { toast('Only an owner of this workspace can add to what you sell', 'warning'); return; }
     const ro = !isNew && !canEdit();
     const f = { name: it ? it.name : trim(opts.name), retail: it && Number(it.retail) ? it.retail : '', wholesale: it && Number(it.wholesale) ? it.wholesale : '',
       photo: it ? trim(it.photoUrl) : '', code: it ? trim(it.styleId) : '', sizes: it ? trim(it.sizes) : '', colors: it ? trim(it.colors) : '',
@@ -126,7 +149,8 @@
     const submit = () => {
       read();
       const name = trim(f.name);
-      if (!name) { toast('Give it a name first.', 'warning'); const n = $('#vn-sell-name', body); if (n) n.focus(); return; }
+      if (!name) { toast('Give it a name first', 'warning'); const n = $('#vn-sell-name', body); if (n) n.focus(); return; }
+      if (clash(name, f.code, it && it.id)) { toast('You already sell a ' + name + '. Give this one another name, or a code of its own', 'warning'); const n = $('#vn-sell-name', body); if (n) n.focus(); return; }
       const now = new Date().toISOString();
       const st = S();
       const vals = { name: name, retail: num(f.retail), wholesale: num(f.wholesale), photoUrl: trim(f.photo), styleId: trim(f.code),
@@ -139,7 +163,10 @@
         st.sellItems.push(rec);
         log('Added to what you sell: ' + name);
       } else {
-        rec = it;
+        // The record as the app holds it now: a sync may have replaced the
+        // one this sheet opened with, and an edit must land on the live one.
+        rec = find(it.id);
+        if (!rec) { toast('That product is no longer on your list', 'warning'); VN.closeSheet(); return; }
         Object.assign(rec, vals); rec.updatedAt = now;
         log('What you sell: ' + name + ' updated');
       }
@@ -162,7 +189,7 @@
       if (a === 'rmphoto') { read(); f.photo = ''; redraw(); return; }
       if (a === 'upload') {
         read();
-        if (!fn('veniaUploadImage')) { toast('Photo upload isn’t available here yet.', 'warning'); return; }
+        if (!fn('veniaUploadImage')) { toast('Photo upload isn’t available here yet', 'warning'); return; }
         window.veniaUploadImage('sell-' + (it ? it.id : 'new'), url => { if (!url) return; f.photo = url; redraw(); });
       }
     });
@@ -197,7 +224,7 @@
     const draw = () => {
       const l = list(), r = removed();
       return (l.length ? '<div class="vn-list vn-sell-list">' + l.map(rowHtml).join('') + '</div>'
-          : '<p class="vn-body vn-sell-empty">Nothing here yet. Add what you sell, and it can go on a quote, a line sheet, a sample loan or a post.</p>')
+          : '<p class="vn-body vn-sell-empty">' + esc(canEdit() ? 'Nothing here yet. Add what you sell' + (usesText() ? ', and it can go on ' + usesText() : '') + '.' : 'Nothing here yet. An owner of this workspace adds what you sell.') + '</p>')
         + (r.length ? '<button type="button" class="vn-sell-link" data-a="removed">' + (st.showRemoved ? 'Hide removed' : r.length + ' removed') + '</button>'
           + (st.showRemoved ? '<div class="vn-list vn-sell-list vn-sell-gone">' + r.map(rowHtml).join('') + '</div>' : '') : '');
     };
@@ -225,9 +252,11 @@
     (Array.isArray(rows) ? rows : []).forEach(x => {
       const name = trim(x && x.name).slice(0, 120); if (!name) return;
       if (byName(name).length || built.some(b => b.name.toLowerCase() === name.toLowerCase())) { skipped.push(name); return; }
+      if (trim(x.code) && byName(x.code).length) { skipped.push(name); return; }
       const rec = { id: uid(), source: 'list', season: '', status: 'active', createdAt: now, updatedAt: now, by: by || who(), name: name,
         retail: 0, wholesale: 0, photoUrl: '', styleId: '', sizes: '', colors: '', category: '', desc: '' };
       Object.keys(x).forEach(k => { const f = FIELDS[String(k).toLowerCase()]; if (f && f !== 'name') rec[f] = clean(f, x[k]); });
+      if (rec.category.length > 40) rec.category = rec.category.slice(0, 40);
       built.push(rec);
     });
     if (built.length) { if (!Array.isArray(st.sellItems)) st.sellItems = []; built.forEach(r => st.sellItems.push(r)); }
@@ -242,29 +271,50 @@
     return n0 - st.sellItems.length;
   }
   // updates: [{name, set:{price, wholesale, sizes, colors, category, code, desc, name}, remove}].
-  // Returns what changed and a copy of each record as it was, for Undo.
+  // Returns what changed and, for Undo, each changed field as it was and as
+  // it was set: {id, fields:{field:[was, now]}}.
+  const WORD = { styleId: 'code', retail: 'price', desc: 'description', sizes: 'options', colors: 'colours', status: 'removed' };
   function patchMany(updates){
     const now = new Date().toISOString(), done = [], missed = [], before = [];
     if (!canEdit()) return { done, missed, before, locked: true };
     (Array.isArray(updates) ? updates : []).forEach(u => {
       const hits = byName(u && u.name);
       if (hits.length !== 1) { missed.push(trim(u && u.name) + (hits.length > 1 ? ' (more than one by that name)' : '')); return; }
-      const it = hits[0], was = Object.assign({}, it), changed = [];
-      Object.keys((u && u.set) || {}).forEach(k => { const f = FIELDS[String(k).toLowerCase()]; if (!f) return; const v = clean(f, u.set[k]); if (f === 'name' && !v) return; if (it[f] !== v) { it[f] = v; changed.push(f === 'styleId' ? 'code' : f === 'retail' ? 'price' : f === 'desc' ? 'description' : f === 'sizes' ? 'options' : f); } });
-      if (u && u.remove === true && it.status !== 'archived') { it.status = 'archived'; changed.push('removed'); }
-      if (!changed.length) return;
-      it.updatedAt = now; before.push(was); done.push({ id: it.id, name: it.name, changed: changed });
+      const it = hits[0], fields = {};
+      Object.keys((u && u.set) || {}).forEach(k => {
+        const f = FIELDS[String(k).toLowerCase()]; if (!f) return;
+        const raw = u.set[k];
+        // A price with no number in it ("free", "ask") is not a price of 0: left as it is.
+        if ((f === 'retail' || f === 'wholesale') && trim(raw) && !hasNum(raw)) return;
+        let v = clean(f, raw); if (f === 'name' && !v) return; if (f === 'category') v = v.slice(0, 40);
+        if (it[f] === v) return;
+        // Not onto a name and code another product already has.
+        if ((f === 'name' && clash(v, it.styleId, it.id)) || (f === 'styleId' && clash(it.name, v, it.id))) return;
+        fields[f] = [it[f], v]; it[f] = v;
+      });
+      if (u && u.remove === true && it.status !== 'archived') { fields.status = [it.status, 'archived']; it.status = 'archived'; }
+      const ks = Object.keys(fields);
+      if (!ks.length) return;
+      it.updatedAt = now; before.push({ id: it.id, fields: fields });
+      done.push({ id: it.id, name: it.name, changed: ks.map(f => WORD[f] || f) });
     });
     return { done, missed, before };
   }
+  // Undo: each field goes back only if it still holds what Enigma set, so a
+  // change a person made since (a photo, a new price) is never undone with it.
   function putBack(before){
     if (!canEdit()) return 0; let n = 0; const now = new Date().toISOString();
-    (before || []).forEach(w => { const it = w && find(w.id); if (!it) return; Object.keys(w).forEach(k => { if (k !== 'id') it[k] = w[k]; }); it.updatedAt = now; n++; });
+    (before || []).forEach(w => {
+      const it = w && find(w.id); if (!it) return; let any = false;
+      Object.keys(w.fields || {}).forEach(f => { const p = w.fields[f]; if (it[f] === p[1]) { it[f] = p[0]; any = true; } });
+      if (any) { it.updatedAt = now; n++; }
+    });
     return n;
   }
 
   VN.sell = {
     addMany: addMany, takeBack: takeBack, patchMany: patchMany, putBack: putBack, refresh: commit,
+    reachable: reachable, usesText: usesText, all: all,
     offered: offered, canEdit: canEdit, list: list, removed: removed, find: find, isListItem: isListItem, options: options, tell: tell,
     count: () => list().length,
     add: (opts) => productSheet(null, opts),

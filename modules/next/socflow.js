@@ -67,7 +67,7 @@
     return ymd(new Date());
   }
   function styleNames(ids){
-    const all = (window.STATE && STATE.styles) || [], out = [];
+    const all = (function(){ try { return window.VeniaOS ? VeniaOS.get('core.catalog') : null; } catch(e){ return null; } })() || (window.STATE && STATE.styles) || [], out = [];   // Build 1095: the catalogue, so list products are named too
     ids.forEach(a => { const r = asset(a); ((r && r.styleIds) || []).forEach(s => { const st = all.find(x => x && x.id === s); const n = st && val(st.name || st.title); if (n && out.indexOf(n) < 0) out.push(n); }); });
     return out;
   }

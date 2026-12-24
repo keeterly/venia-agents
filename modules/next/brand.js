@@ -157,7 +157,7 @@
     desc: 'Your press kit, and the paragraph editors paste',
     series: 'Social tags each post with one; Insights compares them',
     // Build 1095: the plain product list (sell.js), where the brand runs neither Product nor Goods.
-    sell: 'Quotes, the catalogue, sample loans and posts pick from this list'
+    get sell(){ let u = ''; try { u = VN.sell.usesText(); } catch(e){} return u ? 'Pick from this list for ' + u : 'The products and services you sell'; }
   };
 
   /* The parts of a finished kit, in the order to do them. */
@@ -1142,7 +1142,7 @@
       + row('voice', 'Voice', voiceV || none(), !voiceV)
       + row('desc', 'Description', dtext ? esc(clip(dtext, 140)) : none(), !dtext)
       + (VN.series ? row('series', 'Series', VN.series.rowValue() || none('The kinds of post you come back to'), !VN.series.list().length) : '')
-      + (VN.sell && VN.sell.offered() ? row('sell', 'What you sell', VN.sell.rowValue() ? esc(VN.sell.rowValue()) : none('Your products or services, with their prices'), !VN.sell.count()) : '')
+      + (VN.sell && VN.sell.reachable() ? row('sell', 'What you sell', VN.sell.rowValue() ? esc(VN.sell.rowValue()) : none('Your products or services, with their prices'), !VN.sell.count()) : '')
       + '</div>';
   }
   function kit(c){

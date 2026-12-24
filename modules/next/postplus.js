@@ -177,7 +177,7 @@
     return v;
   }
   function styleNames(p){
-    const S = window.STATE || {}, all = (S.product && S.product.styles) || S.styles || [];
+    const S = window.STATE || {}, all = (function(){ try { return window.VeniaOS ? VeniaOS.get('core.catalog') : null; } catch(e){ return null; } })() || (S.product && S.product.styles) || S.styles || [];   // Build 1095: the catalogue, so list products are named too
     return (p.styleIds || []).map(id => { const s = Array.isArray(all) ? all.find(x => x && x.id === id) : null; return s ? val(s.name || s.title) : ''; }).filter(Boolean);
   }
   function recentCaptions(exceptId){
@@ -319,7 +319,7 @@
     try { const D = VN.insights && VN.insights.data(); const u = D && D.account && D.account.username; return u ? '@' + u : ''; } catch(e){ return ''; }
   }
   function styleNames(p){
-    const all = (window.STATE && STATE.styles) || [];
+    const all = (function(){ try { return window.VeniaOS ? VeniaOS.get('core.catalog') : null; } catch(e){ return null; } })() || (window.STATE && STATE.styles) || [];   // Build 1095
     return (p.styleIds || []).map(id => { const s = all.find(x => x && x.id === id); return s ? val(s.name || s.title) : ''; }).filter(Boolean);
   }
   function contactFor(h){

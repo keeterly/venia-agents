@@ -858,7 +858,7 @@
       const rows = list();
       body.innerHTML = '<input type="search" class="vn-qf-q" placeholder="Search by name or number" value="' + esc(q) + '">'
         + (season ? '<label class="vn-qf-all"><input type="checkbox"' + (showAll ? ' checked' : '') + '> Show every season, not just ' + esc(season) + '</label>' : '')
-        + '<div class="vn-list">' + (rows.length ? rows.map(s => '<label class="vn-row vn-qf-row"><input type="checkbox" data-id="' + esc(s.id) + '"' + (picked.has(s.id) ? ' checked' : '') + '><span class="vn-qf-sn"><b>' + esc(s.name || s.styleId || 'Style') + '</b><small>' + esc(s.source === 'list' && VN.sell ? [s.styleId, VN.sell.tell(s)].filter(Boolean).join(' · ') : [s.styleId, s.season, s.fabric].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">' + (s.wholesale ? '$' + esc(s.wholesale) : '') + '</span></label>').join('') : '<div class="vn-qf-none">No style matches that.</div>') + '</div>';
+        + '<div class="vn-list">' + (rows.length ? rows.map(s => '<label class="vn-row vn-qf-row"><input type="checkbox" data-id="' + esc(s.id) + '"' + (picked.has(s.id) ? ' checked' : '') + '><span class="vn-qf-sn"><b>' + esc(s.name || s.styleId || 'Style') + '</b><small>' + esc(s.source === 'list' && VN.sell ? [s.styleId, VN.sell.tell(s)].filter(Boolean).join(' · ') : [s.styleId, s.season, s.fabric].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">' + ((s.source === 'list' ? safe(() => slCatPrice(s), s.wholesale) : s.wholesale) ? '$' + esc(s.source === 'list' ? safe(() => slCatPrice(s), s.wholesale) : s.wholesale) : '') + '</span></label>').join('') : '<div class="vn-qf-none">' + (sellMode() ? 'No product matches that.' : 'No style matches that.') + '</div>') + '</div>';
       const box = $('.vn-qf-q', body);
       box.addEventListener('input', () => { q = box.value.trim().toLowerCase(); const at = box.selectionStart; paint(); const nb = $('.vn-qf-q', body); nb.focus(); try { nb.setSelectionRange(at, at); } catch(e){} });
       const al = $('.vn-qf-all input', body); if (al) al.addEventListener('change', () => { showAll = al.checked; paint(); });
@@ -1216,7 +1216,6 @@
       { get label(){ const sc = document.getElementById('cp-screen-sl'); return sc && sc.classList.contains('vn-sl-pick') ? 'Stop selecting' : 'Select several'; },
         go: () => { const sc = document.getElementById('cp-screen-sl'); if (sc) sc.classList.toggle('vn-sl-pick'); },
         when: () => section() === 'buyers' && !!buyerCount() },
-      { label: 'Add a product', go: () => VN.sell.add(), when: () => onSheets() && sellCanAdd() && VN.sell.count() > 0 },
       { label: 'Best sellers', nav: "'bestsellers'", when: onSheets },
       lsMore('Export as a list', /^slLsOpen\(/),
       lsMore('Running order', /^slOrderOpen\(/),
