@@ -858,15 +858,17 @@
       const rows = list();
       body.innerHTML = '<input type="search" class="vn-qf-q" placeholder="Search by name or number" value="' + esc(q) + '">'
         + (season ? '<label class="vn-qf-all"><input type="checkbox"' + (showAll ? ' checked' : '') + '> Show every season, not just ' + esc(season) + '</label>' : '')
-        + '<div class="vn-list">' + (rows.length ? rows.map(s => '<label class="vn-row vn-qf-row"><input type="checkbox" data-id="' + esc(s.id) + '"' + (picked.has(s.id) ? ' checked' : '') + '><span class="vn-qf-sn"><b>' + esc(s.name || s.styleId || 'Style') + '</b><small>' + esc([s.styleId, s.season, s.fabric].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">' + (s.wholesale ? '$' + esc(s.wholesale) : '') + '</span></label>').join('') : '<div class="vn-qf-none">No style matches that.</div>') + '</div>';
+        + '<div class="vn-list">' + (rows.length ? rows.map(s => '<label class="vn-row vn-qf-row"><input type="checkbox" data-id="' + esc(s.id) + '"' + (picked.has(s.id) ? ' checked' : '') + '><span class="vn-qf-sn"><b>' + esc(s.name || s.styleId || 'Style') + '</b><small>' + esc(s.source === 'list' && VN.sell ? [s.styleId, VN.sell.tell(s)].filter(Boolean).join(' · ') : [s.styleId, s.season, s.fabric].filter(Boolean).join(' · ')) + '</small></span><span class="vn-rt">' + (s.wholesale ? '$' + esc(s.wholesale) : '') + '</span></label>').join('') : '<div class="vn-qf-none">No style matches that.</div>') + '</div>';
       const box = $('.vn-qf-q', body);
       box.addEventListener('input', () => { q = box.value.trim().toLowerCase(); const at = box.selectionStart; paint(); const nb = $('.vn-qf-q', body); nb.focus(); try { nb.setSelectionRange(at, at); } catch(e){} });
       const al = $('.vn-qf-all input', body); if (al) al.addEventListener('change', () => { showAll = al.checked; paint(); });
       $$('.vn-qf-row input', body).forEach(c => c.addEventListener('change', () => { if (c.checked) picked.add(c.dataset.id); else picked.delete(c.dataset.id); act(); }));
     };
-    const act = () => { const b = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (b) b.textContent = picked.size ? 'Add ' + picked.size + (picked.size === 1 ? ' style' : ' styles') : 'Add'; };
+    // Build 1095: "products" where the catalogue is the plain list (sell.js).
+    const noun = sellMode() ? ['product', 'products'] : ['style', 'styles'];
+    const act = () => { const b = $('.vn-sheet-wrap .vn-sheet-act .vn-pri'); if (b) b.textContent = picked.size ? 'Add ' + picked.size + ' ' + noun[picked.size === 1 ? 0 : 1] : 'Add'; };
     paint();
-    VN.sheet('Pick styles', body, { action: { label: 'Add', run: () => {
+    VN.sheet('Pick ' + noun[1], body, { action: { label: 'Add', run: () => {
       const ids = [...picked]; if (!ids.length) return;
       ids.forEach(id => {
         const st = all.find(s => s.id === id); if (!st) return;
@@ -901,6 +903,10 @@
           try { slQuoteRecalc(); } catch(e){}
         });
       }
+      // Build 1095: a list product with no options has one count box (Each),
+      // so a total to spread over it would ask the same thing twice.
+      const single = !!(st && st.source === 'list' && $$('.sl-qi-sz', r).length < 2) || (!st && sellMode() && $$('.sl-qi-sz', r).length < 2);
+      if (f.hidden !== single) f.hidden = single;
       const curve = st && st.sizeCurve && Object.keys(st.sizeCurve).length;
       const t = curve ? 'Spread over the sizes by this style’s size curve' : 'Spread evenly over the sizes';
       if (f.title !== t) f.title = t;
@@ -912,13 +918,18 @@
     if (!$('#sl-q-items', m)) return;
     m.classList.add('vn-qf');
     const t = $('.modal-title', m); if (t) { const w = t.textContent.replace(/ Quote$/, ' quote'); if (w !== t.textContent) t.textContent = w; }
-    $$('.modal-body div', m).forEach(d => { if (d.children.length) return; const s = d.textContent.trim(); QF_WORDS.forEach(([re, w]) => { if (re.test(s) && s !== w) d.textContent = w; }); });
-    $$('.sl-qi-ws-f > span', m).forEach(s => { if (s.textContent !== 'Wholesale') s.textContent = 'Wholesale'; });
+    const sm = sellMode();
+    $$('.modal-body div', m).forEach(d => { if (d.children.length) return; const s = d.textContent.trim(); QF_WORDS.forEach(([re, w]) => { if (w === 'Styles' && sm) w = 'Products'; if ((re.test(s) || (sm && w === 'Products' && s === 'Styles')) && s !== w) d.textContent = w; }); });
+    if (sm) $$('.sl-qi-color-f > span', m).forEach(s => { if (s.textContent === 'Colorway') s.textContent = 'Colour'; });
+    if (sm) $$('.sl-qi-color', m).forEach(i => { if (i.placeholder === 'Colorway') i.placeholder = 'Optional'; });
+    // Build 1095: where the catalogue is the plain list, a line's price is just its price.
+    const wsWord = sellMode() ? 'Price' : 'Wholesale';
+    $$('.sl-qi-ws-f > span', m).forEach(s => { if (s.textContent !== wsWord) s.textContent = wsWord; });
     $$('.sl-qi-sizes-lbl', m).forEach(s => { if (/size run/i.test(s.textContent)) s.textContent = 'Sizes'; });
     // Pick styles, beside the classic "+ Add style" (which stays for typing one).
     const add = $$('button', m).find(b => /^\+ Add style$/.test(b.textContent.trim()));
     if (add && !$('.vn-qf-pickb', m)) {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'ag-btn ag-btn-sm vn-qf-pickb'; b.textContent = 'Pick styles';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'ag-btn ag-btn-sm vn-qf-pickb'; b.textContent = sm ? 'Pick products' : 'Pick styles';
       b.addEventListener('click', () => qfPick(m));
       add.insertAdjacentElement('beforebegin', b);
       add.textContent = 'Type one';
@@ -1169,6 +1180,10 @@
   const lsBtn = (re) => $$('#cp-screen-sl .mx-ls-actions button').find(b => re.test(b.getAttribute('onclick') || '')) || null;
   const lsMore = (label, re) => ({ label, when: () => /^linesheets$/.test(section()) && !!lsBtn(re), go: () => { const b = lsBtn(re); if (b) b.click(); } });
   const onSheets = () => /^(linesheets|bestsellers)$/.test(section());
+  // Build 1095: with neither Product nor Goods, the catalogue is the plain
+  // list of what the brand sells (sell.js), added to from this page.
+  const sellMode = () => { try { return !!(VN.sell && VN.sell.offered()); } catch(e){ return false; } };
+  const sellCanAdd = () => sellMode() && VN.sell.canEdit();
   /* "New order" stands beside "+ New Quote" on Orders (a wrapper, so the
      frame leaves it shown); it is in "…" only where it is not shown. */
   const showNewOrder = () => onOrders() && !!buyerCount() && has('slOpenOrderModal');
@@ -1201,6 +1216,7 @@
       { get label(){ const sc = document.getElementById('cp-screen-sl'); return sc && sc.classList.contains('vn-sl-pick') ? 'Stop selecting' : 'Select several'; },
         go: () => { const sc = document.getElementById('cp-screen-sl'); if (sc) sc.classList.toggle('vn-sl-pick'); },
         when: () => section() === 'buyers' && !!buyerCount() },
+      { label: 'Add a product', go: () => VN.sell.add(), when: () => onSheets() && sellCanAdd() && VN.sell.count() > 0 },
       { label: 'Best sellers', nav: "'bestsellers'", when: onSheets },
       lsMore('Export as a list', /^slLsOpen\(/),
       lsMore('Running order', /^slOrderOpen\(/),
@@ -1218,6 +1234,12 @@
       const also = $(':scope > .vn-sl-also', act);
       if (also && !showNewOrder()) also.remove();
       const own = $(':scope > .vn-sl-export', act);
+      // Build 1095: with nothing to sell yet, the one button adds the first product.
+      if (onSheets() && sellCanAdd() && !VN.sell.count()) {
+        if (own) own.remove(); drop(act, 'vn-sl-addshop'); drop(act, 'vn-sl-newquote');
+        return ownBtn(act, 'vn-sl-addsell', '+ Add a product', 'Add something you sell', () => VN.sell.add());
+      }
+      drop(act, 'vn-sl-addsell');
       const ex = onSheets() ? lsBtn(/^slVlsOpen\(/) : null;
       if (ex) {
         let b = own;

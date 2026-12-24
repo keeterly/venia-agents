@@ -155,7 +155,9 @@
     look: 'Enigma reads this before every draft, in every module',
     voice: 'Every caption, pitch, email and product description',
     desc: 'Your press kit, and the paragraph editors paste',
-    series: 'Social tags each post with one; Insights compares them'
+    series: 'Social tags each post with one; Insights compares them',
+    // Build 1095: the plain product list (sell.js), where the brand runs neither Product nor Goods.
+    sell: 'Quotes, the catalogue, sample loans and posts pick from this list'
   };
 
   /* The parts of a finished kit, in the order to do them. */
@@ -723,7 +725,8 @@
   }
   const SHEET = { brief: () => sheetBrief(), who: () => sheetWho(), style: () => sheetYourLook(), colours: () => sheetYourLook('colours'), fonts: () => sheetYourLook('fonts'), system: () => sheetYourLook('sizes'), logo: () => sheetYourLook('logo'), look: sheetLook, voice: sheetVoice, desc: sheetDesc,
     // Build 939: the recurring kinds of post (postplus.js keeps the list).
-    series: () => { if (VN.series) VN.series.open(); } };
+    series: () => { if (VN.series) VN.series.open(); },
+    sell: () => { if (VN.sell) VN.sell.sheet(); } };
 
   /* ── Builds 896-899: GETTING TO KNOW THE BRAND ──────────────────────────
      Keeter, Dec 12: brand onboarding "through a series of simple questions
@@ -1139,6 +1142,7 @@
       + row('voice', 'Voice', voiceV || none(), !voiceV)
       + row('desc', 'Description', dtext ? esc(clip(dtext, 140)) : none(), !dtext)
       + (VN.series ? row('series', 'Series', VN.series.rowValue() || none('The kinds of post you come back to'), !VN.series.list().length) : '')
+      + (VN.sell && VN.sell.offered() ? row('sell', 'What you sell', VN.sell.rowValue() ? esc(VN.sell.rowValue()) : none('Your products or services, with their prices'), !VN.sell.count()) : '')
       + '</div>';
   }
   function kit(c){
