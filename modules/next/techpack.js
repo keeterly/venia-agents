@@ -500,7 +500,11 @@
       const r = f.apply(this, arguments);
       if (!r || !st || !document.documentElement.classList.contains('vn-on')) return r;
       const bom = (((window.STATE || {}).bom || {})[st.id]) || [];
-      const trims = bom.some(b => b && (TRIM.test(String(b.lineType || '')) || TRIM.test(String(b.matType || ''))));
+      // Build 1092: a line added from the library carries only the material's
+      // id, so look its type up there too.
+      const mats = (window.STATE || {}).materials || [];
+      const typeOf = b => { const m = b && b.matId ? mats.find(x => x && x.id === b.matId) : null; return m ? String(m.type || '') : ''; };
+      const trims = bom.some(b => b && (TRIM.test(String(b.lineType || '')) || TRIM.test(String(b.matType || '')) || TRIM.test(typeOf(b))));
       const items = (r.items || []).concat([
         { sec: 'bom', label: 'Trims and labels', ok: trims },
         { sec: 'con', label: 'Stitching', ok: !(blank(st.stitchType) && blank(st.seamFinish)) && !blank(st.spi) },

@@ -8308,7 +8308,7 @@ window.veniaModById = function(id){ return (window.VENIA_MODS || []).find(functi
         <div class="form-grid">
           <div class="fg"><label class="fl" for="mm-name">Material Name *</label><input class="fi" id="mm-name" placeholder="e.g. 30/S Organic Jersey"></div>
           <div class="fg"><label class="fl" for="mm-type">Type *</label>
-            <select class="fs" id="mm-type"><option>Fabric</option><option>Lining</option><option>Trim</option><option>Label</option><option>Packaging</option><option>Hardware</option><option>Thread</option></select>
+            <select class="fs" id="mm-type" onchange="mmTypeChanged()"><option>Fabric</option><option>Lining</option><option>Trim</option><option>Label</option><option>Packaging</option><option>Hardware</option><option>Thread</option></select>
           </div>
           <div class="fg"><label class="fl" for="mm-supplier">Supplier</label><input class="fi" id="mm-supplier" placeholder="Mill or supplier name" list="venia-vendor-names" onfocus="veniaVendorNames()" oninput="mmSupLinkPaint()" autocomplete="off"><datalist id="venia-vendor-names"></datalist>
             <!-- Build 691: link the material to a supplier on file. -->
@@ -15859,6 +15859,18 @@ function addBomLine(styleId) {
   if (!wrap) return;
   const existing = document.getElementById('bom-inline-form');
   if (existing) { existing.remove(); return; }
+  // Build 1092: with no materials saved yet there was an empty dropdown and a
+  // page error. Say so, and offer the form that adds the first one.
+  if (!(STATE.materials || []).length) {
+    const none = document.createElement('div');
+    none.id = 'bom-inline-form';
+    none.style.cssText = 'background:var(--bg-off);border:1px solid var(--border-mid);padding:16px;margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap';
+    none.innerHTML = `<div style="flex:1;min-width:200px;font-size:11.5px;line-height:1.6">You haven’t saved any materials yet. Add the first one, then add it to this product.</div>
+      <button class="btn btn-gold btn-sm" onclick="document.getElementById('bom-inline-form').remove();openMatModal()">+ New material</button>
+      <button class="btn btn-ghost btn-sm" aria-label="Close" onclick="document.getElementById('bom-inline-form').remove()">✕</button>`;
+    wrap.appendChild(none);
+    return;
+  }
   const matOptions = STATE.materials.map(m => `<option value="${m.id}" data-cost="${m.costPerUnit}" data-unit="${m.unit}" data-supplier="${m.supplier}">${m.name} (${m.type})</option>`).join('');
   const form = document.createElement('div');
   form.id = 'bom-inline-form';
@@ -15883,7 +15895,8 @@ function addBomLine(styleId) {
 }
 
 function bomMatChanged(sel) {
-  const opt = sel.options[sel.selectedIndex];
+  const opt = sel && sel.options[sel.selectedIndex];
+  if (!opt) return;
   if (document.getElementById('bom-cost')) document.getElementById('bom-cost').value = opt.dataset.cost;
   if (document.getElementById('bom-unit')) document.getElementById('bom-unit').value = opt.dataset.unit;
 }
@@ -19318,6 +19331,18 @@ function saveStyle() {
   }
 }
 
+// Build 1092: the unit follows the type while it is still the suggested one:
+// fabric and lining in yd, everything else counted in pieces. A unit you
+// typed yourself is never changed.
+function mmTypeChanged() {
+  try {
+    const u = document.getElementById('mm-unit'), t = (document.getElementById('mm-type') || {}).value || '';
+    if (!u) return;
+    const cloth = /^(fabric|lining)$/i.test(t), cur = String(u.value || '').trim().toLowerCase();
+    if (cloth && (cur === '' || cur === 'pcs')) u.value = 'yd';
+    else if (!cloth && (cur === '' || cur === 'yd')) u.value = 'pcs';
+  } catch(e){}
+}
 function openMatModal(id=null) {
   document.getElementById('mat-modal-title').textContent = id ? 'Edit Material' : 'New Material';
   document.getElementById('mm-id').value = id||'';
@@ -27610,7 +27635,7 @@ function tpReadiness(s){
   const ops = (s.sewOps||[]).filter(o => String(o.loc||'').trim() || String(o.ins||'').trim());
   const items = [
     { sec:'sk',   label:'Front and back flats',       ok: !!(sk.front && sk.back) },
-    { sec:'ov',   label:'Primary fabric',             ok: !!String(s.fabric||'').trim() },
+    { sec:'ov',   label:'Primary fabric',             ok: !!String(s.fabric||'').trim() || bom.length > 0 },  // Build 1092: a fabric on the materials list counts
     { sec:'ov',   label:'Size range',                 ok: expandSizes(s.sizes||'').length > 0 },
     { sec:'ov',   label:'Factory assigned',           ok: !!String(s.vendor||'').trim() },
     { sec:'bom',  label:'Fabric on the BOM',          ok: (typeof tpBomFabricNames === 'function' ? tpBomFabricNames(s) : []).length > 0 },
