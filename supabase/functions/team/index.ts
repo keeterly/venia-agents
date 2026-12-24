@@ -54,7 +54,10 @@ const FOUNDERS = ["keeter@veniacollection.com", "christine@veniacollection.com"]
 // pattern-cad function and by veniaPatternCadOn() in the app.
 // 'boards' (Build 849) is its own app module too: venia_boards_can reads
 // venia_module_role('boards'), and veniaBoardsOn() in the app.
-const MODULES = ["home", "product", "growth", "sales", "money", "brainstorm", "boards", "pattern-cad", "settings"];
+// 'goods' (Build 1097) is a data module like product: its venia_module_data
+// row 'goods' is read and written by whoever holds this grant (and by owners).
+// Until this build nobody could be given it, so the row was never written.
+const MODULES = ["home", "product", "goods", "growth", "sales", "money", "brainstorm", "boards", "pattern-cad", "settings"];
 // 'legacy' is deliberately absent: it holds a pre-module store spanning sales,
 // growth and product in one string, so it is founders-only and not grantable.
 // 'catalog' is absent too, for the opposite reason: it is the cost-stripped

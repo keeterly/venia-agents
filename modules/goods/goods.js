@@ -209,6 +209,15 @@
   function store(){ const st = S(); if (!Array.isArray(st.goodsItems)) st.goodsItems = []; return st.goodsItems; }
   function storeB(){ const st = S(); if (!Array.isArray(st.goodsBatches)) st.goodsBatches = []; return st.goodsBatches; }
   function setPrefs(patch){ const st = S(); st.goodsPrefs = Object.assign({}, prefs(), patch); }
+  // Build 1097: Goods can be given to a teammate to look at only. Their save
+  // never sends the Goods row, so a change would live on their device alone
+  // and vanish; every way in to a change stops here and says so instead.
+  function canWriteGoods(){ try { return typeof window.moduleWritable !== 'function' || !!window.moduleWritable('goods'); } catch(e){ return true; } }
+  function locked(){
+    if (canWriteGoods()) return false;
+    toast('You can look at Goods but not change it. An owner of this workspace can change that in Team.', 'warning');
+    return true;
+  }
   function commit(){
     try { window.save(); } catch(e){ console.warn('[goods] save', e); }
     render();
@@ -474,6 +483,7 @@
     if (d.itab) { ui.itab = d.itab; render(); return; }
     if (d.v) { ui.v = d.v; render(); return; }
     if (d.batch) { batchSheet(d.batch); return; }
+    if ((d.addcat || d.rmcat || d.saveset || d.savelabel) && locked()) return;
     if (d.addcat) { const inp = $('#gd-set-cat'); const c = trim(inp && inp.value); if (!c) return; const cats = categories(); if (cats.indexOf(c) < 0) cats.push(c); setPrefs({ categories: cats }); commit(); return; }
     if (d.rmcat) { setPrefs({ categories: categories().filter(c => c !== d.rmcat) }); commit(); return; }
     if (d.saveset) {
@@ -544,6 +554,7 @@
     productSheet(null);
   };
   function productSheet(it, focus){
+    if (locked()) return;
     const isNew = !it;
     const f = { name: it ? it.name : '', category: it ? trim(it.category) : '', desc: it ? it.desc : '', variants: it ? variants(it) : [], photo: it ? trim(it.photo) : '', maker: it ? trim(it.maker) : '', newCat: false };
     const cats = categories();
@@ -632,6 +643,7 @@
     else if (isNew) setTimeout(() => { const n = $('#gd-f-name', s.body); if (n && !isPhone()) n.focus(); }, 60);
   }
   function photoSheet(it){
+    if (locked()) return;
     let url = trim(it.photo), s = null;
     const draw = () => (url ? '<div class="gd-photo big"><img src="' + esc(url) + '" alt=""></div>' : '<p class="gd-p">A photo of the product, or a quick sketch of it.</p>')
       + '<div class="gd-acts"><button type="button" class="gd-btn" data-upload="1">' + (url ? 'Replace photo' : 'Add a photo') + '</button>' + (url ? '<button type="button" class="gd-btn" data-rm="1">Remove</button>' : '') + '</div>'
@@ -648,6 +660,7 @@
     });
   }
   function matSheet(it, matId, kind){
+    if (locked()) return;
     const m0 = matId ? mats(it).find(m => m.id === matId) : null;
     const vs = variants(it), v = ui.v;
     const m = m0 ? Object.assign({}, m0) : { kind: kind === 'pack' ? 'pack' : 'ing', unit: kind === 'pack' ? 'units' : 'g' };
@@ -690,6 +703,7 @@
     });
   }
   function priceSheet(it, k){
+    if (locked()) return;
     const t = { making: 'Making cost for one', shop: 'Shop price', wholesale: 'Wholesale price' }[k];
     const html = field('gd-pr-v', t, num(it[k]) || '', ' inputmode="decimal" placeholder="0.00"')
       + (k === 'making' ? field('gd-pr-note', 'What it covers <small>Optional</small>', it.makingNote, ' placeholder="Filling and labour"') : '')
@@ -714,6 +728,7 @@
     return it ? batchNeeds(it, b.variant || '', num(b.qty)) : [];
   };
   function batchSheet(batchId, itemId){
+    if (locked()) return;
     const b0 = batchId ? batches().find(x => x.id === batchId) : null;
     const it = byId(b0 ? b0.itemId : itemId);
     if (!b0 && !it) return;
@@ -857,7 +872,6 @@
     }
     return h + '</div>';
   };
-  function canWriteGoods(){ try { return typeof window.moduleWritable !== 'function' || !!window.moduleWritable('goods'); } catch(e){ return true; } }
   function after768(){
     try { const sl = document.getElementById('cp-screen-sl'); if (sl && sl.classList.contains('active') && typeof window.agNavSl === 'function') window.agNavSl('linesheets'); } catch(e){}
     try { if (typeof window.fnRender === 'function') window.fnRender(); } catch(e){}
@@ -866,7 +880,7 @@
   // A tap on the catalogue's tick box. Writes Goods' own record only.
   window.goodsSetOnSheet = function(id, want){
     const it = on() && byId(id); if (!it) return;
-    if (!canWriteGoods()) { toast('Ask a founder to change what is on the catalogue.', 'warning'); return; }
+    if (locked()) return;
     if (want) delete it.lsOff; else it.lsOff = true;
     touch(it); commit(); after768();
     try { if (typeof window.logActivity === 'function') window.logActivity((want ? 'On the line sheet: ' : 'Off the line sheet: ') + (it.code || '') + ' ' + (it.name || '')); } catch(e){}
@@ -921,7 +935,7 @@
   // A tap on "Received" (or "Undo"). Writes the batch's own record only.
   window.goodsMarkReceived = function(batchId, matId, got){
     const b = on() && batches().find(x => x.id === batchId); if (!b) return;
-    if (!canWriteGoods()) { toast('Ask a founder to mark materials received.', 'warning'); return; }
+    if (locked()) return;
     const it = byId(b.itemId), m = it && mats(it).find(x => x.id === matId); if (!m) return;
     const rec = Object.assign({}, (b.received && typeof b.received === 'object') ? b.received : {});
     if (got) rec[matId] = round(amountFor(m, b.variant || '') * num(b.qty), 4); else delete rec[matId];
