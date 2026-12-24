@@ -336,7 +336,9 @@
   function canPlan(){
     if (typeof mkSocialTx !== 'function' || typeof callClaude !== 'function') return false;
     try { if (typeof agentCanWriteModule === 'function' && !agentCanWriteModule('growth')) return false; } catch(e){}
-    try { if (window.VN && VN.modOn && !VN.modOn('social')) return false; } catch(e){}
+    // Build 1087: VN.modOn never existed, so this check never ran and the row
+    // showed in workspaces without Social. veniaModOn is the app's own answer.
+    try { if (typeof window.veniaModOn === 'function' && !window.veniaModOn('social')) return false; } catch(e){}
     return true;
   }
   function today(){

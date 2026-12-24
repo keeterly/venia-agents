@@ -372,6 +372,11 @@
 
   /* ── data ────────────────────────────────────────────────────────────── */
   let D = null, A = null, loading = false, err = '', errKind = '', ins = false, fresh = false;
+  // Build 1086: when the last read was asked for. A read that brings nothing
+  // back (Instagram not linked, an error, an empty answer) must not be asked
+  // again by the repaint that follows it, or the page asks forever.
+  let lastTry = 0;
+  const RETRY = 60 * 1000;
   try { const c = JSON.parse(localStorage.getItem(KEY) || 'null'); if (c && c.fetchedAt) { D = c; A = analyze(D); } } catch(e){}
   function keep(d){
     D = d; A = analyze(D);
@@ -392,7 +397,7 @@
   }
   async function load(force){
     if (loading) return;
-    loading = true; err = ''; errKind = ''; VN.schedule();
+    loading = true; lastTry = Date.now(); err = ''; errKind = ''; VN.schedule();
     try {
       const d = await call({ action: 'insights', force: !!force });
       if (d.error && !d.media) { err = d.error; }
@@ -554,7 +559,9 @@
       // own one-hour copy, so this is cheap). The copy on this device only
       // paints the page at once; it never decides whether to ask, so a
       // reconnect or another device's newer read shows straight away.
-      if (!loading && (fresh || !D || Date.now() - Date.parse(D.fetchedAt) > STALE)) { fresh = false; errKind = ''; load(false); }
+      // Build 1086: opening Insights always asks (fresh). After that, a missing
+      // or old copy asks again only once a minute, never on every repaint.
+      if (!loading && (fresh || ((!D || Date.now() - Date.parse(D.fetchedAt) > STALE) && Date.now() - lastTry > RETRY))) { fresh = false; errKind = ''; load(false); }
     }
     calendarHint(sc);
   }

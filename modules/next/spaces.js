@@ -154,7 +154,8 @@
       fix: mailErr || m.tone === 'warn' ? 'See why' : m.tone === 'bad' ? 'Set up' : 'Check',
       btn: !mailErr && m.tone !== 'warn' && m.tone !== 'bad' ? cardBtn('mail', /setTestMail\(\)/) : null });
     const sh = plainSt(lbl('shopify'));
-    if (modsOn('sales') || modsOn('production') || modsOn('money')) out.push({ k: 'shopify', part: 'biz', name: 'Shopify', what: 'Orders, customers and stock', st: sh,
+    /* Build 1087: 'production' is not a module the app knows, and unknown names answer on, so the card showed for everyone. */
+    if (modsOn('sales') || modsOn('product') || modsOn('money')) out.push({ k: 'shopify', part: 'biz', name: 'Shopify', what: 'Orders, customers and stock', st: sh,
       fix: sh.tone === 'ok' ? 'Check' : 'Set up', btn: sh.tone === 'ok' ? cardBtn('shopify', /setTestShopify/) : null });
     const stp = plainSt(lbl('stripe'));
     if (modsOn('sales') || modsOn('money')) out.push({ k: 'stripe', part: 'biz', name: 'Stripe', what: 'Card payments and deposits', st: stp,
