@@ -414,6 +414,9 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const n = (a) => Array.isArray(a) ? a.filter(Boolean).length : 0;
     let styles = 0;
     try { styles = fn('veniaStyleCount') ? +window.veniaStyleCount() || 0 : n(S.styles); } catch(e){ styles = n(S.styles); }
+    // Build 1095: that count reads the catalogue, which now ends with the
+    // plain list (sell.js). The Product step is about Product's own styles.
+    try { if (styles && VN.sell) styles = Math.max(0, styles - VN.sell.count()); } catch(e){}
     if (!styles) styles = n(S.styles);
     const buyers = n(S.slBuyers);
     const fb = S.finBank || {};
@@ -424,12 +427,17 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     // Build 763: with Goods on, "Add your first product" goes to Goods; the
     // apparel step stays (as "style") only where Product is on as well.
     const goodsOn = modOn('goods'), hid = hiddenMods();
+    let sellOn = false, sellN = 0;
+    try { sellOn = !!(VN.sell && VN.sell.offered() && VN.sell.canEdit()); sellN = VN.sell ? VN.sell.count() : 0; } catch(e){}
     let goodsN = 0; try { goodsN = fn('goodsCount') ? +window.goodsCount() || 0 : n(S.goodsItems); } catch(e){}
     const steps = [
       // Build 887: setup starts with the brand, which every module reads.
       { id: 'about', mod: 'brand', done: aboutDone(), t: 'Set up your brand', m: 'A few questions, then the modules that fit' },
       ...(goodsOn ? [{ id: 'goods', mod: 'goods', done: goodsN > 0, t: 'Add your first product', m: 'Anything you make or sell, from a balm to a candle' }] : []),
       { id: 'product', mod: 'product', done: styles > 0, t: goodsOn ? 'Add your first clothing style' : 'Add your first product', m: goodsOn ? 'Styles, tech packs and sizes' : 'Anything you sell, from a mug to a serum' },
+      // Build 1095: with neither Product nor Goods, the first product goes on
+      // the plain list (sell.js) that quotes, the catalogue, loans and posts read.
+      ...(sellOn ? [{ id: 'sell', mod: 'product', done: sellN > 0, t: 'Add what you sell', m: 'A product or a service, with its price' }] : []),
       { id: 'shop', mod: 'sales', done: buyers > 0, t: 'Add a shop you sell to', m: 'A store or stockist that buys from you' },
       // Build 970: one step for every account the chosen modules use, in
       // the order a business meets them (Settings' own list and buttons).
@@ -437,10 +445,12 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       { id: 'voice', mod: 'brand', done: voice, t: 'Write your brand voice', m: 'So every draft sounds like you' }
     // Build 1088: a module hidden from this menu loses its step as well, so
     // a candle maker who hid Product isn't asked for a clothing style.
-    ].filter(x => x.mod === 'brand' || x.id === 'tools' || x.id === 'about' || (modOn(x.mod) && hid.indexOf(x.mod) < 0));
+    ].filter(x => x.mod === 'brand' || x.id === 'tools' || x.id === 'about' || x.id === 'sell' || (modOn(x.mod) && hid.indexOf(x.mod) < 0));
     const core = steps.filter(x => x.id !== 'voice' && x.id !== 'about' && !x.done).length;
     // "Nothing in the line yet" keeps setup on screen only where a product step is offered.
-    const lineEmpty = steps.some(x => x.id === 'product' && !x.done);
+    // Build 1095: the plain list counts the same way where Sales is on, since
+    // a quote and the catalogue have nothing to offer until it has a product.
+    const lineEmpty = steps.some(x => (x.id === 'product' || (x.id === 'sell' && modOn('sales'))) && !x.done);
     return goodsOn ? { styles, lineEmpty, steps: steps.filter(x => !x.done), core, goodsFirst: goodsN === 0 && steps.some(x => x.id === 'goods') }
                    : { styles, lineEmpty, steps: steps.filter(x => !x.done), core };
   }
@@ -454,6 +464,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
   function runSetup(id){
     const later = (f, ms) => setTimeout(() => { try { f(); } catch(e){ console.warn('[VN today] setup', e); } VN.schedule(); }, ms);
     if (id === 'about') { aboutSheet(); return; }
+    if (id === 'sell') { if (VN.sell) VN.sell.add(); return; }
     if (id === 'product') { window.cpGoto('plm'); later(() => window.openStyleModal(), 200); }
     else if (id === 'goods') { window.goodsOpen(); later(() => window.goodsNewProduct(), 250); }
     else if (id === 'shop') { window.cpGoto('sl'); later(() => { VN.clickNav('sl', "'buyers'"); window.slOpenBuyerModal(null); }, 350); }
@@ -1034,7 +1045,9 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     const starts = [
       modOn('social') && fn('socNewPost') ? ['A post', 'Plan it in Social', go('mk', () => window.socNewPost())] : null,
       modOn('press') && fn('openPrCart') ? ['A sample loan', 'Pieces going out to a stylist or shoot', go('pr', () => window.openPrCart())] : null,
-      modOn('product') && fn('openStyleModal') ? ['A product', 'A new style in Product', go('plm', () => window.openStyleModal())] : null
+      modOn('product') && fn('openStyleModal') ? ['A product', 'A new style in Product', go('plm', () => window.openStyleModal())] : null,
+      // Build 1095: with neither Product nor Goods, a product goes on the plain list.
+      VN.sell && VN.sell.offered() && VN.sell.canEdit() ? ['A product', 'Something you sell, with its price', () => { VN.closeSheet(); setTimeout(() => { try { VN.sell.add(); } catch(e){ console.warn('[VN today] add', e); } }, 120); }] : null
     ].filter(Boolean);
     if (starts.length) {
       const box = document.createElement('div'); box.className = 'vn-td-starts';

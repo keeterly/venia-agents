@@ -4519,11 +4519,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1094';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1096';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1094'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1096'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4657,8 +4657,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=1094">
-<script src="/modules/goods/goods.js?b=1094" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=1096">
+<script src="/modules/goods/goods.js?b=1096" defer></script>
 </head>
 <body>
 <script>
@@ -4816,7 +4816,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '1094';
+  const BUILD = '1096';
   const BUILD_DATE = '2026.12.18';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -9066,7 +9066,18 @@ const MODULES = {
            // What the founders put on Today themselves. Everything else on that
            // screen is derived, which is why there was no way to add a task —
            // and these have to sync, or one founder's list is not the other's.
-           'todayTasks'],
+           'todayTasks',
+           // Build 1095: WHAT YOU SELL, for a brand with neither Product nor
+           // Goods (a shop, a studio, a service). Sales, Press and Social all
+           // read the catalogue (core.catalog), and with no Product there was
+           // nothing in it: quotes were typed by hand, a line sheet could not
+           // be built and a loan had nothing to pick. These are plain records
+           // (name, price, options, photo) in the style shape, so every reader
+           // of the catalogue takes them as they are. They live in this row
+           // because it is core: always written, and read by everyone with any
+           // access. Nothing here exists until someone adds a product to the
+           // list, so a brand that runs Product (VENIA) carries no such key.
+           'sellItems'],
     // THE CONVERSATION IS THE FOUNDER'S, NOT THE LAPTOP'S. It lived in
     // localStorage — one browser, one machine — so a question asked on the
     // desktop, answered by a cloud job, and announced by a push to the phone
@@ -9335,7 +9346,7 @@ const MODULE_MANIFEST = {
     // Build 689: 'growth.pullsDue' was never an offer; Today reads growth.pulls
     // and works out which are due itself.
     uses: ['sales.followUps', 'growth.pulls', 'product.drops', 'money.cash'],
-    provides: ['today.cards'],
+    provides: ['today.cards', 'core.sellList'],
     emits: ['today.task.added', 'today.task.done'],
     tables: ['venia_daily_digest'],
     server: ['digest'], edge: [],
@@ -9463,7 +9474,8 @@ const MODULE_MANIFEST = {
 // Several still sit inside a module's STATE keys; they move behind
 // VeniaOS.get() first and into core storage later, so nothing is lost on the way.
 const CORE_SERVICES = {
-  'core.catalog':   'the sellable line, cost stripped (catalog projection of Product styles)',
+  'core.catalog':   'the sellable line, cost stripped (catalog projection of Product styles), then the plain list of what the brand sells (Build 1095)',
+  'core.sellList':  'what a brand sells when it runs neither Product nor Goods: plain records in the style shape (today in the Today row: sellItems)',
   'core.brand':     'brand voice, tone, guidelines and references: the Brand page, core since Build 682 (its data rides in the Growth row — brTone, brPrefs, brandDocs — and from Build 691 is copied to its own Brand row that every teammate can read)',
   'core.mail':      'sending as VENIA and the Gmail connection (today in Settings)',
   'core.google':    'Google sign-in and Drive (today in Settings)',
@@ -9535,6 +9547,10 @@ window.veniaModuleManifest = veniaModuleManifest;
 const VENIA_OFFERS = {
   // core — always on, whoever owns the key today
   'core.catalog':      { key: 'styles',        list: true,  core: true },
+  // Build 1095: the plain list of what a brand sells (see sellItems in home).
+  // core.catalog already returns these after Product's styles; this offer is
+  // the list alone, for the sheet that edits it.
+  'core.sellList':     { key: 'sellItems',     list: true,  core: true },
   'core.seasonCal':    { key: 'seasonCal',     list: false, core: true },
   'core.colorLib':     { key: 'colorLib',      list: false, core: true },
   'core.fx':           { key: 'fxRates',       list: false, core: true },
@@ -9655,6 +9671,19 @@ const VeniaOS = (function(){
       return undefined;
     }
     if (!o.core && !enabled(o.mod || (o.mod = moduleOfKey(o.key)))) return o.list ? [] : undefined;
+    // Build 1095: the catalogue is Product's styles and then the plain list of
+    // what the brand sells. With nothing on that list (every brand that runs
+    // Product, VENIA included) this returns STATE.styles itself, exactly as
+    // before, so nothing that reads or writes through it changes. The list's
+    // records are the same objects STATE.sellItems holds, so an edit made
+    // through the catalogue (a stock count, a minimum) lands on the record.
+    if (name === 'core.catalog') {
+      const li = STATE.sellItems;
+      if (!Array.isArray(li) || !li.length) return STATE.styles;
+      const real = li.filter(x => x && x.id != null);
+      if (!real.length) return STATE.styles;
+      return (Array.isArray(STATE.styles) ? STATE.styles : []).concat(real);
+    }
     return STATE[o.key];
   }
   // Events: a module announces, any module that is on may listen. A listener
@@ -22042,8 +22071,8 @@ function filterInv(filter,el){
   if (el) el.classList.add('active');
   renderInventory(filter);
 }
-function setStock(id, qty) { const s=VeniaOS.get('core.catalog').find(x=>x.id===id); if(s){s.stock=parseInt(qty)||0; save(); logActivity(`Stock updated: ${s.name} → ${s.stock} units`);} }
-function setReorderQty(id,qty){const s=VeniaOS.get('core.catalog').find(x=>x.id===id);if(s){s.reorderQty=parseInt(qty)||0;save();}}
+function setStock(id, qty) { const s=VeniaOS.get('core.catalog').find(x=>x.id===id); if(s && slIsListItem(s) && slCatalogueLocked(s)) return; if(s){s.stock=parseInt(qty)||0; save(); logActivity(`Stock updated: ${s.name} → ${s.stock} units`);} }
+function setReorderQty(id,qty){const s=VeniaOS.get('core.catalog').find(x=>x.id===id);if(s && slIsListItem(s) && slCatalogueLocked(s)) return;if(s){s.reorderQty=parseInt(qty)||0;save();}}
 
 // ═══════════════════════════════════════════════
 //  PRODUCTION POs — factory buys, payments, receiving
@@ -33793,6 +33822,8 @@ function prFabLine(s){
   const f = String(s.fabric||'').trim();
   const cols = String(s.colors||'').trim();
   if (!f && !cols) return '';
+  // Build 1095: a product from the plain list has colours at most, never a fabric.
+  if (s.source === 'list') return cols ? `<span style="display:inline-flex;align-items:center;gap:5px;min-width:0">${colorSwatches(cols, 4, 9)}</span>` : '';
   return `<span style="display:inline-flex;align-items:center;gap:5px;min-width:0">
     ${f ? `<span style="width:9px;height:9px;flex:none;border:1px solid var(--border);background:${matSwatch(fabMaterial(s),'var(--bg-off)')}"></span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(f)}</span>` : '<span style="color:var(--muted)">no fabric</span>'}
     ${cols ? colorSwatches(cols, 4, 9) : ''}
@@ -33816,8 +33847,8 @@ function prSearchStyles(query) {
       <div style="display:flex;align-items:center;gap:11px;min-width:0">
         ${prThumb(s, 38)}
         <div style="min-width:0">
-          <div style="font-size:12px;font-weight:600;color:var(--ink)">${s.name}</div>
-          <div style="font-size:10px;color:var(--muted);font-family:'DM Mono',monospace">${[s.season, styleStageWord(s.status), s.styleId].filter(Boolean).join(' · ')}</div>
+          <div style="font-size:12px;font-weight:600;color:var(--ink)">${escHtml(s.name)}</div>
+          <div style="font-size:10px;color:var(--muted);font-family:'DM Mono',monospace">${(s.source === 'list' ? [s.category, s.styleId] : [s.season, styleStageWord(s.status), s.styleId]).filter(Boolean).map(escHtml).join(' · ')}</div>
           <div style="font-size:10px;color:var(--soft);margin-top:2px;display:flex;align-items:center;gap:5px;min-width:0">${prFabLine(s)}</div>
         </div>
       </div>
@@ -33841,7 +33872,7 @@ function prSearchStyles(query) {
         <span style="width:38px;height:38px;flex:none;border:1px dashed var(--border-mid);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:15px">+</span>
         <div style="min-width:0">
           <div style="font-size:12px;font-weight:600;color:var(--ink)">Add “${escHtml(typed)}”</div>
-          <div style="font-size:10px;color:var(--muted)">A piece that isn't in Styles — archive, collab, or not entered yet</div>
+          <div style="font-size:10px;color:var(--muted)">${slListOffered() ? 'A piece that isn\'t on your list of what you sell' : 'A piece that isn\'t in Styles — archive, collab, or not entered yet'}</div>
         </div>
       </div>`;
   }
@@ -35240,7 +35271,7 @@ function prTagUrlsModal() {
         ${styles.map(s => `
         <div style="display:flex;align-items:center;gap:10px;padding:9px 20px;border-bottom:1px solid var(--border)">
           <div style="flex:1;min-width:0">
-            <div style="font-size:11px;font-weight:600;color:var(--ink)">${s.name}</div>
+            <div style="font-size:11px;font-weight:600;color:var(--ink)">${escHtml(s.name)}</div>
             <div style="font-family:'DM Mono',monospace;font-size:8.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${(window.VENIA_PUBLIC_BASE||location.origin)}/?tag=${s.id}</div>
           </div>
           <button class="btn btn-ghost btn-sm" style="flex-shrink:0" onclick="navigator.clipboard.writeText('${(window.VENIA_PUBLIC_BASE||location.origin)}/?tag=${s.id}').then(()=>showToast('URL copied — write it to the tag','success'))">Copy</button>
@@ -35283,12 +35314,12 @@ function prRenderCart() {
           ? `<input class="fi" value="${escHtml(item.styleName||'')}" placeholder="What is it?" oninput="prCartName(${idx},this.value)"
                  style="width:100%;min-height:auto;padding:3px 0;font-size:12px;font-weight:600" title="Name of this piece">
              ${(window.VeniaOS && !VeniaOS.enabled('product')) ? '' : `<div style="font-size:9px;letter-spacing:.8px;text-transform:uppercase;color:var(--amber);margin-top:3px" title="This piece lives on this pull only — it is not added to your Styles library">Not in Styles</div>`}`
-          : `<div style="font-size:12px;font-weight:600;color:var(--ink)">${item.styleName}</div>
-             <div style="font-size:10px;color:var(--muted);font-family:'DM Mono',monospace;margin-top:2px">${[item.styleCode, item.season].filter(Boolean).join(' · ')}</div>
+          : `<div style="font-size:12px;font-weight:600;color:var(--ink)">${escHtml(item.styleName)}</div>
+             <div style="font-size:10px;color:var(--muted);font-family:'DM Mono',monospace;margin-top:2px">${[item.styleCode, item.season].filter(Boolean).map(escHtml).join(' · ')}</div>
              <div style="font-size:10px;color:var(--soft);margin-top:2px;display:flex;align-items:center;gap:5px;min-width:0">${prFabLine(prItemStyle(item))}</div>`}
       </div>
-      <input class="fi fi-mono" style="width:70px;min-height:auto;padding:4px 6px;font-size:11px" placeholder="Size" value="${item.size}" oninput="PR_CART[${idx}].size=this.value" title="Size">
-      <input class="fi" style="width:90px;min-height:auto;padding:4px 6px;font-size:11px" placeholder="Color" value="${item.color}" oninput="PR_CART[${idx}].color=this.value" title="Color">
+      <input class="fi fi-mono" style="width:70px;min-height:auto;padding:4px 6px;font-size:11px" placeholder="Size" value="${escHtml(item.size)}" oninput="PR_CART[${idx}].size=this.value" title="Size">
+      <input class="fi" style="width:90px;min-height:auto;padding:4px 6px;font-size:11px" placeholder="Color" value="${escHtml(item.color)}" oninput="PR_CART[${idx}].color=this.value" title="Color">
       <input class="fi fi-mono" style="width:120px;min-height:auto;padding:4px 6px;font-size:10px" placeholder="NFC tag ID" value="${item.nfcTag||''}" oninput="PR_CART[${idx}].nfcTag=this.value" title="NFC tag ID">
       ${(item.oneOff && !prItemStyle(item)) || !(Number(item.retail) > 0)
         ? `<span style="display:inline-flex;align-items:center;gap:3px;color:${Number(item.retail) > 0 ? 'var(--gold)' : 'var(--amber)'}"><span style="font-size:11px">$</span>
@@ -46023,6 +46054,8 @@ const ACTION_MODULE = {
   propose_social_plan: 'growth',
   add_to_brainstorm: 'brainstorm',
   track_tasks: 'brainstorm',   // Build 855
+  // Build 1096: the plain list of what a brand sells is saved in the Today row.
+  add_products: 'home', update_products: 'home',
   // Writes nothing — it opens a screen and asks a colleague. Always allowed,
   // because the colleague it opens is bound by exactly these same rules.
   handoff: null,
@@ -46229,7 +46262,9 @@ const AGENT_REMIT = (() => {
 // What each agent is actually handed. Everyone gets brainstorm capture — a
 // thought worth keeping arrives in whatever conversation you are already in.
 function agentScopedSpec(key) {
-  const B = () => agentBrainstormActionSpec();
+  // Build 1096: and, where the brand keeps the plain list of what it sells,
+  // the two actions that fill and change it (empty everywhere else).
+  const B = () => agentBrainstormActionSpec() + agentSellActionSpec();
   const I = () => agentImageActionSpec();
   // agentImageActionSpec() is the PRODUCT block — photo reading plus the style
   // and material actions those photos feed. It goes only to agents whose work
@@ -46414,6 +46449,7 @@ function agentAllActionSpec() {
     { m:'product',    t: () => agentActionSpec('plm') },
     { m:'growth',     t: () => agentActionSpec('pr') },
     { m:'brainstorm', t: () => agentBrainstormActionSpec() },
+    { m:'home',       t: () => agentSellActionSpec() },
     { m:'product',    t: () => agentImageActionSpec() },
     { m:'growth',     t: () => agentPRRadarSpec() },
     { m:'brand',      t: () => agentBrandDocSpec() },
@@ -46749,6 +46785,30 @@ function veniaOpsContext(){
   return parts.length ? '\n\nVENIA OPS SNAPSHOT (live):\n' + parts.join('\n') : '';
 }
 
+// Build 1096: WHAT YOU SELL, for Enigma. Only where the brand keeps the plain
+// list (neither Product nor Goods is on, sell.js) and this person may change
+// it; everywhere else this returns nothing and the brief is as it was.
+function agentSellActionSpec(){
+  try { if (!slListReachable() || !slListCanEdit() || !agentCanWriteModule('home')) return ''; } catch(e){ return ''; }
+  let have = '';
+  try {
+    const l = VN.sell.list();
+    have = l.slice(0, 40).map(x => '• ' + [x.name, x.styleId ? 'code ' + x.styleId : '', Number(x.retail) > 0 ? 'price $' + x.retail : '', Number(x.wholesale) > 0 ? 'wholesale $' + x.wholesale : '', x.sizes ? 'options ' + x.sizes : '', x.colors ? 'colours ' + x.colors : '', x.category].filter(Boolean).join(' | ')).join('\n')
+      + (l.length > 40 ? '\n…+' + (l.length - 40) + ' more' : '');
+  } catch(e){}
+  return '\n\nWHAT THIS BRAND SELLS — a plain list of its products and services (name, price, optional wholesale price, options, colours, category, code, a line about it). Quotes, the wholesale catalogue, sample loans and posts all pick from it.\n'
+    + 'ACTION — add_products: add products or services to that list. Use it when the user asks you to add what they sell, or hands you a price list, a menu, a shop page or a photo of one and asks you to enter it.\n'
+    + '```venia:action\n'
+    + '{"type":"add_products","products":[{"name":"Soy candle","price":28,"wholesale":12,"sizes":"Small, Large","colors":"Sage, Clay","category":"Candles","code":"","desc":"One line a buyer would read"}]}\n'
+    + '```\n'
+    + 'Rules for add_products: "name" is required; everything else is optional. "price" is what a customer pays and "wholesale" what a shop pays, both plain numbers in US dollars; leave out a price you were not given rather than guessing one. "sizes" is the product\'s own options, separated by commas. A name already on the list is skipped, never overwritten, so give two products that share a name different names. LONG LISTS: at most 25 products per block; if there are more, add the first 25 and end with "Say continue and I\'ll add the next batch."\n'
+    + 'ACTION — update_products: change products ALREADY on the list, or take one off it.\n'
+    + '```venia:action\n'
+    + '{"type":"update_products","updates":[{"name":"Soy candle","set":{"price":30}},{"name":"Old gift box","remove":true}]}\n'
+    + '```\n'
+    + 'Rules for update_products: "name" is a product\'s name or code exactly as listed below. "set" holds ONLY the fields you are changing: name, price, wholesale, sizes, colors, category, code, desc. "remove": true takes it off the list (it can be put back; quotes and loans that name it keep its name). Never use these two actions for anything that is not on this list.\n'
+    + (have ? 'On the list now:\n' + have : 'The list is empty.');
+}
 // Capture into Brainstorm from chat. The founder can say "add this to Brainstorm
 // as a note / a goal" and Enigma parks it — instead of asking "what's the content?".
 function agentBrainstormActionSpec() {
@@ -47484,6 +47544,8 @@ function agentRunAction(key, action, chatBody) {
   // might drop two others. So a multi-item action is now shown as a checklist
   // and applied on a tap. A SINGLE item still applies straight away with an
   // Undo — a one-row checklist is friction, not control.
+  // Build 1096: the list's two actions say no before a tick list is shown, not after it.
+  if ((action.type === 'add_products' || action.type === 'update_products') && !agentSellGate(chatBody)) return;
   if (!action.__reviewed) {
     const held = agentReviewList(key, action, chatBody);
     if (held) return held;
@@ -47502,6 +47564,8 @@ function agentRunAction(key, action, chatBody) {
   if (action.type === 'update_styles') return agentRunUpdateStyles(action, chatBody);
   if (action.type === 'apply_style_specs') return agentRunApplyStyleSpecs(action, chatBody);
   if (action.type === 'add_to_brainstorm') return agentRunAddToBrainstorm(action, chatBody);
+  if (action.type === 'add_products') return agentRunAddProducts(action, chatBody);
+  if (action.type === 'update_products') return agentRunUpdateProducts(action, chatBody);
   if (action.type === 'track_tasks') return agentRunTrackTasks(action, chatBody);   // Build 855
   if (action.type === 'log_coverage') return agentRunLogCoverage(action, chatBody);
   if (action.type === 'generate_care_label') return agentRunGenerateCareLabel(action, chatBody);
@@ -48316,6 +48380,14 @@ const ACTION_LIST = {
                       + ' \u2014 ' + (x.what || 'a request'); } },
   merge_buyers:   { field: 'merges',  verb: 'Merge', always: true, label: function(x){
                       return (x.keep || '?') + ' \u2190 ' + (x.merge || x.drop || '?'); } },
+  // Build 1096: the plain list of what the brand sells.
+  add_products:   { field: 'products', verb: 'Add', always: true, label: function(x){
+                      const n = function(v){ const t = String(v == null ? '' : v).replace(/[^0-9.]/g, ''); return parseFloat(t) > 0 ? t : ''; };
+                      return (x.name || 'unnamed') + (n(x.price) ? ' \u00b7 $' + n(x.price) : '') + (n(x.wholesale) ? ' ($' + n(x.wholesale) + ' wholesale)' : ''); } },
+  update_products: { field: 'updates', verb: 'Update', always: true, label: function(x){
+                      if (x.remove === true) return (x.name || 'unnamed') + ': take off the list';
+                      const ks = Object.keys(x.set || {});
+                      return (x.name || 'unnamed') + (ks.length ? ': ' + ks.slice(0, 4).map(function(k){ return k + ' ' + String(x.set[k]).slice(0, 24); }).join(', ') : ''); } },
   add_vendors:    { field: 'vendors', verb: 'Add', always: true, label: function(x){ return (x.name || 'unnamed')
                       + (x.location ? ' \u2014 ' + x.location : ''); } },
   update_vendors: { field: 'updates', verb: 'Update', label: function(x){
@@ -49172,6 +49244,86 @@ window.agentUndoCoverageUpdate = function(id, btn){
 };
 
 // Capture a note/goal/task into Brainstorm from the chat (bridges to dumpCapture).
+// Build 1096: Enigma adds to, or changes, the plain list of what the brand
+// sells (modules/next/sell.js makes and changes the records; this saves once
+// and shows what happened, with Undo). Both refuse where the list is not the
+// brand's catalogue, or this person may not change it.
+function agentSellGate(chatBody){
+  if (!slListReachable()) {
+    const runs = function(id){ try { return veniaModuleEntitled(id); } catch(e){ return false; } };
+    const where = runs('product') ? 'Product' : runs('goods') ? 'Goods' : '';
+    appendAgentNote(chatBody, where ? 'This workspace keeps its products in ' + where + ', so I changed nothing.' : 'I can\'t change what you sell from this screen.');
+    return false;
+  }
+  if (!slListCanEdit()) { appendAgentNote(chatBody, 'Only an owner of this workspace can change what you sell.'); return false; }
+  return true;
+}
+// Kept with the conversation, so the card's facts survive a reload (agentReceipt).
+function agentSellReceipt(head, lines){ try { agentReceipt(head, lines.join('\n')); } catch(e){} }
+function agentSellCard(chatBody, head, sub, rows, undoAttr){
+  const card = document.createElement('div');
+  card.className = 'ag-msg from-agent';
+  card.innerHTML = '<div class="ag-msg-meta">Action</div>'
+    + '<div class="ag-msg-bubble" style="border-color:var(--ink)">'
+    + '<div style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--live,#3f7d55);font-weight:700;margin-bottom:3px">✓ ' + escHtml(head) + '</div>'
+    + (sub ? '<div style="font-size:10px;color:var(--muted);margin-bottom:2px">' + escHtml(sub) + '</div>' : '')
+    + rows
+    + '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">'
+    + '<button class="ag-btn ag-btn-sm ag-btn-primary" onclick="skToggle(false);sellSheet()">Open what you sell</button>'
+    + '<button class="ag-btn ag-btn-sm ag-btn-ghost" ' + undoAttr + '>Undo</button>'
+    + '</div></div>';
+  chatBody.appendChild(card);
+  chatBody.scrollTop = chatBody.scrollHeight;
+}
+function agentRunAddProducts(action, chatBody){
+  if (!agentSellGate(chatBody)) return;
+  // Every row the person left ticked is added: the tick list showed them all.
+  const r = VN.sell.addMany((Array.isArray(action.products) ? action.products : []).slice(0, 200), (typeof veniaWho === 'function' ? veniaWho() : ''));
+  if (!r.built.length) {
+    appendAgentNote(chatBody, r.skipped.length ? (r.skipped.length === 1 ? 'That one is' : 'Those are') + ' already on your list, so there was nothing new to add.' : 'Tell me what you sell, with prices where you have them, and I\'ll add it to your list.');
+    return;
+  }
+  save();
+  try { logActivity('What you sell: ' + r.built.length + ' product' + (r.built.length > 1 ? 's' : '') + ' added by Enigma'); } catch(e){}
+  try { VN.sell.refresh(); } catch(e){}
+  const rows = r.built.map(v => '<div style="padding:8px 0;border-top:1px solid var(--border)"><div style="font-size:12px;font-weight:700">' + escHtml(v.name) + '</div>'
+    + '<div style="font-size:10px;color:var(--muted);margin-top:1px">' + escHtml(VN.sell.tell(v)) + '</div></div>').join('')
+    + (r.skipped.length ? '<div style="font-size:10px;color:var(--muted);margin-top:6px">Already on the list, skipped: ' + escHtml(r.skipped.slice(0, 4).join(', ')) + (r.skipped.length > 4 ? '…' : '') + '</div>' : '');
+  const head = r.built.length + ' product' + (r.built.length > 1 ? 's' : '') + ' added';
+  let uses = ''; try { uses = VN.sell.usesText(); } catch(e){}
+  agentSellCard(chatBody, head, 'Now in What you sell' + (uses ? ', ready for ' + uses : '') + '.', rows,
+    'onclick="agentUndoProducts(\'' + r.built.map(v => v.id).join(',') + '\', this)"');
+  agentSellReceipt(head, r.built.map(v => v.name + ' · ' + VN.sell.tell(v)).concat(r.skipped.length ? ['Already on the list, skipped: ' + r.skipped.join(', ')] : []));
+}
+window.agentUndoProducts = function(idsStr, btn){
+  let n = 0; try { n = VN.sell.takeBack(String(idsStr || '').split(',').filter(Boolean)); } catch(e){}
+  if (n) { save(); try { VN.sell.refresh(); } catch(e){} }
+  if (btn) { const b = btn.closest('.ag-msg-bubble'); if (b) b.innerHTML = '<div style="font-size:11px;color:var(--muted)">' + (n ? 'Taken back off your list.' : 'Nothing to undo.') + '</div>'; }
+};
+window.__agSellUndo = window.__agSellUndo || {};
+function agentRunUpdateProducts(action, chatBody){
+  if (!agentSellGate(chatBody)) return;
+  const r = VN.sell.patchMany((Array.isArray(action.updates) ? action.updates : []).slice(0, 200));
+  if (!r.done.length) {
+    appendAgentNote(chatBody, r.missed.length ? 'I couldn\'t find ' + r.missed.slice(0, 4).join(', ') + ' on your list, so nothing changed.' : 'Nothing on your list needed changing.');
+    return;
+  }
+  save();
+  try { logActivity('What you sell: ' + r.done.length + ' product' + (r.done.length > 1 ? 's' : '') + ' changed by Enigma'); } catch(e){}
+  try { VN.sell.refresh(); } catch(e){}
+  const key = 'u' + Date.now().toString(36); window.__agSellUndo[key] = r.before;
+  const rows = r.done.map(v => '<div style="padding:8px 0;border-top:1px solid var(--border)"><div style="font-size:12px;font-weight:700">' + escHtml(v.name) + '</div>'
+    + '<div style="font-size:10px;color:var(--muted);margin-top:1px">' + escHtml(v.changed.indexOf('removed') >= 0 ? 'Taken off the list' : 'Changed: ' + v.changed.join(', ')) + '</div></div>').join('')
+    + (r.missed.length ? '<div style="font-size:10px;color:var(--muted);margin-top:6px">Not found, left alone: ' + escHtml(r.missed.slice(0, 4).join(', ')) + (r.missed.length > 4 ? '…' : '') + '</div>' : '');
+  const head = r.done.length + ' product' + (r.done.length > 1 ? 's' : '') + ' changed';
+  agentSellCard(chatBody, head, '', rows, 'onclick="agentUndoProductEdits(\'' + key + '\', this)"');
+  agentSellReceipt(head, r.done.map(v => v.name + ' · ' + (v.changed.indexOf('removed') >= 0 ? 'taken off the list' : 'changed: ' + v.changed.join(', '))).concat(r.missed.length ? ['Not found, left alone: ' + r.missed.join(', ')] : []));
+}
+window.agentUndoProductEdits = function(key, btn){
+  let n = 0; try { n = VN.sell.putBack(window.__agSellUndo[key] || []); delete window.__agSellUndo[key]; } catch(e){}
+  if (n) { save(); try { VN.sell.refresh(); } catch(e){} }
+  if (btn) { const b = btn.closest('.ag-msg-bubble'); if (b) b.innerHTML = '<div style="font-size:11px;color:var(--muted)">' + (n ? 'Put back as it was.' : 'Nothing to undo.') + '</div>'; }
+};
 function agentRunAddToBrainstorm(action, chatBody) {
   if (typeof window.dumpCapture !== 'function') { appendAgentNote(chatBody, 'Brainstorm isn\'t loaded yet — open it once and try again.'); return; }
   // If a photo rode this turn (agent snap→note), attach it to the captured item.
@@ -53704,14 +53856,14 @@ window.socCampaignOpen = function(id){
     +   socOpts(MK_CAMPAIGN_STATUS, (c && c.status) || 'draft') + '</select></div>'
     // The thing no other planner can do: a campaign points at real garments, so
     // the sequence knows what it is selling and the P&L knows what it cost.
-    + '<div><div style="' + SOC_LBL + '">Styles this is about</div>'
+    + '<div><div style="' + SOC_LBL + '">' + (slListOffered() ? 'Products this is about' : 'Styles this is about') + '</div>'
     +   (styles.length
         ? '<div class="soc-chips">' + styles.slice(0, 60).map(function(x){
             const on = picked.indexOf(x.id) >= 0;
             return '<button class="soc-chip-pick' + (on ? ' on' : '') + '" data-sid="' + esc(x.id) + '"'
               + ' onclick="this.classList.toggle(\'on\')">' + esc(x.name || x.styleId || 'Style') + '</button>';
           }).join('') + '</div>'
-        : '<div style="font-size:10.5px;color:var(--muted)">No styles yet — add them in Product.</div>')
+        : '<div style="font-size:10.5px;color:var(--muted)">' + (slListOffered() ? 'Nothing to pick yet. Add what you sell under Brand.' : 'No styles yet — add them in Product.') + '</div>')
     + '</div>'
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;'
     +   'border-top:1px solid var(--border);padding-top:12px">'
@@ -57269,12 +57421,27 @@ let SL_LS_SEASON = null;
 function slMoqFor(s){
   return (s && String(s.wsMoq||'').trim()) || (STATE.slPrefs && String(STATE.slPrefs.moq||'').trim()) || '';
 }
+// Build 1095: a product from the plain list (What you sell, modules/next/
+// sell.js) as against a Product style. Its record is saved in the Today row,
+// so the question "may this person change it" is about that row, whatever
+// became of Product's own line.
+function slIsListItem(s){ return !!(s && s.source === 'list'); }
+function slListCanEdit(){ try { return !!(window.VN && VN.sell) && VN.sell.canEdit(); } catch(e){ return false; } }
+function slListOffered(){ try { return !!(window.VN && VN.sell) && VN.sell.offered(); } catch(e){ return false; } }
+// Offered, or a list someone already started (it stays reachable to change).
+function slListReachable(){ try { return !!(window.VN && VN.sell) && VN.sell.reachable(); } catch(e){ return false; } }
+// One answer for "may this row be changed here", for a style and for a list product.
+function slCatalogueLocked(s){
+  if (slIsListItem(s)) { if (slListCanEdit()) return false; showToast('Only an owner of this workspace can change what you sell','warning'); return true; }
+  return false;
+}
 window.slSetWsMoq = function(id, v){
+  const s = (VeniaOS.get('core.catalog')||[]).find(x => x.id === id); if (!s) return;
+  if (slIsListItem(s)) { if (slCatalogueLocked(s)) return; }
   // The MOQ lives on the style, and the style belongs to Product. Someone whose
   // line arrived as the catalogue projection cannot publish that edit — better
   // to say so than to accept a change that vanishes on the next pull.
-  if (window.VENIA_STYLES_PROJECTED){ showToast('MOQ is set in Product — ask a founder','warning'); return; }
-  const s = (VeniaOS.get('core.catalog')||[]).find(x => x.id === id); if (!s) return;
+  else if (window.VENIA_STYLES_PROJECTED){ showToast('MOQ is set in Product — ask a founder','warning'); return; }
   const t = String(v||'').trim();
   if (t) s.wsMoq = t; else delete s.wsMoq;
   save();
@@ -57334,9 +57501,11 @@ function slLsWhyOff(s){
 window.slLsSetOn = function(id, on){
   // Same rule as the MOQ: the style is Product's, so a catalogue projection
   // can't publish the change.
-  if (window.VENIA_STYLES_PROJECTED){ showToast('What\'s on the sheet is set in Product — ask a founder','warning'); return; }
   const st = (VeniaOS.get('core.catalog')||[]).find(x => x.id === id);
   if (!st) return;
+  // Build 1095: a list product is saved in the Today row, not in Product.
+  if (slIsListItem(st)) { if (slCatalogueLocked(st)) return; }
+  else if (window.VENIA_STYLES_PROJECTED){ showToast('What\'s on the sheet is set in Product — ask a founder','warning'); return; }
   const def = slLsIsNew(st) ? slLsReady(st) : true;
   if (!!on === def) delete st.lsInclude; else st.lsInclude = !!on;
   st.updatedAt = new Date().toISOString();
@@ -57427,7 +57596,7 @@ window.slOrderRender = function(){
     +     '<div style="border:1px solid var(--border)">'
     +       cats.map(function (c, i) {
             return slOrdRow(
-              '<span style="cursor:pointer" onclick="slOrderPick(\'' + esc(c).replace(/'/g, "\\'") + '\')">'
+              '<span style="cursor:pointer" onclick="slOrderPick(decodeURIComponent(\'' + encodeURIComponent(c).replace(/'/g, '%27') + '\'))">'
                 + esc(c) + '</span>',
               slOrdStyles(c).length + ' style' + (slOrdStyles(c).length === 1 ? '' : 's'),
               i > 0 ? 'slOrderMoveCat(' + i + ',-1)' : '',
@@ -57477,6 +57646,8 @@ window.slOrderMoveStyle = function(i, d){
   // Dense ranks across the whole category, so the arrangement is total and a
   // style added later lands after it rather than in the middle of it.
   const at = new Date().toISOString();
+  // Build 1095: a list product is saved in the Today row; not everyone may.
+  if (next.some(slIsListItem) && slCatalogueLocked(next.find(slIsListItem))) return;
   next.forEach(function (st, n) {
     const real = (VeniaOS.get('core.catalog') || []).find(function (x) { return x && x.id === st.id; });
     if (real && real.lsRank !== n) { real.lsRank = n; real.updatedAt = at; }
@@ -57490,8 +57661,9 @@ window.slOrderReset = function(){
       + 'and every style sorts by name again.')) return;
   delete STATE.lsCatOrder;
   const at = new Date().toISOString();
+  const listOk = slListCanEdit();   // Build 1095: list products only by someone who can save them
   (VeniaOS.get('core.catalog') || []).forEach(function (st) {
-    if (st && st.lsRank != null) { delete st.lsRank; st.updatedAt = at; }
+    if (st && st.lsRank != null && (!slIsListItem(st) || listOk)) { delete st.lsRank; st.updatedAt = at; }
   });
   save();
   try { logActivity('Line sheet: running order reset to default'); } catch (e) {}
@@ -57566,24 +57738,37 @@ function agBuildLineSheetsSection() {
   const allStyles = slLsStyles(true);
   const offN = allStyles.length - styles.length;
   const canEdit = !window.VENIA_STYLES_PROJECTED;
+  // Build 1095: with neither Product nor Goods, this page is the list of what
+  // the brand sells (sell.js): its words say "product", a row opens the
+  // product, and the list is added to from here.
+  const listMode = slListOffered(), listEdit = slListCanEdit();
+  const rowEdit = s => slIsListItem(s) ? listEdit : canEdit;
+  const listSub = s => { try { return slEsc([String(s.sizes||'').trim(), String(s.colors||'').trim(), Number(s.retail) > 0 ? 'sells at $' + s.retail : ''].filter(Boolean).join(' · ')); } catch(e){ return ''; } };
+  const addBtn = (listMode && listEdit) ? `<button class="ag-btn ag-btn-ghost ag-btn-sm sl-sell-add" onclick="sellAdd()">+ Add a product</button>` : '';
   const moqDefault = (STATE.slPrefs && STATE.slPrefs.moq) || '';
   const seasonOpts = [`<option value="all" ${SL_LS_SEASON==='all'?'selected':''}>All seasons</option>`]
     .concat(seasons.map(x => `<option value="${slEsc(x)}" ${SL_LS_SEASON===x?'selected':''}>${slEsc(x)}</option>`)).join('');
 
   const styleTable = allStyles.length === 0
-    ? `<div style="padding:32px;text-align:center;color:var(--muted);font-size:11px">No styles${SL_LS_SEASON!=='all'?' in '+slEsc(SL_LS_SEASON):''} — add styles to build a line sheet</div>`
-    : `<div style="font-size:10.5px;color:var(--muted);margin:0 0 8px">${styles.length} on the sheet${offN ? ' · ' + offN + ' left off' : ''}. Styles already on the line stay as they are; new styles join once they're past Design with a wholesale price. Tick a style to put it on or take it off.</div>
+    ? (listMode
+      ? `<div class="sl-sell-empty" style="padding:32px;text-align:center;color:var(--muted);font-size:11px"><div style="margin-bottom:12px">Nothing to sell yet. ${listEdit ? 'Add what you sell, and it can go on a quote and on this catalogue.' : 'An owner of this workspace adds what you sell.'}</div>${document.documentElement.classList.contains('vn-on') ? '' : addBtn}</div>`
+      : `<div style="padding:32px;text-align:center;color:var(--muted);font-size:11px">No styles${SL_LS_SEASON!=='all'?' in '+slEsc(SL_LS_SEASON):''} — add styles to build a line sheet</div>`)
+    : `<div style="font-size:10.5px;color:var(--muted);margin:0 0 8px">${listMode
+        ? `${styles.length} on the catalogue${offN ? ' · ' + offN + ' left off' : ''}. A product joins once it has a wholesale price. Untick one to leave it off.`
+        : `${styles.length} on the sheet${offN ? ' · ' + offN + ' left off' : ''}. Styles already on the line stay as they are; new styles join once they're past Design with a wholesale price. Tick a style to put it on or take it off.`}</div>
       <div class="ag-list">
-        <div class="ag-list-row ag-list-row-h"><div>Style</div><div>Category</div><div>Wholesale</div><div>MOQ</div><div>Status</div></div>
+        <div class="ag-list-row ag-list-row-h"><div>${listMode ? 'Product' : 'Style'}</div><div>Category</div><div>Wholesale</div><div>MOQ</div><div>Status</div></div>
         ${allStyles.map(s => { const on = slLsOnSheet(s); return `
           <div class="ag-list-row"${on ? '' : ' style="opacity:.6"'}>
-            <div style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" ${on ? 'checked' : ''} ${canEdit ? '' : 'disabled'} onchange="slLsSetOn('${slEsc(s.id)}', this.checked)" title="${on ? 'On the line sheet' : 'Left off the line sheet'}" aria-label="On the line sheet" style="margin-top:2px;flex:0 0 auto"><div style="min-width:0"><div class="ag-lr-name">${s.styleId||''} — ${s.name||''}</div><div class="ag-lr-sub">${s.season||''} · ${s.fabric||''}${on ? '' : ' · <span style="color:var(--amber)">' + slEsc(slLsWhyOff(s)) + '</span>'}</div></div></div>
-            <div class="ag-lr-mono" style="font-size:10px">${(s.category||'').toUpperCase()}</div>
+            <div style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" ${on ? 'checked' : ''} ${rowEdit(s) ? '' : 'disabled'} onchange="slLsSetOn('${slEsc(s.id)}', this.checked)" title="${slIsListItem(s) ? (on ? 'On the catalogue' : 'Left off the catalogue') : (on ? 'On the line sheet' : 'Left off the line sheet')}" aria-label="${slIsListItem(s) ? 'On the catalogue' : 'On the line sheet'}" style="margin-top:2px;flex:0 0 auto">${slIsListItem(s)
+              ? `<div style="min-width:0;cursor:pointer" class="sl-sell-row" onclick="if(window.sellOpen)sellOpen('${slEsc(s.id)}')" title="Open this product"><div class="ag-lr-name">${s.styleId ? slEsc(s.styleId) + ' — ' : ''}${slEsc(s.name||'')}</div><div class="ag-lr-sub">${listSub(s)}${on ? '' : (listSub(s) ? ' · ' : '') + '<span style="color:var(--amber)">' + slEsc(slLsWhyOff(s)) + '</span>'}</div></div>`
+              : `<div style="min-width:0"><div class="ag-lr-name">${s.styleId||''} — ${s.name||''}</div><div class="ag-lr-sub">${s.season||''} · ${s.fabric||''}${on ? '' : ' · <span style="color:var(--amber)">' + slEsc(slLsWhyOff(s)) + '</span>'}</div></div>`}</div>
+            <div class="ag-lr-mono" style="font-size:10px">${slEsc((s.category||'').toUpperCase())}</div>
             <div class="ag-lr-mono">$${s.wholesale||'—'}</div>
-            <div><input type="text" class="ag-lr-mono" style="width:64px;background:transparent;border:none;border-bottom:1px dashed var(--border-mid);color:var(--ink);font-size:10px;padding:2px 0;outline:none" value="${slEsc(s.wsMoq||'')}" placeholder="${slEsc(moqDefault||'—')}" title="Wholesale minimum for this style (blank = Sales-settings default)" onchange="slSetWsMoq('${s.id}',this.value)"></div>
+            <div><input type="text" class="ag-lr-mono" style="width:64px;background:transparent;border:none;border-bottom:1px dashed var(--border-mid);color:var(--ink);font-size:10px;padding:2px 0;outline:none" value="${slEsc(s.wsMoq||'')}" placeholder="${slEsc(moqDefault||'—')}" title="${slIsListItem(s) ? 'Minimum order for this product (blank = the default in Sales settings)' : 'Wholesale minimum for this style (blank = Sales-settings default)'}" ${(slIsListItem(s) && !listEdit) ? 'disabled' : ''} onchange="slSetWsMoq('${s.id}',this.value)"></div>
             <div><span class="ag-badge ag-b-${s.status==='active'?'active':'draft'}">${s.status||'draft'}</span></div>
           </div>`; }).join('')}
-      </div>`;
+      </div>${addBtn ? `<div class="sl-sell-addrow" style="margin-top:10px">${addBtn}</div>` : ''}`;
 
   const snaps = (STATE.slLinesheets||[]).slice().sort((a,b)=>String(b.frozenAt||'').localeCompare(String(a.frozenAt||'')));
   // The section always renders — an invisible feature can't be discovered.
@@ -57613,10 +57798,10 @@ function agBuildLineSheetsSection() {
     </div>`;
 
   return `
-    <div class="ag-sec-head"><h2 class="ag-sec-title">${slEsc(seasonLabel)} Line Sheet Preview</h2>
+    <div class="ag-sec-head"><h2 class="ag-sec-title">${(listMode && !seasons.length) ? 'Wholesale catalogue' : slEsc(seasonLabel) + ' Line Sheet Preview'}</h2>
       <div class="ag-sec-actions mx-ls-actions" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <!-- Build 675: one main action (Export visual), the list export beside it, and the rest in More, so the row stops wrapping into a grid of eight. -->
-        <select onchange="SL_LS_SEASON=this.value;agNavSl('linesheets')" style="background:var(--bg-off);border:1px solid var(--border);color:var(--ink);padding:5px 8px;font-size:10px;letter-spacing:1px">${seasonOpts}</select>
+        <select onchange="SL_LS_SEASON=this.value;agNavSl('linesheets')" style="background:var(--bg-off);border:1px solid var(--border);color:var(--ink);padding:5px 8px;font-size:10px;letter-spacing:1px${(listMode && !seasons.length) ? ';display:none' : ''}">${seasonOpts}</select>
         <button class="ag-btn ag-btn-primary ag-btn-sm" onclick="slVlsOpen()" title="Landscape, photo first, a few styles per page">Export visual</button>
         <button class="ag-btn ag-btn-ghost ag-btn-sm" onclick="slLsOpen()" title="One row per style, every number in one table — choose which prices it carries">Export list</button>
         <details class="mx-menu"><summary class="ag-btn ag-btn-ghost ag-btn-sm">More</summary>
@@ -57629,7 +57814,7 @@ function agBuildLineSheetsSection() {
         </details>
       </div>
     </div>
-    <div style="font-size:10px;color:var(--muted);margin-bottom:12px">${styles.length} style${styles.length===1?'':'s'} from PLM · wholesale USD${moqDefault?' · default MOQ '+slEsc(moqDefault):' · set a default MOQ in Sales → Settings'}</div>
+    ${listMode ? '' : `<div style="font-size:10px;color:var(--muted);margin-bottom:12px">${styles.length} style${styles.length===1?'':'s'} from PLM · wholesale USD${moqDefault?' · default MOQ '+slEsc(moqDefault):' · set a default MOQ in Sales → Settings'}</div>`}
     ${styleTable}
     ${slGoodsLsHtml(canEdit)}
     ${snapList}
@@ -59077,7 +59262,24 @@ function slCur(code){ return SL_CURRENCIES[code] || '$'; }
 function slMoneyC(code, n){ var v = Math.round(Number(n)||0); return (v < 0 ? '-' : '') + slCur(code) + Math.abs(v).toLocaleString('en-US'); }
 // The size run for a line comes from the style's own PLM sizes; fall back to a
 // standard apparel run if the style has none.
+// What a list product quotes at: its wholesale price, else its price.
+function slCatPrice(st){ return (slIsListItem(st) && !(Number(st.wholesale) > 0)) ? (Number(st.retail) || 0) : (st ? st.wholesale : 0); }
+// "Size run" for clothing; "How many" for a list product, which has options or none.
+function slQuoteRunLabel(style){
+  if (slIsListItem(style)) return String(style.sizes || '').trim() ? 'Options' : 'How many';
+  return (!style && slListOffered()) ? 'How many' : 'Size run';
+}
 function slQuoteSizesFor(style){
+  // Build 1095: a product from the plain list is counted in its own options
+  // ("Small, Large", split on commas only), or Each when it has none, the same
+  // word a Goods line uses. A clothing size run is not offered for a candle.
+  if (slIsListItem(style)) {
+    const own = String(style.sizes || '').split(',').map(x => x.trim()).filter(Boolean);
+    return (own.length ? own : ['Each']).slice(0, 12);
+  }
+  // A line typed by hand where the brand has no clothing (neither Product nor
+  // Goods) is counted the same way, not in XS to XL.
+  if (!style && slListOffered()) return ['Each'];
   let sizes = (style && style.sizes) ? expandSizes(style.sizes) : [];
   if (!sizes.length) sizes = ['XS','S','M','L','XL'];
   return sizes.slice(0, 12);
@@ -59141,9 +59343,11 @@ window.slQuoteStylePick = function(el){
   // a time — the same bug, arriving later and harder to see.
   if (ws && !parseFloat(ws.value)) {
     const qcur = slQuoteCurrency();
-    if (qcur === 'USD') { ws.value = st.wholesale || ''; }
+    // Build 1095: a list product with no wholesale price quotes at its price.
+    const base = slCatPrice(st);
+    if (qcur === 'USD') { ws.value = base || ''; }
     else if (fxRate(qcur) > 0 || fxEnsureRate(qcur)) {
-      ws.value = slFxFromUsd(st.wholesale || 0, qcur) || '';
+      ws.value = slFxFromUsd(base || 0, qcur) || '';
     } else {
       // No season rate and the founder declined to set one. Leave it EMPTY
       // rather than seeding a dollar figure under a euro sign.
@@ -59157,7 +59361,12 @@ window.slQuoteStylePick = function(el){
   if (holder) {
     const prev = {};
     row.querySelectorAll('.sl-qi-sz').forEach(i => { if (i.value) prev[i.dataset.size] = i.value; });
-    holder.innerHTML = slQuoteSizesFor(st).map(sz => slQuoteSzCell(sz, prev[sz])).join('');
+    const run = slQuoteSizesFor(st);
+    // A count typed before the product was picked moves to its first option,
+    // so picking a product never drops a number already entered.
+    if (slIsListItem(st)) { const lost = Object.keys(prev).filter(k => run.indexOf(k) < 0).reduce((t, k) => t + (parseInt(prev[k], 10) || 0), 0); if (lost && !prev[run[0]]) prev[run[0]] = lost; }
+    holder.innerHTML = run.map(sz => slQuoteSzCell(sz, prev[sz])).join('');
+    const lbl = row.querySelector('.sl-qi-sizes-lbl'); if (lbl) lbl.textContent = slQuoteRunLabel(st);
   }
   try { slQuoteSeasonSync(); } catch (e) {}
   slQuoteRecalc();
@@ -59229,6 +59438,9 @@ function slQuoteItemRowHTML(it) {
   const style = it.styleId ? (VeniaOS.get('core.catalog')||[]).find(s => s.id === it.styleId) : null;
   const sizes = slQuoteSizesFor(style);
   const sizeVals = it.sizes || {};
+  // Build 1095: a list product's options can change after a quote was made;
+  // a count saved against one that is gone still shows, so it is never lost.
+  if (slIsListItem(style) || (!style && slListOffered())) Object.keys(sizeVals).forEach(k => { if (Number(sizeVals[k]) > 0 && sizes.indexOf(k) < 0) sizes.push(k); });
   // Legacy quotes stored a single qty with no size run — seed it onto the first
   // size so the units carry over instead of vanishing.
   if (!it.sizes && it.qty && sizes.length) sizeVals[sizes[0]] = it.qty;
@@ -59237,7 +59449,7 @@ function slQuoteItemRowHTML(it) {
     ${slStyleDatalist()}
     <div class="sl-qi-top">
       <input class="sl-qi-style" type="text" list="sl-style-options" autocomplete="off"
-        placeholder="Type a style name or number — ETHEREA, or WB01"
+        placeholder="${slListOffered() ? 'Type a product name' : 'Type a style name or number — ETHEREA, or WB01'}"
         value="${slEsc(style ? slStyleLabel(style) : (it.name || ''))}"
         oninput="slQuoteStylePick(this)" onchange="slQuoteStylePick(this)">
       <input type="hidden" class="sl-qi-styleid" value="${slEsc(it.styleId||'')}">
@@ -59249,7 +59461,7 @@ function slQuoteItemRowHTML(it) {
       <div class="sl-qi-linetotal"><span>Line</span><b>—</b></div>
     </div>
     <div class="sl-qi-sizes-wrap">
-      <span class="sl-qi-sizes-lbl">Size run</span>
+      <span class="sl-qi-sizes-lbl">${slQuoteRunLabel(style)}</span>
       <div class="sl-qi-sizes">${sizes.map(sz => slQuoteSzCell(sz, sizeVals[sz])).join('')}</div>
       <span class="sl-qi-units">0 units</span>
     </div>
@@ -62989,6 +63201,8 @@ window.slBestFlag = function(enc){
   if (!row) return;
   if (!row.idList.length) { showToast('No style record behind this line to flag', 'warning'); return; }
   var on = !row.flagged, at = new Date().toISOString();
+  var held = row.idList.map(function (id) { return (VeniaOS.get('core.catalog') || []).find(function (s) { return s && String(s.id) === String(id); }); }).filter(slIsListItem);
+  if (held.length && slCatalogueLocked(held[0])) return;   // Build 1095
   row.idList.forEach(function (id) {
     var st = (VeniaOS.get('core.catalog') || []).find(function (s) { return s && String(s.id) === String(id); });
     if (st) { st.bestSeller = on; st.updatedAt = at; }
