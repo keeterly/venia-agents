@@ -74,7 +74,12 @@
     if (want && window.goodsPlanOff()) { toast('Goods isn’t part of this workspace’s plan yet.', 'warning'); return; }
     const st = S();
     const prev = (st.moduleSwitches && typeof st.moduleSwitches === 'object' && !Array.isArray(st.moduleSwitches)) ? st.moduleSwitches : {};
-    st.moduleSwitches = Object.assign({}, prev, { goods: { on: want, at: new Date().toISOString(), by: who() } });
+    const mark = { on: want, at: new Date().toISOString(), by: who() };
+    st.moduleSwitches = Object.assign({}, prev, { goods: mark });
+    // Build 1097: the same answer where every member can read it (the Today
+    // row), because the Settings row is sent only to those who hold Settings.
+    const prevShared = (st.moduleSwitchesShared && typeof st.moduleSwitchesShared === 'object' && !Array.isArray(st.moduleSwitchesShared)) ? st.moduleSwitchesShared : {};
+    st.moduleSwitchesShared = Object.assign({}, prevShared, { goods: Object.assign({}, mark) });
     try { window.save(); } catch(e){ console.warn('[goods] save', e); }
     apply();
     if (!want) { const sc = $('#cp-screen-gd'); if (sc && sc.classList.contains('active')) { try { window.cpGoto('cp'); } catch(e){} } }
@@ -215,7 +220,7 @@
   function canWriteGoods(){ try { return typeof window.moduleWritable !== 'function' || !!window.moduleWritable('goods'); } catch(e){ return true; } }
   function locked(){
     if (canWriteGoods()) return false;
-    toast('You can look at Goods but not change it. An owner of this workspace can change that in Team.', 'warning');
+    toast('You can look at Goods but not change it. An owner can change that in Settings, under Team and access.', 'warning');
     return true;
   }
   function commit(){
@@ -728,8 +733,12 @@
     return it ? batchNeeds(it, b.variant || '', num(b.qty)) : [];
   };
   function batchSheet(batchId, itemId){
-    if (locked()) return;
+    // Build 1097: someone who can only look still opens a batch, to read what
+    // it needs and what has come in; nothing in it can be changed.
+    const ro = !canWriteGoods();
+    if (ro && !batchId) { locked(); return; }
     const b0 = batchId ? batches().find(x => x.id === batchId) : null;
+    if (ro && !b0) return;
     const it = byId(b0 ? b0.itemId : itemId);
     if (!b0 && !it) return;
     const vs = it ? variants(it) : [];
@@ -755,6 +764,7 @@
         + '<p class="gd-hint">Amounts are for ' + f.qty + ', with nothing added for waste.</p>';
     };
     const draw = () => (it ? '<p class="gd-sub">' + esc(it.name) + ' · ' + esc(it.code) + (b0 ? ' · ' + esc(b0.code) : '') + '</p>' : '')
+      + (ro ? '<p class="gd-hint">You can look at this batch but not change it.</p>' : '')
       + (vs.length ? '<div class="gd-f"><span class="gd-l">Size</span><div class="gd-chips">' + vs.map(v => '<button type="button" class="gd-chip' + (v === f.variant ? ' on' : '') + '" data-bv="' + esc(v) + '">' + (v === f.variant ? '✓ ' : '') + esc(v) + '</button>').join('') + '</div></div>' : '')
       + '<div class="gd-f"><span class="gd-l">How many</span><div class="gd-step-in"><button type="button" class="gd-btn" data-q="-1" aria-label="Fewer">−</button>'
       + '<input class="gd-in" id="gd-b-qty" inputmode="numeric" value="' + f.qty + '" aria-label="How many"><button type="button" class="gd-btn" data-q="1" aria-label="More">+</button></div></div>'
@@ -762,7 +772,7 @@
       + '<label class="gd-f"><span class="gd-l">Ready by</span><input class="gd-in" type="date" id="gd-b-date" value="' + esc(f.readyBy) + '"></label></div>'
       + (b0 ? '<div class="gd-f"><span class="gd-l">Status</span><div class="gd-chips">' + [['planned', 'Planned'], ['making', 'Making'], ['done', 'Done']].map(x => '<button type="button" class="gd-chip' + (f.status === x[0] ? ' on' : '') + '" data-bst="' + x[0] + '">' + x[1] + '</button>').join('') + '</div></div>' : '')
       + '<div class="gd-needs">' + needsHtml() + '</div>'
-      + (b0 ? '<div class="gd-danger"><button type="button" class="gd-btn gd-del" data-del="1">Delete this batch</button></div>' : '');
+      + (b0 && !ro ? '<div class="gd-danger"><button type="button" class="gd-btn gd-del" data-del="1">Delete this batch</button></div>' : '');
     const read = () => {
       const g = id => { const el = $('#' + id, s.body); return el ? el.value : null; };
       const q = g('gd-b-qty'); if (q != null) f.qty = Math.max(1, Math.round(num(q)) || 1);
@@ -770,6 +780,7 @@
       if (g('gd-b-date') != null) f.readyBy = g('gd-b-date') || '';
     };
     const submit = () => {
+      if (locked()) return;
       read();
       if (b0) {
         Object.assign(b0, { variant: f.variant, qty: f.qty, maker: f.maker, readyBy: f.readyBy, status: f.status, updatedAt: new Date().toISOString() });
@@ -782,7 +793,8 @@
       setPrefs({ lastBatch: n });
       s.close(); commit(); toast(rec.code + ' planned', 'success');
     };
-    s = sheet(b0 ? 'Batch ' + b0.code : 'Make a batch', draw(), { label: b0 ? 'Save' : 'Make batch', run: submit });
+    s = sheet(b0 ? 'Batch ' + b0.code : 'Make a batch', draw(), ro ? null : { label: b0 ? 'Save' : 'Make batch', run: submit });
+    if (ro) { s.body.querySelectorAll('input, button').forEach(x => { x.disabled = true; }); return; }
     s.body.addEventListener('click', ev => {
       const b = ev.target.closest('button'); if (!b) return;
       const d = b.dataset;
