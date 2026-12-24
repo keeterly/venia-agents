@@ -309,7 +309,7 @@
       + (fn('todayDigestToggle') ? row('data-digest="1"', 'Morning brief', '7:00 AM on this device', digestOn() ? 'On' : 'Off') : '')
       + (n ? row('data-claude="1"', 'Changes from Enigma', 'Nothing is applied until you say yes', '<span class="vn-set-bdg">' + n + '</span>') : ''));
     const mods = grp('mods', 'Modules',
-      row('data-sec="set-modules"', 'Modules', 'Turn tools on or off, Goods included', esc(onN + ' of ' + M.length + ' on')));
+      row('data-sec="set-modules"', 'Modules', (typeof window.goodsPlanOff === 'function' && window.goodsPlanOff()) ? 'See what each module does' : 'Turn tools on or off, Goods included', esc(onN + ' of ' + M.length + ' on')));
     const ppl = grp('ppl', 'People and access',
       row('data-sec="set-team"', 'Team and access', 'Who can open what', people ? esc(people + (people === 1 ? ' person' : ' people')) : '')
       + row('data-act="portal"', 'Sales agents', 'Their own sign-in', '')
@@ -506,7 +506,9 @@
       let btn = on && VN.canHide && VN.canHide(m.id)
         ? '<button type="button" class="vn-btn vn-mods-hide" data-hide="' + esc(m.id) + '" aria-pressed="' + hide + '">' + (hide ? 'Show in my menu' : 'Hide from my menu') + '</button>' : '';
       // Build 763: Goods is switched on and off here (goodsSetOn, on a tap).
-      if (m.id === 'goods' && typeof window.goodsSetOn === 'function')
+      // Build 1088: no "Turn on" where the plan says Goods is off; it reads Off like any other.
+      const goodsLocked = m.id === 'goods' && !on && typeof window.goodsPlanOff === 'function' && window.goodsPlanOff();
+      if (m.id === 'goods' && typeof window.goodsSetOn === 'function' && !goodsLocked)
         btn = '<button type="button" class="' + (on ? 'vn-btn' : 'vn-pri') + ' vn-mods-sw" data-goods="' + (on ? '0' : '1') + '">' + (on ? 'Turn off' : 'Turn on') + '</button>' + btn;
       return '<div class="vn-mods-card' + (on ? '' : ' off') + (hide ? ' hid' : '') + '">'
         + '<div class="vn-mods-hd"><span class="vn-mods-ic" aria-hidden="true">' + modIcon(m.id) + '</span>'
@@ -520,7 +522,7 @@
     }).join('');
     return '<p class="vn-mods-intro">Each module adds a set of tools. Hide the ones you don’t use: they leave your menu on this device, and nothing in them is lost.</p>'
       + (VN.aboutBusiness ? '<button type="button" class="vn-btn vn-mods-about" data-about="1">Suggest modules for my business</button>' : '')
-      + (M.some(m => m.id !== 'goods' && !modsOn(m.id)) ? '<p class="vn-mods-intro">A module marked Off isn’t part of your plan yet. To add one, ask VENIA to switch it on.</p>' : '')
+      + (M.some(m => !modsOn(m.id) && (m.id !== 'goods' || (typeof window.goodsPlanOff === 'function' && window.goodsPlanOff()))) ? '<p class="vn-mods-intro">A module marked Off isn’t part of your plan yet. To add one, ask VENIA to switch it on.</p>' : '')
       + '<div class="vn-mods-grid">' + cards + '</div>'
       + '<button type="button" class="vn-mods-tech" data-tech="1" aria-expanded="' + techOpen + '">'
       + '<span>Technical detail</span><span class="vn-chev" aria-hidden="true">' + (techOpen ? '⌃' : '›') + '</span></button>';

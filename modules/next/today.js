@@ -423,7 +423,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     try { const d = fn('veniaToneDoc') ? window.veniaToneDoc() : null; if (d && String(d.body || '').trim()) voice = true; } catch(e){}
     // Build 763: with Goods on, "Add your first product" goes to Goods; the
     // apparel step stays (as "style") only where Product is on as well.
-    const goodsOn = modOn('goods');
+    const goodsOn = modOn('goods'), hid = hiddenMods();
     let goodsN = 0; try { goodsN = fn('goodsCount') ? +window.goodsCount() || 0 : n(S.goodsItems); } catch(e){}
     const steps = [
       // Build 887: setup starts with the brand, which every module reads.
@@ -435,10 +435,14 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       // the order a business meets them (Settings' own list and buttons).
       { id: 'tools', mod: 'settings', done: toolsDone(bank), t: 'Connect your tools', m: toolsSub() },
       { id: 'voice', mod: 'brand', done: voice, t: 'Write your brand voice', m: 'So every draft sounds like you' }
-    ].filter(x => x.mod === 'brand' || x.id === 'tools' || x.id === 'about' || modOn(x.mod));
+    // Build 1088: a module hidden from this menu loses its step as well, so
+    // a candle maker who hid Product isn't asked for a clothing style.
+    ].filter(x => x.mod === 'brand' || x.id === 'tools' || x.id === 'about' || (modOn(x.mod) && hid.indexOf(x.mod) < 0));
     const core = steps.filter(x => x.id !== 'voice' && x.id !== 'about' && !x.done).length;
-    return goodsOn ? { styles, steps: steps.filter(x => !x.done), core, goodsFirst: goodsN === 0 }
-                   : { styles, steps: steps.filter(x => !x.done), core };
+    // "Nothing in the line yet" keeps setup on screen only where a product step is offered.
+    const lineEmpty = steps.some(x => x.id === 'product' && !x.done);
+    return goodsOn ? { styles, lineEmpty, steps: steps.filter(x => !x.done), core, goodsFirst: goodsN === 0 && steps.some(x => x.id === 'goods') }
+                   : { styles, lineEmpty, steps: steps.filter(x => !x.done), core };
   }
   function setupHtml(su){
     return '<div class="vn-list vn-td-list vn-td-setup">' + su.steps.map(x => '<button type="button" class="vn-row vn-td-row" data-setup="' + esc(x.id) + '">'
@@ -518,6 +522,9 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     ['art', 'Art and prints'], ['services', 'Services'], ['other', 'Something else']];
   const SELLS = [['online', 'Online shop'], ['shops', 'To shops'], ['person', 'In person'], ['notyet', 'Not yet']];
   const GOODS_KINDS = ['beauty', 'home', 'food', 'art'];
+  // Build 1088: the same answers in the words of Brand's first questions (brand.js, 'make' and 'where').
+  const ABOUT_MAKE = { clothing: ['Clothing', 'Accessories'], beauty: ['Beauty'], home: ['Homeware'], food: ['Food and drink'], art: ['Art and objects'], services: ['A service'] };
+  const ABOUT_WHERE = { online: ['Your website'], shops: ['Shops and stockists'], person: ['Markets and events'] };
   function SUGGEST(a){
     const has = (k) => a.makes.indexOf(k) >= 0, sells = (k) => a.sells.indexOf(k) >= 0;
     const clothes = has('clothing'), goods = GOODS_KINDS.some(has), makesThings = clothes || goods;
@@ -568,7 +575,13 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     let pick = null;
     const page2 = () => {
       const sug = SUGGEST(a);
-      const M = (window.VENIA_MODS || []).filter(m => m && sug[m.id] && (m.id === 'goods' || modOn(m.id)));
+      // Build 1088: Goods is offered only where this workspace can switch it on.
+      const goodsOk = modOn('goods') || !(fn('goodsPlanOff') && window.goodsPlanOff());
+      const M = (window.VENIA_MODS || []).filter(m => m && sug[m.id] && (m.id === 'goods' ? goodsOk : modOn(m.id)));
+      // Build 1088: the answers never suggest an empty menu. When none of the
+      // modules this workspace has fits the answers, they all stay.
+      const have = M.filter(m => modOn(m.id));
+      if (have.length && !have.some(m => sug[m.id].on)) have.forEach(m => { sug[m.id] = { on: true, why: have.length === 1 ? 'It’s the module your workspace has' : 'Part of your workspace' }; });
       if (!pick) pick = {}; M.forEach(m => { if (!(m.id in pick)) pick[m.id] = sug[m.id].on; });
       const el = document.createElement('div'); el.className = 'vn-ab';
       const draw = () => {
@@ -604,6 +617,20 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
       if (S) {
         if (!S.brPrefs || typeof S.brPrefs !== 'object' || Array.isArray(S.brPrefs)) S.brPrefs = {};
         let changed = false;
+        // Build 1088: "What do you make" and "Where do you sell" answer Brand's
+        // own two questions (in its words), so they aren't asked again. Only
+        // where Brand has no answer yet; an answer already given is never changed.
+        try {
+          const A = (S.brPrefs.answers && typeof S.brPrefs.answers === 'object' && !Array.isArray(S.brPrefs.answers)) ? S.brPrefs.answers : null;
+          const words = (arr, map) => { const out = []; (arr || []).forEach(k => (map[k] || []).forEach(w => { if (out.indexOf(w) < 0) out.push(w); })); return out.join(', '); };
+          const give = { make: words(a.makes, ABOUT_MAKE), where: words(a.sells, ABOUT_WHERE) };
+          Object.keys(give).forEach(id => {
+            const cur = A && A[id], has = cur && String(cur.a || '').trim();
+            if (!give[id] || has) return;
+            if (!S.brPrefs.answers || typeof S.brPrefs.answers !== 'object' || Array.isArray(S.brPrefs.answers)) S.brPrefs.answers = {};
+            S.brPrefs.answers[id] = { at: new Date().toISOString(), a: give[id] }; changed = true;
+          });
+        } catch(e){ console.warn('[VN today] answers', e); }
         ['oneliner', 'customer', 'voice'].forEach(k => { const v = String(a[k] || '').replace(/\s+/g, ' ').trim(); if (v && v !== String(S.brPrefs[k] || '').trim()) { S.brPrefs[k] = v; changed = true; } });
         if (changed) { if (fn('dbSet')) window.dbSet('brPrefs', S.brPrefs); if (fn('save')) window.save(); }
       }
@@ -791,7 +818,7 @@ html.vn-on .tds .modal-head > div:first-child{ flex:1; min-width:0; }
     let head;
     // A new workspace: setup steps in place of "All clear" (or, when the
     // list already has rows but nothing is in the line yet, under them).
-    const setupOn = su.core > 0 && su.steps.length > 0 && ((!count && !M.later.length) || !su.styles || !!su.goodsFirst);
+    const setupOn = su.core > 0 && su.steps.length > 0 && ((!count && !M.later.length) || !!su.lineEmpty || !!su.goodsFirst);
     if (!count && !M.later.length && setupOn) head = 'Set up your workspace. <span>' + su.steps.length + (su.steps.length === 1 ? ' step' : ' steps') + ', one tap each.</span>';
     else if (!count && !M.later.length) head = 'All clear. <span>Nothing needs you today.</span>';
     else if (!count) head = 'Nothing urgent today. <span>' + M.later.length + ' on your list when you have a minute.</span>';
