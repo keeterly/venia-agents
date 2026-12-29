@@ -4519,11 +4519,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1098';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1099';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1098'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1099'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4657,8 +4657,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=1098">
-<script src="/modules/goods/goods.js?b=1098" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=1099">
+<script src="/modules/goods/goods.js?b=1099" defer></script>
 </head>
 <body>
 <script>
@@ -4816,7 +4816,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '1098';
+  const BUILD = '1099';
   const BUILD_DATE = '2026.12.18';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -67126,6 +67126,34 @@ function finCashNorm(d){
     .split(' ').filter(t => t && t.length > 1 && !FIN_MONTHS.test(t));
   return toks.slice(0, 3).join(' ');
 }
+// WHO WAS PAID, READ FROM THE LINE (Build 1099).
+//
+// finCashNorm keys on the leading words, and on an ACH line those are the
+// bank's own: "ORIG CO NAME" for every one of them, "Zelle payment to" for
+// every person. So everyone paid that way was one payee, and a large regular
+// bill was averaged away among small ones. The payee is named further along
+// the line, so it is read from there. A PayPal line names the shop behind it.
+// A card charge reads the same pending or posted.
+function finBankPayee(desc){
+  const d = String(desc || '');
+  let who = '', pre = '';
+  const z = d.match(/ZELLE PAYMENT (TO|FROM)\s+(.+)/i), ach = /ORIG CO NAME:/i.test(d);
+  if (z) {
+    pre = 'Zelle ' + z[1].toLowerCase() + ' ';
+    who = z[2].split(/\s+/).filter(w => !/\d/.test(w)).join(' ');      // the payment reference goes
+  } else if (ach) {
+    who = finMerchantFull(d).words.join(' ');
+    if (/^PAYPAL\b/i.test(who)) {
+      const shop = d.match(/IND ID:\s*([^:]+?)(?=\s+(?:ORIG ID|IND NAME|DESC DATE|CO ENTRY|TRACE|TRN|SEC)\b|$)/i);
+      if (shop && /[a-z]{3}/i.test(shop[1])) who = 'PayPal ' + shop[1].replace(/_/g, ' ');
+    }
+  } else {
+    who = d.replace(/^(POS DEBIT|RECURRING CARD PURCHASE|CARD PURCHASE)\s+/i, '').replace(/\b[\w-]+\.(COM?|NET|IO|LA)\b/gi, ' ');
+  }
+  const key = finCashNorm(who);
+  if (!key) return { key: finCashNorm(d), label: d.trim() };
+  return { key: (pre + key).toLowerCase(), label: (z || ach ? pre + who.replace(/\s+/g, ' ').trim() : d.trim()) };
+}
 function finCashCalendar(days){
   const horizon = days || 90;
   const out = { events: [], weeks: [], startCash: 0, floorBreach: null, horizon };
@@ -67207,20 +67235,25 @@ function finCashCalendar(days){
         const cat = finTxnCat(t);
         if (RECURRING_CATS.indexOf(cat) < 0) return;
         if (new Date(t.date + 'T00:00:00').getTime() < since) return;
-        const k = finCashNorm(t.desc); if (!k) return;
-        (groups[k] = groups[k] || { hits: [], cat, desc: t.desc }).hits.push(t);
+        const p = finBankPayee(t.desc), k = p.key; if (!k) return;
+        (groups[k] = groups[k] || { hits: [], cat, desc: p.label }).hits.push(t);
       });
       Object.values(groups).forEach(g => {
         if (g.hits.length < 2) return;
         const avg = g.hits.reduce((s,t) => s + Math.abs(t.amount||0), 0) / g.hits.length;
         if (avg < 40) return;                                  // ignore noise
-        const last = g.hits.map(t => t.date).sort().pop();
+        const on = g.hits.map(t => t.date).sort(), last = on[on.length - 1];
+        // Build 1099: with payees told apart, one person paid twice in one week
+        // is a job, not a bill, and one paid every other month is not monthly.
+        const span = Math.round((new Date(last + 'T00:00:00') - new Date(on[0] + 'T00:00:00')) / 864e5);
+        if (span < 20) return;
+        const gap = span / (new Set(on).size - 1), every = gap > 45 ? Math.round(gap) : 30;
         // A payee last seen more than ~45 days ago has probably stopped;
         // projecting it forward inflates burn with a bill that never comes.
         if ((today.getTime() - new Date(last + 'T00:00:00').getTime()) > 45*864e5) return;
         let next = new Date(last + 'T00:00:00');
         for (let i = 0; i < 4; i++) {
-          next = new Date(next.getTime() + 30*864e5);
+          next = new Date(next.getTime() + every*864e5);
           if (next > end) break;
           push(iso(next), 'out', avg, (g.desc||'recurring').slice(0,34) + ' (recurring)', 'recurring', 'estimated');
         }
