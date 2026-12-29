@@ -4519,11 +4519,11 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
     document.head.appendChild(cv);
     setTimeout(function(){ document.documentElement.classList.remove('vn-boot', 'vn-boot-out'); }, 3000);
     ['next', 'sales', 'product', 'auth'].forEach(function(n){
-      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1097';
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/modules/next/' + n + '.css?b=1098';
       l.setAttribute('data-vn-' + n, ''); document.head.appendChild(l);
     });
     ['next', 'today', 'sales', 'product'].forEach(function(n){
-      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1097'; s.async = false;
+      var s = document.createElement('script'); s.src = '/modules/next/' + n + '.js?b=1098'; s.async = false;
       document.head.appendChild(s);
     });
   } catch (e) {}
@@ -4657,8 +4657,8 @@ html:not(.share-mode) .tpbar{ border-radius:0 !important; }
 </script>
 <!-- Build 763: Goods (modules/goods). Defines its functions and draws nothing
      until a workspace switches Goods on in Settings > Modules. -->
-<link rel="stylesheet" href="/modules/goods/goods.css?b=1097">
-<script src="/modules/goods/goods.js?b=1097" defer></script>
+<link rel="stylesheet" href="/modules/goods/goods.css?b=1098">
+<script src="/modules/goods/goods.js?b=1098" defer></script>
 </head>
 <body>
 <script>
@@ -4816,7 +4816,7 @@ window.veniaYmd = veniaYmd;
   // Build number — bump on every deploy (kept in step with the service-worker
   // cache version). Shown on the login screen so you can confirm the PWA has
   // updated past its cache: if this number matches the latest, you're current.
-  const BUILD = '1097';
+  const BUILD = '1098';
   const BUILD_DATE = '2026.12.18';
   const HASH = 'ec08b0fbac65caea043df06c997c639cf8d9d79fb3a3d685ef0d305c50537bf4';
   const KEY  = 'venia_auth_v1';
@@ -48189,7 +48189,9 @@ window.agentUndoPayments = function(){
 function finResolveTxns(it, txns){
   const live = txns.filter(t => t && t.status !== 'void');
   const id = String((it && it.id) || '').trim();
-  if (id) { const t = live.find(x => x.id === id); return t ? { hits: [t] } : { hits: [], why: 'id not found: ' + id }; }
+  // Build 1098: an id read from the copy that isn't shown means the line shown.
+  const at = id ? (bankLedgerNow().hidden[id] || id) : '';
+  if (id) { const t = live.find(x => x.id === at); return t ? { hits: [t] } : { hits: [], why: 'id not found: ' + id }; }
   const m = it && it.match ? it.match : null;
   const q = String((m && m.desc) || (it && it.desc) || '').trim().toLowerCase();
   if (!q) return { hits: [], why: 'no id and no description given' };
@@ -48225,7 +48227,7 @@ function agentRunSetTxnCategory(action, chatBody){
   const allItems = Array.isArray(action.items) ? action.items : [];
   const items = allItems.slice(0, 200);
   const dropped = allItems.length - items.length;
-  const txns = STATE.finTxns || [];
+  const txns = finLedger();
   const prev = {}, prevMkt = {};
   const filed = [], missed = [];
   items.forEach(it => {
@@ -63607,14 +63609,14 @@ function finCashAt(end){
   const cashNow = bank && bank.connected ? (bank.bal || 0) : 0;
   const debtNow = bank && bank.connected ? (bank.debt || 0) : 0;
   if (!end) return { cash: cashNow, debt: debtNow, rolled: false, rows: 0 };
-  const accts = ((bank && bank.accounts) || (STATE.finBank && STATE.finBank.accounts) || []);
+  const accts = ((bank && bank.accounts) || bankAccountsNow());
   const kind = {};
   accts.forEach(function(a){ if (a) kind[a.id] = (a.category || ''); });
   let dCash = 0, dDebt = 0, rows = 0;
-  (STATE.finTxns || []).forEach(function(t){
+  finLedger().forEach(function(t){
     if (!t || t.status === 'void' || t.status === 'pending') return;
     if (!t.date || t.date <= end) return;
-    const k = kind[t.acct];
+    const k = kind[bankAcctCanon(t.acct)];
     if (k === 'cash')        { dCash += (t.amount || 0); rows++; }
     else if (k === 'credit') { dDebt += (t.amount || 0); rows++; }
   });
@@ -63640,7 +63642,7 @@ function finCashFlow(opts){
   const outBy = {}, inBy = {};
   let rows = 0, earliest = '';
 
-  (STATE.finTxns || []).forEach(t => {
+  finLedger().forEach(t => {
     if (!t || t.status === 'void' || t.status === 'pending') return;
     const d = String(t.date || '');
     if (!d || d < jan1) return;
@@ -63908,7 +63910,7 @@ window.finReconcileFlags = function(){
   const out = [];
   const money = function(n){ return veniaMoney(Math.abs(n || 0)); };
   const d = cmdMoneyData();
-  const live = (STATE.finTxns || []).filter(function(t){ return t && t.status !== 'void'; });
+  const live = finLedger().filter(function(t){ return t && t.status !== 'void'; });
   const yr = new Date().getFullYear();
   const inYear = live.filter(function(t){ return (t.date || '') >= yr + '-01-01'; });
   const sum = function(a){ return a.reduce(function(s, t){ return s + (t.amount || 0); }, 0); };
@@ -64014,8 +64016,18 @@ window.finReconcileFlags = function(){
 // says which it is.
 const FIN_LIAB_KINDS = { card:'card', line:'credit line', lease:'lease', loan:'loan', bank:'bank' };
 function finAcctMeta(id){
-  const m = (STATE.finAcctMeta || {})[id];
-  return (m && typeof m === 'object') ? m : null;
+  const all = STATE.finAcctMeta || {};
+  if (all[id] && typeof all[id] === 'object') return all[id];
+  // Build 1098: a reconnected account keeps what was said about it (whose debt
+  // it is, its creditor, its lease terms) from the link it replaced.
+  const was = bankAcctFamily(id).find(function(x){ return x !== id && all[x] && typeof all[x] === 'object'; });
+  return was ? all[was] : null;
+}
+// The same, to write on: the first change on a new link starts from a copy.
+function finAcctMetaEdit(id){
+  STATE.finAcctMeta = STATE.finAcctMeta || {};
+  if (!STATE.finAcctMeta[id]) STATE.finAcctMeta[id] = JSON.parse(JSON.stringify(finAcctMeta(id) || {}));
+  return STATE.finAcctMeta[id];
 }
 // What to call a creditor on a document a bank reads. "K. LY-4213" is a feed
 // label; "Chase Ink Business Cash (...4213)" is a creditor.
@@ -64040,8 +64052,7 @@ function finCreditorLabel(acct, meta){
 // changes as you classify.
 function finAcctSetOwnership(id, val){
   if (!id) return;
-  STATE.finAcctMeta = STATE.finAcctMeta || {};
-  const m = STATE.finAcctMeta[id] = STATE.finAcctMeta[id] || {};
+  const m = finAcctMetaEdit(id);
   if (val === 'business' || val === 'personal' || val === 'part') m.ownership = val;
   else delete m.ownership;
   if (val === 'part' && !m.partOf) {
@@ -64062,8 +64073,7 @@ function finAcctNameIt(id){
   if (!id) return;
   const accts = ((STATE.finBank && STATE.finBank.accounts) || []);
   const a = accts.find(function(x){ return x && x.id === id; }) || { name: '' };
-  STATE.finAcctMeta = STATE.finAcctMeta || {};
-  const m = STATE.finAcctMeta[id] = STATE.finAcctMeta[id] || {};
+  const m = finAcctMetaEdit(id);
   const name = prompt('Creditor name, as a lender should read it\n\ne.g. "Chase Ink Business Cash", '
     + '"Rivian Financial Services"\n(the feed calls it "' + (a.name || '') + '")',
     m.creditor || a.name || '');
@@ -64339,7 +64349,7 @@ window.finLeaseSplit = finLeaseSplit;
 // whose terms actually compute appear — a pending lease has no asset either,
 // because inventing one is how the balance sheet gets balanced by fiction.
 function finLeaseAssets(){
-  const accts = ((STATE.finBank && STATE.finBank.accounts) || [])
+  const accts = bankAccountsNow()
     .filter(function(a){ return a && (a.category || '') === 'credit'; });
   const out = [];
   accts.forEach(function(a){
@@ -64358,7 +64368,7 @@ window.finLeaseAssets = finLeaseAssets;
 // What the quote IS, said once, where a lender can read it and nowhere near the
 // totals. The founder's wording, kept verbatim.
 function finLeaseDisclosures(){
-  const accts = ((STATE.finBank && STATE.finBank.accounts) || [])
+  const accts = bankAccountsNow()
     .filter(function(a){ return a && (a.category || '') === 'credit'; });
   const out = [];
   accts.forEach(function(a){
@@ -64377,16 +64387,17 @@ window.finLeaseDisclosures = finLeaseDisclosures;
 function finLiabilityLines(asAt){
   const bank = (typeof finBankData === 'function') ? finBankData() : null;
   const accts = (bank && bank.debtAccts) ? bank.debtAccts
-    : ((STATE.finBank && STATE.finBank.accounts) || []).filter(function(a){
+    : bankAccountsNow().filter(function(a){
         return a && (a.category || '') === 'credit'; });
   // The balance on a date that is not today, per account: today's balance less
   // whatever moved since. Same arithmetic finCashAt does for the total.
   const moved = {};
   if (asAt) {
-    (STATE.finTxns || []).forEach(function(t){
+    finLedger().forEach(function(t){
       if (!t || t.status === 'void' || t.status === 'pending') return;
       if (!t.date || t.date <= asAt) return;
-      moved[t.acct] = (moved[t.acct] || 0) + (t.amount || 0);
+      const on = bankAcctCanon(t.acct);
+      moved[on] = (moved[on] || 0) + (t.amount || 0);
     });
   }
   // A CREDIT BALANCE IS NOT A DEBT.
@@ -64777,7 +64788,7 @@ window.finBalanceSheetNotes = finBalanceSheetNotes;
 function finLedgerCoverage(){
   const yr = new Date().getFullYear();
   const jan1 = yr + '-01-01';
-  const dates = (STATE.finTxns || [])
+  const dates = finLedger()
     .filter(t => t && t.status !== 'void' && t.date)
     .map(t => String(t.date));
   if (!dates.length) return { any: false, from: '', reachesJan1: false, gapDays: 0, yr: yr };
@@ -66298,8 +66309,8 @@ function cmdMoneyData(opts) {
   let otherIncome = 0, channelSettled = 0;
   // Build 679: the one ledger — an account excluded by hand on Cash drops out
   // here too, so P&L, Cash and Today count the same rows.
-  const _offAcct = {}; ((STATE.finBank && STATE.finBank.ignored) || []).forEach(id => { _offAcct[id] = 1; });
-  (STATE.finTxns || []).filter(t => !(t && t.acct && _offAcct[t.acct])).forEach(t => {
+  const _offAcct = bankIgnoredIds();
+  finLedger().filter(t => !(t && t.acct && _offAcct[t.acct])).forEach(t => {
     if (!t || t.status === 'void' || t.status === 'pending') return;
     const amt = t.amount || 0;
     if (!t.date || t.date < jan1iso.slice(0,10)) return;
@@ -66651,7 +66662,7 @@ function veniaFinanceContext(){
         // it then could not correct because it never saw the id. It now sees
         // the working ledger: every uncategorized row, plus recent filed rows,
         // each with its id.
-        const live = (STATE.finTxns||[]).filter(t => t.status !== 'void');
+        const live = finLedger().filter(t => t && t.status !== 'void');
         const row = (t) => '• ' + t.id + ' | ' + (t.date||'') + ' | ' + money(t.amount||0)
           + ' | ' + String(t.desc||'').slice(0,70) + ' | ' + (finTxnCat(t) ? finCatLabel(finTxnCat(t)) : 'UNCATEGORIZED');
         const un = live.filter(t => !finTxnCat(t));
@@ -67190,7 +67201,7 @@ function finCashCalendar(days){
     try {
       const since = today.getTime() - 95*864e5;
       const groups = {};
-      (STATE.finTxns||[]).forEach(t => {
+      finLedger().forEach(t => {
         if (!t || t.status === 'void' || !t.date) return;
         if ((t.amount||0) >= 0) return;
         const cat = finTxnCat(t);
@@ -67817,12 +67828,11 @@ function finBriefBasis(){
     o.id, o.status || '', Math.round((parseFloat(o.total) || 0) * 100), o.currency || '', o.fxRate || '',
     o.discountPct || '', (o.payments || []).map(p => p && (Math.round((parseFloat(p.amount) || 0) * 100) + '@' + (p.date || ''))).join(',')
   ].join('|')).sort();
-  const fb = STATE.finBank || {};
-  const accts = (fb.accounts || []).filter(Boolean).map(a => {
+  const accts = bankAccountsNow().map(a => {
     const b = a.balance || {};
     return [a.id, a.status || '', b.current, b.available, b.used, b.as_of || a.balanceAsOf || ''].join('|');
   }).sort();
-  const txns = (STATE.finTxns || []).filter(t => t && t.status !== 'void')
+  const txns = finLedger().filter(t => t && t.status !== 'void')
     .map(t => (t.id || '') + '|' + (t.date || '') + '|' + Math.round((parseFloat(t.amount) || 0) * 100)).sort();
   return { orders: finHash(orders.join('\n')), ordersN: orders.length,
            bank: finHash(accts.join('\n') + '\n#\n' + txns.join('\n')), txnsN: txns.length };
@@ -68049,6 +68059,187 @@ function bankAutoCategory(desc, amount){
   if (/shopify|stripe/.test(d) && (amount||0) > 0) return 'income';
   return '';
 }
+// ── bank links: one account, one line ──
+// ONE BANK ACCOUNT, HOWEVER MANY TIMES IT WAS LINKED (Build 1098).
+//
+// Reconnecting the bank gives every account a new id at Stripe, and the old
+// link stays on the list, often still "active". Money read the two as two
+// accounts: cash counted the same checking account twice, and the weeks both
+// links cover came in twice as bank lines.
+//
+// Nothing is deleted and nothing on a record changes. These functions only
+// decide what is COUNTED:
+//   · links to the same account (same bank, same last four digits, same kind)
+//     are one account, read from the link with the newest balance;
+//   · a line that both links carry is one line. Lines are paired one for one,
+//     so two real payments of the same amount on the same day stay two, and a
+//     line only the old link has (all the history before the reconnect) stays;
+//   · of a pair, the copy that was categorized or linked to something is the
+//     one shown, so that work stays on screen.
+// The same text lives in netlify/functions/_shared/bank-links.js for the
+// Claude connector; scripts/check-bank-links.js keeps the two alike.
+function bankLinkKey(a){
+  if (!a) return '';
+  const last4 = String(a.last4 || '').trim(), bank = String(a.institution || '').trim().toLowerCase();
+  return last4 && bank ? bank + '|' + last4 + '|' + (a.category || 'other') : '';
+}
+// Which link speaks for each account. fb = finBank; fb.links remembers links
+// that have since left Stripe's list, so their lines still pair.
+//   canon   { any link id: the id that is counted }
+//   older   { id: 1 } for links that were replaced
+//   family  { counted id: [every id of that account, counted one first] }
+//   current [accounts to count]
+function bankLinkGroups(fb){
+  const listed = ((fb && fb.accounts) || []).filter(function(a){ return a && a.id; });
+  const have = {}, all = [];
+  listed.forEach(function(a, i){ have[a.id] = 1; all.push({ a: a, i: i, gone: a.status === 'disconnected' }); });
+  const past = (fb && fb.links) || {};
+  Object.keys(past).forEach(function(id){
+    if (!have[id] && past[id]) all.push({ a: Object.assign({}, past[id], { id: id }), i: all.length, gone: true });
+  });
+  const by = {};
+  all.forEach(function(x){ const k = bankLinkKey(x.a) || 'id|' + x.a.id; (by[k] = by[k] || []).push(x); });
+  const out = { canon: {}, older: {}, family: {}, current: [] };
+  const rank = function(x){
+    const b = x.a.balance || {};
+    const bal = b.current != null || b.available != null || b.used != null;
+    return [x.gone ? 0 : 1, bal ? 1 : 0, String(b.as_of || ''), x.a.status === 'active' ? 1 : 0, Number(x.a.created) || 0, -x.i];
+  };
+  Object.keys(by).forEach(function(k){
+    let g = by[k];
+    // Two accounts linked in one sitting are two accounts, even if the bank
+    // gave them the same last four digits.
+    const born = g.map(function(x){ return Number(x.a.created) || 0; }).filter(Boolean).sort(function(p, q){ return p - q; });
+    const sitting = born.some(function(t, i){ return i > 0 && t - born[i - 1] <= 120; });
+    const sets = sitting ? g.map(function(x){ return [x]; }) : [g];
+    sets.forEach(function(s){
+      s = s.map(function(x){ return { x: x, r: rank(x) }; }).sort(function(p, q){
+        for (let i = 0; i < p.r.length; i++) if (p.r[i] !== q.r[i]) return p.r[i] > q.r[i] ? -1 : 1;
+        return 0;
+      }).map(function(p){ return p.x; });
+      const top = s[0].a.id;
+      out.family[top] = s.map(function(x){ return x.a.id; });
+      s.forEach(function(x, i){ out.canon[x.a.id] = top; if (i) out.older[x.a.id] = 1; });
+    });
+  });
+  out.current = listed.filter(function(a){ return a.status !== 'disconnected' && !out.older[a.id]; });
+  return out;
+}
+// Could these two descriptions be one payment? Banks reword a line between
+// "pending" and "posted" and between links, so one shared name is enough,
+// unless each carries its own payment reference and the two differ.
+const BANK_WORDS_NOT_NAMES = /^(PAYMENT|DEBIT|CREDIT|CARD|FROM|WITH|ORIG|NAME|ENTRY|DESCR|DESC|DATE|TRACE|PURCHASE|ONLINE|TRANSFER|ZELLE|PAYPAL|VENIA|ENDING|CHECK|INST|XFER|LOS|ANGELES|REAL|TIME|RECD|ABA|BNK|CONTR|TRANSACTION|SEC|CCD|PPD|WEB|TEL|IND|TRN|EED|POS|FEE|THE|INC|LLC|LTD|COM)$/;
+function bankSameDesc(a, b){
+  const fold = function(s){ return String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, ''); };
+  if (fold(a) === fold(b)) return true;
+  const toks = function(s){ return String(s || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean); };
+  const refs = function(l){ return l.filter(function(w){ return (w.length >= 10 && /[A-Z]/.test(w) && /\d/.test(w)) || /^\d{9,}$/.test(w); }); };
+  const x = toks(a), y = toks(b), rx = refs(x), ry = refs(y);
+  if (rx.some(function(w){ return ry.indexOf(w) >= 0; })) return true;
+  if (/ZELLE/i.test(a) && /ZELLE/i.test(b) && rx.length && ry.length) return false;
+  const names = function(l){ return l.filter(function(w){ return w.length >= 3 && /^[A-Z]+$/.test(w) && !BANK_WORDS_NOT_NAMES.test(w); }); };
+  const ny = names(y);
+  return names(x).some(function(w){ return ny.indexOf(w) >= 0; });
+}
+const BANK_PAIR_DAYS = 4;   // a weekend charge posts up to this much later on one link
+// The lines to count. rows: every line but the second copies. hidden: { id of
+// a copy: the id of the line shown for it }. worth(t): how much of somebody's
+// work a line carries; the copy with more is the one shown.
+function bankLedgerRows(fb, txns, worth){
+  txns = txns || [];
+  const g = bankLinkGroups(fb), byAcct = {};
+  txns.forEach(function(t){
+    if (!t || !t.acct || !g.canon[t.acct] || g.family[g.canon[t.acct]].length < 2) return;
+    if (t.status === 'void') return;            // never counted, so never a copy
+    (byAcct[t.acct] = byAcct[t.acct] || []).push(t);
+  });
+  const cents = function(t){ return Math.round((t.amount || 0) * 100); };
+  const dayNo = function(t){ return Math.round(Date.parse(String(t.date || '').slice(0, 10) + 'T00:00:00Z') / 864e5); };
+  const hidden = {};
+  Object.keys(g.family).forEach(function(top){
+    const ids = g.family[top].filter(function(id){ return byAcct[id]; });
+    if (ids.length < 2) return;
+    const lines = [], byAmt = {};
+    const open = function(t){ const c = { rows: [t], day: dayNo(t), took: {} }; lines.push(c); (byAmt[cents(t)] = byAmt[cents(t)] || []).push(c); };
+    byAcct[ids[0]].forEach(open);
+    ids.slice(1).forEach(function(id){
+      let left = byAcct[id];
+      // Surest first: the same day and words, then the same day, then a few
+      // days apart. Each line on one link takes at most one on another.
+      [function(c, t, d){ return d === 0 && String(c.rows[0].desc) === String(t.desc); },
+       function(c, t, d){ return d === 0 && bankSameDesc(c.rows[0].desc, t.desc); },
+       function(c, t, d){ return d <= 1 && bankSameDesc(c.rows[0].desc, t.desc); },
+       function(c, t, d){ return d <= BANK_PAIR_DAYS && bankSameDesc(c.rows[0].desc, t.desc); }].forEach(function(fits){
+        left = left.filter(function(t){
+          const n = dayNo(t);
+          const c = (byAmt[cents(t)] || []).filter(function(c){ return !c.took[id] && fits(c, t, Math.abs(c.day - n)); })
+            .sort(function(p, q){ return Math.abs(p.day - n) - Math.abs(q.day - n); })[0];
+          if (!c) return true;
+          c.took[id] = 1; c.rows.push(t);
+          return false;
+        });
+      });
+      left.forEach(function(t){ open(t); lines[lines.length - 1].took[id] = 1; });
+    });
+    lines.forEach(function(c){
+      if (c.rows.length < 2) return;
+      let show = c.rows[0], best = worth ? worth(show) : 0;
+      c.rows.slice(1).forEach(function(t){ const w = worth ? worth(t) : 0; if (w > best) { show = t; best = w; } });
+      c.rows.forEach(function(t){ if (t !== show) hidden[t.id] = show.id; });
+    });
+  });
+  const any = Object.keys(hidden).length > 0;
+  return { rows: any ? txns.filter(function(t){ return !(t && hidden[t.id]); }) : txns, hidden: hidden, groups: g };
+}
+// ── end bank links ──
+// The app's one reading of the bank, kept until the lines or accounts change.
+let __bankLedger = null;
+const BANK_NONE = [];
+function bankLedgerNow(){
+  const fb = STATE.finBank || {}, txns = STATE.finTxns || BANK_NONE;
+  const rc = STATE.finReceipts || BANK_NONE, pl = STATE.finProdLinks || BANK_NONE;
+  const m = __bankLedger;
+  if (m && m.txns === txns && m.n === txns.length && m.accts === fb.accounts && m.links === fb.links
+      && m.rc === rc && m.rn === rc.length && m.pl === pl && m.pn === pl.length) return m.v;
+  const tied = {};
+  rc.concat(pl).forEach(function(r){ if (r && r.txnId && !r.removed) tied[r.txnId] = 1; });
+  const v = bankLedgerRows(fb, txns, function(t){
+    let auto = ''; try { auto = bankAutoCategory(t.desc, t.amount) || ''; } catch(e){}
+    return (tied[t.id] ? 4 : 0) + (t.mkt ? 2 : 0) + (t.category ? (t.category !== auto ? 2 : 1) : 0);
+  });
+  __bankLedger = { txns: txns, n: txns.length, accts: fb.accounts, links: fb.links,
+                   rc: rc, rn: rc.length, pl: pl, pn: pl.length, v: v };
+  return v;
+}
+// Every figure, list and count reads these two. STATE.finTxns is the store:
+// read it only to find one line by id, or to write.
+function finLedger(){ return bankLedgerNow().rows; }
+function bankAccountsNow(){ return bankLedgerNow().groups.current; }
+// The id an account counts under, whichever of its links a line came from.
+function bankAcctCanon(id){ return bankLedgerNow().groups.canon[id] || id; }
+function bankAcctFamily(id){ return bankLedgerNow().groups.family[bankAcctCanon(id)] || [id]; }
+window.finLedger = finLedger; window.bankAccountsNow = bankAccountsNow;
+// Accounts taken out of the totals by hand, every link to each included, so a
+// reconnect never puts one back.
+function bankIgnoredIds(){
+  const on = {};
+  ((STATE.finBank && STATE.finBank.ignored) || []).forEach(function(id){ bankAcctFamily(id).forEach(function(x){ on[x] = 1; }); });
+  return on;
+}
+// The account list from Stripe, remembering every link ever seen: a link that
+// is disconnected leaves the list, and its lines must still pair.
+function bankSetAccounts(list){
+  const fb = STATE.finBank || (STATE.finBank = {});
+  const past = Object.assign({}, fb.links || {});
+  (fb.accounts || []).concat(list || []).forEach(function(a){
+    if (!a || !a.id) return;
+    const r = { institution: a.institution || '', last4: a.last4 || '', category: a.category || '', name: a.name || '' };
+    if (a.created) r.created = a.created;
+    past[a.id] = r;
+  });
+  fb.links = past;
+  fb.accounts = list || [];
+}
 // Cash math from the synced feed. CRITICAL distinction: a checking balance is
 // money you HAVE; a credit-card or loan balance is money you OWE. Summing the
 // two reports a wildly wrong "cash" figure, so they are kept apart here and
@@ -68067,9 +68258,12 @@ function finTxnCat(t){
   try { return bankAutoCategory(t && t.desc, t && t.amount) || ''; } catch(e){ return ''; }
 }
 function finBankData(){
-  const fb = STATE.finBank || {}; const txns = STATE.finTxns || [];
-  const all = (fb.accounts || []).filter(a => a && a.status !== 'disconnected');
-  const ignored = fb.ignored || [];
+  const fb = STATE.finBank || {};
+  // Build 1098: one account per bank account, one line per payment, however
+  // many times the bank was reconnected.
+  const led = bankLedgerNow(), txns = led.rows, all = led.groups.current;
+  const older = (fb.accounts || []).filter(a => a && a.status !== 'disconnected' && led.groups.older[a.id]);
+  const offIds = bankIgnoredIds(), ignored = Object.keys(offIds);
   const amtOf = (a) => {
     const b = a.balance || {};
     if ((a.category || '') === 'cash') return (b.available != null ? b.available : b.current) || 0;
@@ -68105,7 +68299,6 @@ function finBankData(){
   // another card on one credit line: its BALANCE is the line's and is counted
   // once, but its purchases are its own (no row on one card repeats on
   // another). Only an account the founder excluded by hand drops its rows.
-  const offIds = {}; ignored.forEach(id => { offIds[id] = 1; });
   const live = txns.filter(t => !t.acct || !offIds[t.acct]);
   const now = Date.now(), d90 = now - 90*864e5, d30 = now - 30*864e5;
   let in90=0, out90=0, in30=0, out30=0; const cat30 = {};
@@ -68133,9 +68326,10 @@ function finBankData(){
   // Runway is cash ÷ burn — never net of debt, which would flatter the number.
   const runwayMo = (monthlyNet > 0 && bal > 0) ? bal / monthlyNet : null;
   const uncat = live.filter(t => !finTxnCat(t) && t.status !== 'void').length;
-  return { connected: all.length > 0, accounts: all, active, cashAccts, debtAccts, otherAccts,
+  return { connected: all.length > 0, accounts: all, older, active, cashAccts, debtAccts, otherAccts,
            amtOf, ignored, mirrors, bal, debt, net: bal - debt, live, fund90,
-           in90, out90, in30, out30, cat30, monthlyNet, runwayMo, uncat, lastSync: fb.lastSync || '', syncIssues: fb.syncIssues || [] };
+           in90, out90, in30, out30, cat30, monthlyNet, runwayMo, uncat, lastSync: fb.lastSync || '',
+           syncIssues: (fb.syncIssues || []).filter(i => i && !led.groups.older[i.id]) };
 }
 
 window.bankConnect = async function(){
@@ -68160,8 +68354,7 @@ window.bankConnect = async function(){
 };
 window.bankPullAccounts = async function(){
   const d = await bankApi('accounts');
-  if (!STATE.finBank) STATE.finBank = {};
-  STATE.finBank.accounts = d.accounts || [];
+  bankSetAccounts(d.accounts || []);
   save();
 };
 // Kick a balance refresh on every active account (async on Stripe's side —
@@ -68182,7 +68375,7 @@ function bankWhenNext(iso){
 }
 window.bankRefreshBalances = async function(){
   const fb = STATE.finBank || {};
-  const active = (fb.accounts||[]).filter(a => a && a.status === 'active');
+  const active = bankAccountsNow().filter(a => a && a.status === 'active');
   if (!active.length) { showToast('No linked accounts to refresh', 'warning'); return; }
   showToast('Refreshing ' + active.length + ' account' + (active.length === 1 ? '' : 's') + '\u2026', 'info');
   const res = [];
@@ -68391,7 +68584,7 @@ function bankImportPlan(rows){
 // and therefore imports nothing, which is what made a set look sufficient.
 function bankImportReconcile(rows){
   const have = {};
-  (STATE.finTxns || []).forEach(t => {
+  finLedger().forEach(t => {
     if (!t || t.date == null) return;
     const k = bankImportKey(t.date, t.amount || 0, t.desc || '');
     have[k] = (have[k] || 0) + 1;
@@ -68594,7 +68787,7 @@ function bankTrimTxns(list, keep){
 // the part no bank statement can give back.
 window.bankExportCSV = function(){
   const rows = [['Date', 'Description', 'Amount', 'Category', 'Source', 'Status', 'Id']];
-  (STATE.finTxns || []).slice()
+  finLedger().slice()
     .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
     .forEach(t => rows.push([
       t.date || '', t.desc || '', (t.amount == null ? '' : t.amount),
@@ -68956,7 +69149,8 @@ function bankFinishSync(m, issues, at, src, silent){
   (issues || []).forEach(i => { if (i && i.id && (!byAcct[i.id] || i.step === 'transactions')) byAcct[i.id] = i; });
   STATE.finBank.syncIssues = Object.keys(byAcct).map(k => byAcct[k]);
   save();
-  const failedNames = STATE.finBank.syncIssues.filter(i => i.step === 'transactions').map(i => i.name);
+  const old = bankLedgerNow().groups.older;
+  const failedNames = STATE.finBank.syncIssues.filter(i => i.step === 'transactions' && !old[i.id]).map(i => i.name);
   if (failedNames.length) {
     // Said even on the silent daily sync: an account that fails every day is
     // the one thing this sync must not keep quiet about.
@@ -68973,7 +69167,7 @@ function bankFinishSync(m, issues, at, src, silent){
 window.bankApplyServerFeed = function(feed){
   if (!feed) return;
   if (!STATE.finBank) STATE.finBank = {};
-  if (Array.isArray(feed.accounts) && feed.accounts.length) STATE.finBank.accounts = feed.accounts;
+  if (Array.isArray(feed.accounts) && feed.accounts.length) bankSetAccounts(feed.accounts);
   const m = bankFeedMerger();
   m.add(feed.transactions || []);
   bankFinishSync(m, feed.issues || [], String(feed.at || new Date().toISOString()), 'server', true);
@@ -69001,7 +69195,9 @@ window.bankSyncTxns = async function(silent){
     issues.push({ id: a.id, name: acctLabel(a), step: step,
       error: String(e && e.message || e || 'failed').slice(0, 200), at: new Date().toISOString() });
   };
-  const active = accounts.filter(a => a && a.status === 'active');
+  // Build 1098: a replaced link is still read, but never refreshed or reported.
+  const replaced = bankLedgerNow().groups.older;
+  const active = accounts.filter(a => a && a.status === 'active' && !replaced[a.id]);
   const refreshed = [];
   for (const a of active) {
     try {
@@ -69019,7 +69215,7 @@ window.bankSyncTxns = async function(silent){
       let d = null;
       try { d = await bankApi('accounts'); } catch (e) { break; }
       if (d && Array.isArray(d.accounts) && d.accounts.length) {
-        STATE.finBank.accounts = d.accounts;
+        bankSetAccounts(d.accounts);
         const pending = d.accounts.filter(x => refreshed.indexOf(x.id) >= 0
           && x.txn_refresh && x.txn_refresh.status === 'pending');
         if (!pending.length) break;
@@ -69081,7 +69277,7 @@ window.bankAskCfo = function(){
   const ask = el ? String(el.value || '').trim() : '';
   if (!ask) return;
   const ids = Object.keys(FIN_TX_SEL).filter(k => FIN_TX_SEL[k]);
-  const all = (STATE.finTxns || []).filter(t => t && t.status !== 'void');
+  const all = finLedger().filter(t => t && t.status !== 'void');
   const rows = ids.length ? all.filter(t => FIN_TX_SEL[t.id]) : finTxFiltered(all).slice(0, 60);
   const scope = ids.length
     ? 'The ' + rows.length + ' transaction' + (rows.length > 1 ? 's' : '') + ' I ticked:'
@@ -69199,7 +69395,7 @@ function finMerchantLabel(fulls, key){
 }
 function finUnfiledByMerchant(){
   const groups = {};
-  (STATE.finTxns || []).forEach(t => {
+  finLedger().forEach(t => {
     if (!t || t.status === 'void') return;
     if (finTxnCat(t)) return;                       // already filed, or inferable
     const k = finMerchantKey(t.desc);
@@ -69229,7 +69425,7 @@ window.finFileMerchant = function(key, cat, mkt){
   // Build 687: the Budget line, only for Marketing and only a known line.
   const line = (cat === 'marketing' && MKT_LINES.indexOf(mkt) >= 0) ? mkt : '';
   const prev = {}; let n = 0;
-  (STATE.finTxns || []).forEach(t => {
+  finLedger().forEach(t => {
     if (!t || t.status === 'void' || finTxnCat(t)) return;
     if (finMerchantKey(t.desc) !== key) return;
     prev[t.id] = t.category || '';
@@ -69256,7 +69452,7 @@ window.finRefilePersonReceipts = function(cat, fromCat){
   fromCat = fromCat || 'transfer';
   if (fromCat === cat || fromCat === 'income') return 0;
   const prev = {}; let n = 0, total = 0;
-  (STATE.finTxns || []).forEach(t => {
+  finLedger().forEach(t => {
     if (!t || t.status === 'void') return;
     if (finTxnCat(t) !== fromCat || (t.amount||0) <= 0) return;
     if (!/ZELLE PAYMENT FROM/i.test(t.desc || '')) return;
@@ -69283,7 +69479,7 @@ window.finRefileCategory = function(from, to){
   if (finCustomCats().indexOf(from) < 0) { showToast('"' + from + '" is not a custom category', 'warning'); return 0; }
   if (finAllCats().indexOf(to) < 0 || to === from) { showToast('No category called "' + to + '"', 'error'); return 0; }
   const prev = {}; let n = 0;
-  (STATE.finTxns || []).forEach(t => {
+  (STATE.finTxns || []).forEach(t => {   // every copy: the category is going away
     if (!t || t.status === 'void' || finTxnCat(t) !== from) return;
     prev[t.id] = t.category || ''; t.category = to; n++;
   });
@@ -69306,7 +69502,7 @@ window.finRefileCategory = function(from, to){
 // the balance sheet would catch, with its size, so it can be worked down.
 function finTagAudit(){
   // Build 679: the same ledger finBankData counts, so every "unfiled" number agrees.
-  const live = ((function(){ try { return finBankData().live; } catch(e){ return null; } })() || STATE.finTxns || []).filter(t => t && t.status !== 'void');
+  const live = ((function(){ try { return finBankData().live; } catch(e){ return null; } })() || finLedger()).filter(t => t && t.status !== 'void');
   const unfiled = live.filter(t => !finTxnCat(t));
   const sum = (a, f) => a.reduce((s, t) => s + f(t), 0);
   const issues = [];
@@ -69544,7 +69740,7 @@ window.finReviewFile = function(merchant, selId){
 };
 
 window.bankSelectAllMatching = function(allTime){
-  const all = (STATE.finTxns || []).filter(t => t && t.status !== 'void');
+  const all = finLedger().filter(t => t && t.status !== 'void');
   const rows = finTxFiltered(all, { allTime: allTime === true });
   // Selecting past the page is only safe because the founder can SEE the count
   // before they set anything, and every bulk set is undoable.
@@ -69698,7 +69894,7 @@ window.finPeriodSince = finPeriodSince;
 function finSpendData(period){
   const since = finPeriodSince(period);
   const by = {}; let total = 0, uncat = 0, uncatN = 0;
-  (STATE.finTxns || []).forEach(t => {
+  finLedger().forEach(t => {
     if (!t || t.status === 'void') return;
     const amt = t.amount || 0;
     if (amt >= 0) return;                                  // outflow only
@@ -69784,7 +69980,7 @@ window.bankTxCatPick = function(v){
 // own still asks first and returns its rows to uncategorized.
 window.finCatsManageOpen = function(){
   const used = {};
-  (STATE.finTxns || []).forEach(function(t){ const c = t && t.category; if (c) used[c] = (used[c] || 0) + 1; });
+  finLedger().forEach(function(t){ const c = t && t.category; if (c) used[c] = (used[c] || 0) + 1; });
   const custom = finCustomCats();
   const row = function(c, mine){
     const n = used[c] || 0;
@@ -69814,8 +70010,8 @@ window.finCatsManageOpen = function(){
 window.bankToggleIgnore = function(id){
   const fb = STATE.finBank || (STATE.finBank = {});
   if (!fb.ignored) fb.ignored = [];
-  const i = fb.ignored.indexOf(id);
-  if (i >= 0) fb.ignored.splice(i, 1); else fb.ignored.push(id);
+  const mine = bankAcctFamily(id);
+  if (bankIgnoredIds()[id]) fb.ignored = fb.ignored.filter(x => mine.indexOf(x) < 0); else fb.ignored.push(id);
   save();
   try { cmdRenderBank(); } catch(e){}
 };
@@ -69824,9 +70020,14 @@ window.bankDisconnect = async function(id){
   const a = (fb.accounts||[]).find(x => x.id === id);
   if (!a) return;
   if (!(await veniaConfirm('Disconnect ' + (a.institution || a.name) + ' …' + (a.last4||'') + '? Stripe stops all data access to it. Synced transactions stay in VENIA.', { ok: 'Disconnect', danger: true }))) return;
+  // An account goes with every link to it: an older one left behind would step
+  // back in with its old balance. An older link on its own goes alone.
+  const ids = bankAcctCanon(id) === id ? bankAcctFamily(id) : [id];
   try {
-    await bankApi('disconnect', { account: id });
-    fb.accounts = (fb.accounts||[]).filter(x => x.id !== id);
+    for (const x of (fb.accounts||[]).filter(x => x && ids.indexOf(x.id) >= 0)) {
+      await bankApi('disconnect', { account: x.id });
+      bankSetAccounts((fb.accounts||[]).filter(y => y.id !== x.id));
+    }
     save();
     showToast('Account disconnected', 'success');
   } catch(e){ showToast(String(e && e.message || e), 'error'); }
@@ -69959,7 +70160,13 @@ window.cmdRenderBank = function(){
           + (okAtt ? 'Withdraw' : 'Confirm there are none') + '</button></div>';
       })()
     + group('Other', bk.otherAccts)
-    + group('Not counted', mirrorList.concat(ignoredList), mirrorList.length ? 'Extra cards reporting the same credit line’s balance — counted once above.' : '');
+    + group('Not counted', mirrorList.concat(ignoredList), mirrorList.length ? 'Extra cards reporting the same credit line’s balance — counted once above.' : '')
+    + (bk.older.length ? '<div class="micro-label" style="margin:14px 0 2px">Replaced links</div>'
+        + '<div style="font-size:10px;color:var(--muted);margin-bottom:4px">From before the bank was reconnected. Their history stays; their balances aren’t counted.</div>'
+        + bk.older.map(a => '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--muted)">'
+            + '<span style="min-width:0">' + slEsc(a.institution || a.name) + ' …' + slEsc(a.last4 || '')
+            + (a.balance && a.balance.as_of ? ' · last read ' + slEsc(veniaDate(a.balance.as_of, 'day')) : '') + '</span>'
+            + '<button class="ag-btn ag-btn-ghost ag-btn-sm" title="Disconnect this old link" onclick="bankDisconnect(\'' + slEsc(a.id) + '\')">✕</button></div>').join('') : '');
   const catOpts = (sel) => {
     const list = finAllCats().slice();
     if (sel && list.indexOf(sel) < 0) list.push(sel);   // never hide what a row actually carries
@@ -69970,7 +70177,7 @@ window.cmdRenderBank = function(){
   // fixing a category you spotted last month should not require scrolling past
   // everything since. Selection enables a bulk set, because these arrive in
   // runs (six Zelle payments, a month of one subscription).
-  const all = (STATE.finTxns||[]).filter(t => t && t.status !== 'void');
+  const all = finLedger().filter(t => t && t.status !== 'void');
   const shown = finTxFiltered(all);
   const cap = FIN_TX_FILTER.limit || 40;
   const page = shown.slice(0, cap);
@@ -70115,7 +70322,7 @@ window.cmdRenderBank = function(){
         // otherwise the checkboxes are right there.
         var narrowed = FIN_TX_FILTER.q || FIN_TX_FILTER.cat || FIN_TX_FILTER.mode !== 'all';
         if (!narrowed) return '';
-        var live = (STATE.finTxns || []).filter(function(t){ return t && t.status !== 'void'; });
+        var live = finLedger().filter(function(t){ return t && t.status !== 'void'; });
         var matchN = finTxFiltered(live).length;
         var matchAll = finTxFiltered(live, { allTime: true }).length;
         if ((!matchN && !matchAll) || Math.max(matchN, matchAll) <= selN) return '';

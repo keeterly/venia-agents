@@ -119,7 +119,7 @@
       landing: safe(() => window.bankLandingNow ? window.bankLandingNow() : null, null), so: signedOutNow(),
       // Build 787: Stripe's own account status. With none "active" the sync
       // skips them all and answers "up to date", so the step is to reconnect.
-      accts: safe(() => { const a = ((window.STATE || {}).finBank || {}).accounts || []; const l = a.filter(x => x && x.status !== 'disconnected'); return { linked: l.length, live: l.filter(x => x.status === 'active').length }; }, { linked: 0, live: 0 }),
+      accts: safe(() => { const l = bankAccountsNow(); return { linked: l.length, live: l.filter(x => x.status === 'active').length }; }, { linked: 0, live: 0 }),
       dataDay: safe(() => window.bankDataDay ? window.bankDataDay((window.STATE || {}).finBank || {}, (window.STATE || {}).finTxns || []) : '', ''),
       syncedToday: safe(() => { const ls = ((window.STATE || {}).finBank || {}).lastSync; return !!(ls && window.bankPacificDay && window.bankPacificDay(ls) === window.bankPacificDay()); }, false) };
   }
@@ -752,7 +752,7 @@
      be undone. Nothing is filed in bulk. */
   const SORT = { skip: new Set(), last: null };
   function sortQueue(){
-    return ((window.STATE || {}).finTxns || []).filter(t => t && t.status !== 'void' && !SORT.skip.has(t.id) && !safe(() => finTxnCat(t), ''))
+    return finLedger().filter(t => t && t.status !== 'void' && !SORT.skip.has(t.id) && !safe(() => finTxnCat(t), ''))
       .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   }
   function suggestFor(t){
@@ -761,7 +761,7 @@
     // Build 1091: only this payee's lines going the same way count, so money
     // going out is never suggested as Income because the payee usually pays in.
     const out = (t.amount || 0) < 0;
-    ((window.STATE || {}).finTxns || []).forEach(x => {
+    finLedger().forEach(x => {
       if (!x || x === t || x.status === 'void') return;
       if (((x.amount || 0) < 0) !== out) return;
       const c = safe(() => finTxnCat(x), ''); if (!c) return;

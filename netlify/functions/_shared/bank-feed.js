@@ -66,6 +66,9 @@ export const slimAccount = (a) => ({
   category: a.category || 'other',
   subcategory: a.subcategory || 'other',
   subscriptions: a.subscriptions || [],
+  // When this link was made (seconds). Reconnecting makes a new link to the
+  // same account; the app counts the newest one.
+  created: a.created || null,
   // Balance arrives in cents keyed by currency; surface USD in dollars.
   balance: a.balance ? {
     as_of: a.balance.as_of ? new Date(a.balance.as_of * 1000).toISOString().slice(0, 10) : '',
