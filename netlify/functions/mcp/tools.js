@@ -13,6 +13,7 @@
 // could disagree with it.
 import { readModules, queueAction, listInbox } from './supa.js';
 import { readFeed, pacificDay } from '../_shared/bank-feed.js';
+import { bankLinkGroups, bankLedgerRows } from '../_shared/bank-links.js';
 
 const MAX_TEXT = 60000;
 const SECRETISH = /(token|secret|password|passwd|api_?key|client_?secret|refresh|bearer|vapid|private)/i;
@@ -33,6 +34,7 @@ export async function bankSyncSummary(d, { feed, now = Date.now() } = {}) {
     const x = String((t && (t.date || '')) || '').slice(0, 10);
     return x > m ? x : m;
   }, '');
+  const older = bankLinkGroups(fb).older;      // links a reconnect replaced (Build 1098)
   const today = pacificDay(now);
   const lastSync = fb.lastSync || '';
   const lastDay = lastSync ? pacificDay(lastSync) : '';
@@ -40,7 +42,7 @@ export async function bankSyncSummary(d, { feed, now = Date.now() } = {}) {
   const out = {
     saved: { last_sync: lastSync || null, last_sync_from: fb.lastSyncSrc || null, days_old: daysOld,
              newest_transaction: newest(txns) || null, transactions: txns.length,
-             issues: (fb.syncIssues || []).map((i) => ({ account: i.name, step: i.step, error: String(i.error || '').slice(0, 160) })) },
+             issues: (fb.syncIssues || []).filter((i) => i && !older[i.id]).map((i) => ({ account: i.name, step: i.step, error: String(i.error || '').slice(0, 160) })) },
   };
   let f = feed;
   if (f === undefined) { try { f = await readFeed(); } catch (_) { f = null; } }
@@ -48,7 +50,7 @@ export async function bankSyncSummary(d, { feed, now = Date.now() } = {}) {
     const ft = Array.isArray(f.transactions) ? f.transactions : [];
     out.server_pull = { day: f.day || null, at: f.at, finished: f.phase === 'done' || f.phase === 'retrying', complete: f.complete !== false,
       transactions: ft.length, newest_transaction: newest(ft) || null,
-      issues: (f.issues || []).map((i) => ({ account: i.name, step: i.step, error: String(i.error || '').slice(0, 160) })) };
+      issues: (f.issues || []).filter((i) => i && !older[i.id]).map((i) => ({ account: i.name, step: i.step, error: String(i.error || '').slice(0, 160) })) };
     out.landed = !!(lastSync && String(f.at) <= String(lastSync));
   } else {
     out.server_pull = null;
@@ -502,7 +504,7 @@ const readTools = [
       const d = moduleData(mods, 'money');
       if (!d) return noAccess('Money');
       const banks = Array.isArray(d.finBank) ? d.finBank
-        : (d.finBank && Array.isArray(d.finBank.accounts) ? d.finBank.accounts : []);
+        : (d.finBank && Array.isArray(d.finBank.accounts) ? bankLinkGroups(d.finBank).current : []);
       return text({
         snapshot: slim(d.bizSnap || null),
         accounts: banks.map((b) => compact(b, ['name', 'institution', 'type', 'balance', 'available', 'currency', 'asOf', 'mask'])),
@@ -523,8 +525,11 @@ const readTools = [
                     to: S.date('Optional latest date'), uncategorised: S.bool('Only rows with no category'), ...limitProp },
     },
     run(mods, a) {
-      const list = arr(mods, 'money', 'finTxns');
-      if (!list) return noAccess('Money');
+      const all = arr(mods, 'money', 'finTxns');
+      if (!all) return noAccess('Money');
+      // Build 1098: a payment both links of a reconnected account carry is one
+      // line, the categorized copy first, as Money shows it.
+      const list = bankLedgerRows((moduleData(mods, 'money') || {}).finBank, all, (t) => (t.category || t.cat ? 1 : 0)).rows;
       const dateOf = (t) => String(t.date || t.postedAt || t.at || '');
       const out = list.filter((t) => has(t, a.text)
         && (!a.from || dateOf(t) >= a.from) && (!a.to || dateOf(t).slice(0, 10) <= a.to)

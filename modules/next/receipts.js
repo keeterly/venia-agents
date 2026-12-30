@@ -20,7 +20,8 @@
   const BUCKET = 'venia-receipts';
   const S = () => window.STATE || {};
   const list = () => (S().finReceipts || []).filter(r => r && !r.deleted);
-  const txns = () => S().finTxns || [];
+  const txns = () => S().finTxns || [];           // to find one line by id
+  const lines = () => { try { return finLedger(); } catch(e){ return txns(); } };   // to offer: one line per payment
   const money = (n, cur) => {
     const v = Math.round((+n || 0) * 100) / 100;
     if (cur && cur !== 'USD') { try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: cur }).format(v); } catch(e){ return cur + ' ' + v.toFixed(2); } }
@@ -123,7 +124,7 @@
   }
   function candidates(r, n){
     const tk = taken(r.id);
-    return txns().filter(t => t && t.id && !tk[t.id] && t.status !== 'void')
+    return lines().filter(t => t && t.id && !tk[t.id] && t.status !== 'void')
       .map(t => ({ t, s: score(t, r) })).filter(x => x.s >= 45)
       .sort((a, b) => b.s - a.s).slice(0, n || 3);
   }
@@ -264,7 +265,7 @@
     const search = (q) => {
       q = String(q || '').toLowerCase().trim();
       const tk = taken(rec.id), n = +q.replace(/[^0-9.]/g, '');
-      const rows = txns().filter(t => t && t.amount < 0 && !tk[t.id] && (!q || String(t.desc || '').toLowerCase().indexOf(q) >= 0 || (n && Math.abs(Math.abs(t.amount) - n) < 1)))
+      const rows = lines().filter(t => t && t.amount < 0 && !tk[t.id] && (!q || String(t.desc || '').toLowerCase().indexOf(q) >= 0 || (n && Math.abs(Math.abs(t.amount) - n) < 1)))
         .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 12);
       $('.vn-rc-res', el).innerHTML = rows.length ? rows.map(t => '<button type="button" class="vn-rc-r" data-id="' + esc(t.id) + '"><b>' + esc(day(t.date)) + ' · ' + esc(money(Math.abs(t.amount))) + '</b><small>' + esc(String(t.desc || '').slice(0, 70)) + '</small></button>').join('') : '<p class="vn-rc-sub">No bank line matches that.</p>';
     };

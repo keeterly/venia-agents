@@ -31,7 +31,8 @@
 
   /* ── records ──────────────────────────────────────────────────────── */
   const links = () => (S().finProdLinks || []).filter(l => l && !l.removed);
-  const txns = () => S().finTxns || [];
+  const txns = () => S().finTxns || [];           // to find one line by id
+  const lines = () => { try { return finLedger(); } catch(e){ return txns(); } };   // to offer: one line per payment
   const orders = () => { try { return (window.poList ? window.poList() : (S().pos || [])).filter(p => p && p.id && p.status !== 'cancelled'); } catch(e){ return []; } };
   const linkFor = (txnId) => links().find(l => l.txnId === txnId) || null;
   const isRun = (p) => { try { return window.rsIsRun ? window.rsIsRun(p) : p.kind === 'restock'; } catch(e){ return p.kind === 'restock'; } };
@@ -113,7 +114,7 @@
   function offered(){
     const cut = new Date(Date.now() - LOOK_BACK * 864e5).toISOString().slice(0, 10);
     const done = {}; links().forEach(l => { done[l.txnId] = 1; });
-    return txns().filter(t => t && t.id && t.amount < 0 && PROD_CATS[t.category] && t.status !== 'void' && String(t.date || '') >= cut && !done[t.id])
+    return lines().filter(t => t && t.id && t.amount < 0 && PROD_CATS[t.category] && t.status !== 'void' && String(t.date || '') >= cut && !done[t.id])
       .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }
   function suggestable(){ return offered().filter(t => candidates(t, 1).length).length; }

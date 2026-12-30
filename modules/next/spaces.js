@@ -114,7 +114,8 @@
   }
   function bankRead(){
     const fb = safe(() => (window.STATE || {}).finBank || {}, {});
-    const linked = (fb.accounts || []).filter(a => a && a.status !== 'disconnected');
+    // Build 1098: an account counts once, however many times it was reconnected.
+    const linked = safe(() => bankAccountsNow(), null) || (fb.accounts || []).filter(a => a && a.status !== 'disconnected');
     const n = linked.length;
     if (!n) return { w: 'Not connected', tone: 'bad', fix: 'Connect', act: 'bank-connect' };
     // Build 787: Stripe marks an account "inactive" when it can no longer read
