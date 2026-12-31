@@ -35,7 +35,7 @@
     if (!on()) return;
     const m = document.getElementById('rs-modal'); if (!m || m.__vnRp === m.innerHTML.length) return;
     const d = rsd(); if (!d) return;
-    head(m, d); late(m); todo(m, d); orders(m, d); steps(m); try { tna(m, d); } catch(e){ console.warn('[VN runpage] tna', e); } saveState(m, d);
+    head(m, d); late(m); todo(m, d); orders(m, d); steps(m); try { if (VN.makerPrices) VN.makerPrices.runBlock(m, d); } catch(e){ console.warn('[VN runpage] prices', e); } try { tna(m, d); } catch(e){ console.warn('[VN runpage] tna', e); } saveState(m, d);
     m.__vnRp = m.innerHTML.length;
   }
 
