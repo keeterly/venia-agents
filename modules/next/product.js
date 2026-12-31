@@ -1608,6 +1608,7 @@
     if (sel && ![...sel.options].some(o => o.value === s.id)) call('initCostSheetCalc');
     const p = P(), y = p ? p.scrollTop : 0;
     call('editCostSheet', s.id);
+    try { if (VN.makerPrices) VN.makerPrices.costRow(el, s); } catch(e){ console.warn('[VN product] prices', e); }   // Build 1100
     // editCostSheet scrolls its card into view on its page; keep the panel still.
     setTimeout(() => { const q = P(); if (q) q.scrollTop = y; }, 0);
     setTimeout(() => { const q = P(); if (q) q.scrollTop = y; }, 420);

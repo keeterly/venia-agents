@@ -34,6 +34,7 @@
       { label: 'To order', nav: 'needs' },
       { label: 'Materials', nav: 'materials' },
       { label: 'Suppliers', nav: 'suppliers' },
+      { label: 'Cut & sew', nav: 'prices' },   // Build 1100 (makerprices.js)
       { label: 'Samples', nav: 'asks', badge: () => { try { const n = window.srcCounts().hot; return n ? (n > 9 ? '9+' : String(n)) : ''; } catch(e){ return ''; } } }
     ],
     // Build 778: every add is one tap from any view (the classic handlers),
@@ -42,6 +43,7 @@
       { label: 'Add material', go: () => call('openMatModal'), when: () => !tabOn('materials') },
       { label: 'Log a roll', go: () => call('vnRollLog', {}), when: () => !!fn('vnRollLog') },   // Build 858; Build 997: scan or type, so not only from its tag
       { label: 'Add supplier', go: () => call('openVendorModal'), when: () => !tabOn('suppliers') },
+      { label: 'Log a cut and sew price', go: () => VN.makerPrices.log(), when: () => !tabOn('prices') && !!VN.makerPrices },
       { label: 'Ask a supplier for a sample or quote', go: () => call('srcAskOpen'), when: () => !tabOn('asks') },
       /* Build 859: the classic "✦ Source suppliers" left the filter row. */
       { label: 'Find new suppliers with Enigma', go: () => call('plmSourceVendors'), when: () => tabOn('suppliers') && !!fn('plmSourceVendors') },
@@ -626,6 +628,7 @@
     h += '<div class="vn-list">' + row('Contact', v.contact || '') + row('Email', okEm ? '<a href="mailto:' + esc(em) + '">' + esc(em) + '</a>' : esc(em), true)
       + row('Lead time', v.lead ? v.lead + ' days' : '') + row('Minimum order', v.moq ? String(v.moq) : '') + '</div>';
     if (line) h += '<div class="vn-src-note">' + line + '</div>';
+    h += safe(() => VN.makerPrices.vendorHtml(v), '');   // Build 1100: their cut and sew prices
     h += vendorWork(v);
     if (v.notes) h += '<div class="vn-sec">Notes</div><div class="vn-src-note">' + esc(v.notes) + '</div>';
     return h;
@@ -678,6 +681,7 @@
     if (po && !arch) opts.action = { label: 'Purchase order', run: () => { VN.closeSheet(); call('generatePO', id); } };
     const body = VN.sheet(v.name || 'Supplier', vendorHtml(v, vl ? vl.innerHTML : ''), opts);
     if (body) body.addEventListener('click', ev => {   // Build 1071
+      if (VN.makerPrices && VN.makerPrices.vendorTap(ev, v, () => openVendor(id))) return;   // Build 1100
       const r = ev.target.closest('[data-wrun]'); if (r) { const rid = r.dataset.wrun; VN.closeSheet(); call('rsOpen', rid); return; }
       const p = ev.target.closest('[data-po]'); if (p) { const pid = p.dataset.po; VN.closeSheet(); call('poOpenModal', pid); }
     });
@@ -722,6 +726,7 @@
   function paint(){
     if (tabOn('needs')) { try { paintNeeds(); } catch(e){ console.warn('[VN sourcing] needs', e); } }
     if (tabOn('materials')) { try { paintMaterials(); } catch(e){ console.warn('[VN sourcing] materials', e); } }
+    if (tabOn('prices') && VN.makerPrices) { try { VN.makerPrices.paint(); } catch(e){ console.warn('[VN sourcing] prices', e); } }
     if (tabOn('suppliers')) { try { paintSuppliers(); } catch(e){ console.warn('[VN sourcing] suppliers', e); } }
     watch();
   }
